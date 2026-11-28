@@ -731,7 +731,10 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         if set(q)!={'symbol'} or len(q.multi_items())!=1:
             return error('SEC_FILING_QUERY','expected one explicit security symbol',422)
         try:
-            return stocks.sec_filing_readiness(q['symbol'])
+            result=stocks.sec_filing_readiness(q['symbol'])
+            try:retention=bool(result['ready'] and stocks.sec_checkpoint_store())
+            except (ValueError,OSError):retention=False
+            return {**result,'checkpoint_retention_ready':retention}
         except (ValueError,KeyError):
             return error('SEC_FILING_QUERY','unknown security identity',422)
 
@@ -744,6 +747,9 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         if action=='discover':
             required={'action','symbol','start','end'}
             optional={'max_shards','max_filings'}
+        elif action in ('save-checkpoint','restore-checkpoint'):
+            required={'action','symbol'}|({'revision_sha256'} if action=='restore-checkpoint' else set())
+            optional=set()
         elif action=='ingest':
             required={'action','symbol','accession'}
             optional={'document','amends_accession','metadata_shard','inline_manifest','transformation_profile','numeric_profile','namespace_locations'}
@@ -753,6 +759,9 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             return error('SEC_FILING_QUERY','unexpected or missing filing acquisition fields',422)
         try:
             symbol=value['symbol']
+            if action in ('save-checkpoint','restore-checkpoint'):
+                return await stocks.sec_filing_checkpoint(symbol,'save' if action=='save-checkpoint' else 'restore',
+                                                          value.get('revision_sha256'))
             coordinator=stocks.authorized_sec_filing_ingestor(symbol)
             options={key:value[key] for key in optional if key in value}
             if action=='discover':
@@ -765,7 +774,7 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             return {**receipt,'installed':True,'accession':value['accession']}
         except IngestError as exc:
             return error('SEC_FILING_REJECTED',str(exc),429 if str(exc)=='sec_ingest_busy' else 422)
-        except (ValueError,TypeError,KeyError,OverflowError,TimeoutError):
+        except (ValueError,TypeError,KeyError,OverflowError,TimeoutError,OSError):
             return error('SEC_FILING_UNAVAILABLE','filing identity, source or processing authorization unavailable',422)
 
     @route('/api/v2/sec-filings/analyze', methods=['POST'])

@@ -359,6 +359,14 @@ class FilingIngestor:
   if len(raw)>MAX_IMAGE:raise IngestError('sec_ingest_checkpoint_budget')
   return raw
  def checkpoint(self):return self._image(self.plans,self.sources,self.collection)
+ def install_restored(self,candidate):
+  if (type(candidate)is not FilingIngestor or candidate.state!='PAUSED_RESTORED' or self.plans
+      or (candidate.cik,candidate.origin,candidate.reference,candidate.taxonomy_urls)
+      !=(self.cik,self.origin,self.reference,self.taxonomy_urls)):
+   raise IngestError('sec_ingest_checkpoint_install_scope')
+  self.sources=candidate.sources;self.plans=candidate.plans;self.collection=candidate.collection
+  self.cache={};self.state='PAUSED_RESTORED';self.last_error=None
+
  def restore(self,raw,expected_sha256):
   # Synchronous admission on the owning event loop;never replace an in-flight
   # transaction (including another workspace source sharing this rate lock).

@@ -42,26 +42,43 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
  const [imports,setImports]=useState<File|null>(null);
  const [transform,setTransform]=useState(''),[numericBounds,setNumericBounds]=useState(false),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[receipt,setReceipt]=useState('');
+ const [retention,setRetention]=useState(false),[revision,setRevision]=useState('');
  const active=useRef<AbortController|null>(null);
  useEffect(()=>{
   if(!cik)return;
   const controller=new AbortController();
   void readSecFilingReadiness(symbol,controller.signal).then(raw=>{
-   const value=raw as {schema:string;symbol:string;cik:string;ready:boolean};
-   if(!controller.signal.aborted)setReady(value?.schema==='gig.sec.filing_acquisition.readiness.v1'&&
-      value.symbol===symbol&&value.cik===cik&&value.ready===true);
-  }).catch(()=>{if(!controller.signal.aborted)setReady(false)});
+   const value=raw as {schema:string;symbol:string;cik:string;ready:boolean;checkpoint_retention_ready?:boolean};
+   if(controller.signal.aborted)return;
+   const permitted=value?.schema==='gig.sec.filing_acquisition.readiness.v1'&&
+      value.symbol===symbol&&value.cik===cik&&value.ready===true;
+   setReady(permitted);setRetention(permitted&&value.checkpoint_retention_ready===true);
+  }).catch(()=>{if(!controller.signal.aborted){setReady(false);setRetention(false)}});
   return()=>{controller.abort();active.current?.abort()};
  },[symbol,cik]);
  if(!ready||!cik)return null;
  const issuer=cik;
- async function run(action:'discover'|'ingest'){
+ async function run(action:'discover'|'ingest'|'save-checkpoint'|'restore-checkpoint'){
   active.current?.abort();
   const controller=new AbortController();active.current=controller;
   const {signal}=controller;
   setBusy(true);setError('');setReceipt('');
   try{
-   if(action==='discover'){
+   if(action==='save-checkpoint'||action==='restore-checkpoint'){
+    if(action==='restore-checkpoint'&&!hashPattern.test(revision))throw Error('Exact checkpoint digest is required');
+    const result=await requestV2<{schema:string;action:string;issuer_cik:string;revision_sha256:string;
+                                   collection_sha256:string;filings:number;network_used:boolean}>(
+     '/sec-filings/acquire',{action,symbol,...(action==='restore-checkpoint'?{revision_sha256:revision}:{})},signal);
+    const expected=action==='save-checkpoint'?'SAVED':'RESTORED';
+    if(result?.schema!=='gig.sec.filing_checkpoint.receipt.v1'||result.action!==expected||result.issuer_cik!==issuer||
+       result.network_used!==false||!hashPattern.test(result.revision_sha256)||!hashPattern.test(result.collection_sha256)||
+       !Number.isSafeInteger(result.filings)||result.filings<1||result.filings>8||
+       action==='restore-checkpoint'&&result.revision_sha256!==revision)throw Error('Invalid checkpoint receipt');
+    if(!signal.aborted){
+     setRevision(result.revision_sha256);
+     setReceipt(expected==='SAVED'?'Private filing checkpoint saved.':'Private filing checkpoint restored into the company cache.');
+    }
+   }else if(action==='discover'){
     if(!validDate(start)||!validDate(end)||start>end)throw Error('Filing date range is required');
     setSchedule(null);
     const result=await requestV2('/sec-filings/acquire',{action,symbol,start,end},signal);
@@ -125,7 +142,13 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
    </label>
    <button disabled={busy}>Acquire selected filing</button>
   </form>
-  {busy&&<p role="status">Reading authorized SEC sources…</p>}
+  {retention&&<form onSubmit={event=>{event.preventDefault();void run('restore-checkpoint')}}>
+   <label>Private checkpoint SHA-256<input disabled={busy} value={revision} maxLength={64}
+    onChange={event=>setRevision(event.target.value)}/></label>
+   <button type="button" disabled={busy} onClick={()=>void run('save-checkpoint')}>Save current filing checkpoint</button>
+   <button disabled={busy||!hashPattern.test(revision)}>Restore into empty company cache</button>
+  </form>}
+  {busy&&<p role="status">Processing the selected SEC filing operation…</p>}
   {error&&<p role="alert">{error}</p>}
   {receipt&&<p role="status">{receipt}</p>}
  </details>;

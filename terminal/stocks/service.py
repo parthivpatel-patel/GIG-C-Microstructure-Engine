@@ -93,6 +93,58 @@ class StockWorkspace:
         except ValueError:
             raise AccessError('sec_xbrl_taxonomy_allowlist')from None
 
+    def sec_checkpoint_store(self):
+        from pathlib import Path
+        from .sec_ingest_store import FilingCheckpointStore
+        directory=self.environment.get('GIG_SEC_XBRL_CHECKPOINT_DIRECTORY')
+        if (self.environment.get('GIG_SEC_XBRL_CHECKPOINT_RETENTION_APPROVED')!='1'
+                or type(directory)is not str or not Path(directory).is_absolute()):
+            raise AccessError('sec_xbrl_checkpoint_retention_not_approved')
+        return FilingCheckpointStore(directory,enabled=True,retention_approved=True)
+
+    async def sec_filing_checkpoint(self,symbol,action,revision=None):
+        from .sec_filing_ingest import FilingIngestor,IngestError
+        coordinator=self.authorized_sec_filing_ingestor(symbol)
+        store=self.sec_checkpoint_store()
+        if coordinator.lock.locked():raise IngestError('sec_ingest_busy')
+
+        def current_scope():
+            if (self.authorized_sec_filing_ingestor(symbol) is not coordinator
+                    or self.sec_checkpoint_store().root!=store.root):
+                raise IngestError('sec_ingest_checkpoint_permission_changed')
+
+        async with coordinator.lock:
+            current_scope()
+            if action=='save':
+                if not coordinator.plans:
+                    raise IngestError('sec_ingest_checkpoint_empty')
+                raw=await asyncio.to_thread(coordinator.checkpoint)
+                current_scope()
+                revision=await asyncio.to_thread(store.save,raw)
+                current_scope()
+                return {'schema':'gig.sec.filing_checkpoint.receipt.v1','action':'SAVED',
+                        'issuer_cik':coordinator.cik,'revision_sha256':revision,
+                        'collection_sha256':coordinator.collection._identity(coordinator.collection._filings),
+                        'filings':len(coordinator.plans),'network_used':False}
+            if action!='restore' or coordinator.plans or self.visible_xbrl_collection(symbol) is not None:
+                raise IngestError('sec_ingest_restore_requires_empty_workspace')
+            raw=await asyncio.to_thread(store.load,revision)
+            current_scope()
+            candidate=FilingIngestor(coordinator.cik,origin=coordinator.origin,
+                allow_observed=coordinator.allow_observed,permission_reference=coordinator.reference,
+                taxonomy_urls=sorted(coordinator.taxonomy_urls))
+            receipt=await asyncio.to_thread(candidate.restore,raw,revision)
+            current_scope()
+            if not candidate.plans:raise IngestError('sec_ingest_checkpoint_empty')
+            if self.visible_xbrl_collection(symbol) is not None:
+                raise IngestError('sec_ingest_restore_requires_empty_workspace')
+            coordinator.install_restored(candidate)
+            self.install_sec_filing_result(symbol)
+            return {'schema':'gig.sec.filing_checkpoint.receipt.v1','action':'RESTORED',
+                    'issuer_cik':coordinator.cik,'revision_sha256':revision,
+                    'collection_sha256':receipt['collection_sha256'],
+                    'filings':receipt['filings'],'network_used':False}
+
     def sec_filing_readiness(self,symbol):
         issuer=self.resolve(symbol)
         try:
