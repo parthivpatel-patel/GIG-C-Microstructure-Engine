@@ -27,7 +27,7 @@ def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,f
  result={'schema':'gig.backend.company_calculations.v1','instrument':copy.deepcopy(selected['instrument']),'as_of':as_of,'cutoff_ns':view['cutoff_ns'],'form_family':form,'role':role,'rounding_mode':rounding_mode,'collection_sha256':identity,'status':'UNAVAILABLE','reason':view['reason'],'lineage':None,'report':None,'complete_statements':False,'read_only':True,'provider_requested':False,'policy':'Independent latest acceptance-qualified filing and exact supplied DTS;no cross-filing filling,accounting aliases or ambiguous network selection'}
  if dimensional_profile is not None:
   result.update(schema='gig.backend.company_dimensional_calculations.v1',
-                dimensional_profile=dimensional_profile,numeric_profile=numeric_profile,weight_profile=weight_profile,**original)
+                dimensional_profile=dimensional_profile,numeric_profile=numeric_profile)
  if weight_profile is not None:
   result.update(schema=('gig.backend.company_dimensional_calculations.v2' if dimensional_profile is not None
                        else 'gig.backend.company_weighted_calculations.v1'),weight_profile=weight_profile)
