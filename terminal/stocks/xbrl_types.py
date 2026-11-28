@@ -18,6 +18,7 @@ BOUNDS_PROFILE='NUMERIC_BOUND_RESTRICTIONS_V6'
 PROFILES=(PROFILE,COMPLEX_PROFILE,WHITESPACE_PROFILE,ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE)
 MAX_OUTPUT_BYTES=8*1024*1024
 FACETS={'minInclusive','maxInclusive','minExclusive','maxExclusive','totalDigits','fractionDigits'}
+RANGE_FACETS={'minInclusive','maxInclusive','minExclusive','maxExclusive'}
 DECIMAL=re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z')
 INTEGER_BOUNDS={'integer':(None,None),'nonPositiveInteger':(None,0),'negativeInteger':(None,-1),
  'long':(-(2**63),2**63-1),'int':(-(2**31),2**31-1),'short':(-(2**15),2**15-1),'byte':(-128,127),
@@ -58,7 +59,7 @@ def declaration(node):
    if n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen or n.attrs.get('value')!='collapse'or n.attrs.get('fixed','false')not in('true','false','1','0'):
     result['unsupported'].append('WHITESPACE_FACET_UNSUPPORTED');continue
    seen.add(kind);result['facets'].append({'kind':kind,'value':'collapse','fixed':n.attrs.get('fixed','false')in('true','1')});continue
-  if kind not in FACETS or n.children or n.text().strip()or set(n.attrs)-({'value','id','fixed'}if kind in('totalDigits','fractionDigits')else{'value','id'})or kind in seen:
+  if kind not in FACETS or n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen:
    result['unsupported'].append('FACET_OR_STRUCTURE_UNSUPPORTED');continue
   seen.add(kind);value=n.attrs.get('value')
   if type(value)is not str or len(value)>64:raise XBRLError('dts_type_facet_budget')
@@ -97,6 +98,8 @@ def _resolve(name,definitions,profile):
   if any(f['kind']=='whiteSpace'for f in entry['declaration']['facets'])and profile not in(WHITESPACE_PROFILE,ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_whitespace_profile_unsupported')
   if any(f['kind']=='enumeration'for f in entry['declaration']['facets'])and profile not in(ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_enumeration_profile_unsupported')
   if any(f['kind']in('totalDigits','fractionDigits')and 'fixed'in f for f in entry['declaration']['facets'])and profile not in(RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_fixed_profile_unsupported')
+  if profile!=BOUNDS_PROFILE and any(f['kind']in RANGE_FACETS and 'fixed'in f for f in entry['declaration']['facets']):
+   raise XBRLError('dts_selected_fixed_range_profile_unsupported')
   path.append({'type':current,**entry});current=entry['declaration']['base']
 
 def _numeric_lexical(lexical,base):
@@ -212,12 +215,17 @@ def _bound_restrictions(base,path):
  """
  local=base.split('}',1)[1].removesuffix('ItemType');integer=local in INTEGER_BOUNDS
  limits=INTEGER_BOUNDS.get(local,(None,None));lower=None if limits[0]is None else(Decimal(limits[0]),True);upper=None if limits[1]is None else(Decimal(limits[1]),True)
+ fixed_bounds={}
  for index in range(len(path)-1,-1,-1):
   entry=path[index];parent_lower=lower;parent_upper=upper
   for facet in entry['declaration']['facets']:
    kind=facet['kind']
-   if kind not in('minInclusive','minExclusive','maxInclusive','maxExclusive'):continue
+   if kind not in RANGE_FACETS:continue
    lexical=facet['value'];value=_numeric_lexical(lexical,base);minimum=kind.startswith('min');inclusive=kind in('minInclusive','maxInclusive');parent=parent_lower if minimum else parent_upper
+   if minimum in fixed_bounds:
+    fixed_kind,fixed_value=fixed_bounds[minimum]
+    if kind!=fixed_kind:raise XBRLError('dts_bound_fixed_facet_replacement_unsupported')
+    if value!=fixed_value:raise XBRLError('dts_bound_fixed_facet_value_changed')
    if parent is not None and((value<parent[0]if minimum else value>parent[0])or value==parent[0]and inclusive and not parent[1]):raise XBRLError('dts_bound_restriction_outside_base_value_space')
    repeated_exclusive=not inclusive and parent is not None and parent==(value,False)
    if not repeated_exclusive:
@@ -225,6 +233,7 @@ def _bound_restrictions(base,path):
     except XBRLError:raise XBRLError('dts_bound_restriction_outside_base_value_space')from None
    if minimum:lower=(value,inclusive)
    else:upper=(value,inclusive)
+   if facet.get('fixed'):fixed_bounds[minimum]=(kind,value)
   if lower is not None and upper is not None:
    if lower[0]>upper[0]or lower[0]==upper[0]and not(lower[1]and upper[1]):raise XBRLError('dts_bound_empty_domain_unsupported')
    if integer and int(lower[0])+(not lower[1])>int(upper[0])-(not upper[1]):raise XBRLError('dts_bound_empty_integer_domain_unsupported')
@@ -257,7 +266,7 @@ def _bound_sources(parsed):
   seen=set()
   for f in decl['facets']:
    if type(f)is not dict or not {'kind','value'}<=set(f)or type(f['kind'])is not str or type(f['value'])is not str or not 1<=len(f['value'])<=64:raise XBRLError('dts_bound_facet_contract')
-   kind=f['kind'];allowed={'kind','value'}|({'fixed'}if kind in('totalDigits','fractionDigits','whiteSpace')else set())
+   kind=f['kind'];allowed={'kind','value'}|({'fixed'}if kind in FACETS|{'whiteSpace'}else set())
    if kind not in FACETS|{'whiteSpace','enumeration'}or set(f)-allowed or kind!='enumeration'and kind in seen or 'fixed'in f and type(f['fixed'])is not bool:raise XBRLError('dts_bound_facet_contract')
    seen.add(kind)
    if kind=='whiteSpace':

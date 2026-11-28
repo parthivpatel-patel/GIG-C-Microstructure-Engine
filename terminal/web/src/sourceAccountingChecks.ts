@@ -83,7 +83,7 @@ function checkFacets(value:Numeric,facets:Facet[][]):void{
 }
 function checkRestrictionDefinitions(resolved:Resolved):void{
  const digits=new Map<string,number>(),fixed=new Map<string,number>();
- type Bound={value:Numeric;inclusive:boolean};
+ type Bound={value:Numeric;inclusive:boolean;fixed?:boolean};
  const limits=resolved.bounds;
  let lower:Bound|undefined=limits&&limits[0]!==null?{value:numeric(String(limits[0])),inclusive:true}:undefined;
  let upper:Bound|undefined=limits&&limits[1]!==null?{value:numeric(String(limits[1])),inclusive:true}:undefined;
@@ -106,11 +106,12 @@ function checkRestrictionDefinitions(resolved:Resolved):void{
   function narrowed(facet:Facet,parent:Bound|undefined,minimum:boolean):Bound{
    const value=baseNumeric(facet.value,resolved),inclusive=facet.kind.endsWith('Inclusive');
    const order=parent?compare(value,parent.value):0n;
+   if(facet.fixed!==undefined&&typeof facet.fixed!=='boolean'||parent?.fixed&&(order!==0n||parent.inclusive!==inclusive))bad();
    if(parent&&((minimum?order<0n:order>0n)||order===0n&&inclusive&&!parent.inclusive))bad();
    if(!parent||inclusive||parent.inclusive||order!==0n){
     checkFacets(value,resolved.facets.slice(0,index));
    }
-   return {value,inclusive};
+   return {value,inclusive,fixed:parent?.fixed===true||facet.fixed===true};
   }
   if(lowerFacet)lower=narrowed(lowerFacet,lower,true);
   if(upperFacet)upper=narrowed(upperFacet,upper,false);
