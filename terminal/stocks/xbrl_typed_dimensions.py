@@ -15,7 +15,7 @@ BOUNDS_PROFILE='TYPED_DOMAIN_SCALAR_V2'
 QNAME_NIL_PROFILE='TYPED_DOMAIN_SCALAR_V3'
 TEMPORAL_PROFILE='TYPED_DOMAIN_SCALAR_V4'
 SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
-TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time')}
+TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay')}
 STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language')}
 XML_NAMESPACE='http://www.w3.org/XML/1998/namespace'
 NCNAME=re.compile('[A-Za-z_][A-Za-z0-9_.-]{0,127}')
@@ -94,15 +94,20 @@ def _temporal(lexical,kind):
  day=r'(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})'
  clock=r'(?P<h>[0-9]{2}):(?P<m>[0-9]{2}):(?P<s>[0-9]{2})(?:\.(?P<f>[0-9]{1,18}))?'
  timezone=r'(?P<zone>Z|[+-][0-9]{2}:[0-9]{2})?'
- shape=day if kind=='date' else clock if kind=='time' else day+'T'+clock
+ shape={'date':day,'time':clock,'dateTime':day+'T'+clock,
+        'gYearMonth':r'(?P<year_month>[0-9]{4}-[0-9]{2})',
+        'gMonthDay':r'--(?P<month_day>[0-9]{2}-[0-9]{2})'}[kind]
  match=re.fullmatch(shape+timezone,lexical)
  if match is None:raise XBRLError('typed_temporal_lexical_subset')
  parts=match.groupdict();zone=parts['zone']
  if zone not in (None,'Z'):
   hours,minutes=int(zone[1:3]),int(zone[4:])
   if hours>14 or minutes>59 or hours==14 and minutes:raise XBRLError('typed_temporal_timezone')
- if 'day'in parts:
-  try:date.fromisoformat(parts['day'])
+ calendar=parts.get('day')
+ if 'year_month'in parts:calendar=parts['year_month']+'-01'
+ if 'month_day'in parts:calendar='2000-'+parts['month_day']
+ if calendar is not None:
+  try:date.fromisoformat(calendar)
   except ValueError:raise XBRLError('typed_temporal_calendar')from None
  if 'h'in parts:
   h,m,s=(int(parts[k])for k in ('h','m','s'))
