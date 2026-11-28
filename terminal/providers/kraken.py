@@ -203,6 +203,7 @@ class KrakenBookAdapter:
         self.rejected = self.duplicates = self.snapshots = self.updates = 0
         self.trades = deque(maxlen=256)
         self.trade_ids = set()
+        self._trade_identities = {}
         self.backoff_attempt = 0
         self.last_trade_snapshot = False
 
@@ -235,7 +236,8 @@ class KrakenBookAdapter:
         self.state, self.reason = 'CONNECTING', 'awaiting_subscription'
         self.bids, self.asks = {}, {}
         self.last_digest, self.last_receive_ns, self.last_book_receive_ns = None, None, None
-        self.trades.clear(); self.trade_ids.clear()
+        self.trades.clear(); self.trade_ids.clear(); self._trade_identities.clear()
+        self.last_trade_snapshot=False
 
     def disconnected(self):
         self._book_unsubscribe_id=None
@@ -243,7 +245,8 @@ class KrakenBookAdapter:
         self.state, self.reason = 'DISCONNECTED', 'transport_closed'
         self.bids, self.asks = {}, {}
         self.last_digest, self.last_receive_ns, self.last_book_receive_ns = None, None, None
-        self.trades.clear(); self.trade_ids.clear()
+        self.trades.clear(); self.trade_ids.clear(); self._trade_identities.clear()
+        self.last_trade_snapshot=False
 
     def recovery_delay(self) -> int:
         delay = min(30, 2 ** min(self.backoff_attempt, 5))
@@ -475,18 +478,25 @@ class KrakenBookAdapter:
             if price == '0' or qty == '0':
                 raise ProviderError('zero_trade')
             ns = timestamp_ns(item.get('timestamp'))
-            if key not in self.trade_ids:
-                pending.append({'trade_id': key, 'price_ticks': price, 'quantity': qty,
-                                'side': item['side'], 'source_timestamp': item['timestamp'],
-                                'source_timestamp_ns': ns, 'origin': self.origin})
-                if 'ord_type' in item:pending[-1]['source_order_type']=item['ord_type']
+            identity=(price,qty,item['side'],ns,item.get('ord_type'))
+            if key in self._trade_identities:
+                if identity!=self._trade_identities[key]:raise ProviderError('conflicting_trade_identity')
+                continue
+            trade={'trade_id':key,'price_ticks':price,'quantity':qty,
+                   'side':item['side'],'source_timestamp':item['timestamp'],
+                   'source_timestamp_ns':ns,'origin':self.origin}
+            if 'ord_type' in item:trade['source_order_type']=item['ord_type']
+            pending.append((trade,identity))
         next_trades, next_ids = self.trades.copy(), self.trade_ids.copy()
-        for trade in pending:
+        next_identities=self._trade_identities.copy()
+        for trade,identity in pending:
             if len(next_trades) == next_trades.maxlen:
-                next_ids.remove(next_trades[0]['trade_id'])
-            next_trades.append(trade); next_ids.add(trade['trade_id'])
-        receipt = {'kind': 'trades', 'trades': pending, 'deduplication_window': '256', 'source_sequence': None}
-        self.trades, self.trade_ids = next_trades, next_ids
+                evicted=next_trades[0]['trade_id']
+                next_ids.remove(evicted);next_identities.pop(evicted)
+            next_trades.append(trade);next_ids.add(trade['trade_id']);next_identities[trade['trade_id']]=identity
+        receipt = {'kind': 'trades', 'trades': [dict(trade) for trade,_ in pending],
+                   'deduplication_window': '256', 'source_sequence': None}
+        self.trades, self.trade_ids, self._trade_identities = next_trades, next_ids, next_identities
         self.last_trade_snapshot = payload['type']=='snapshot'
         self.last_receive_ns = now_ns
         return receipt
