@@ -24,6 +24,13 @@ INTEGER_BOUNDS={'integer':(None,None),'nonPositiveInteger':(None,0),'negativeInt
  'long':(-(2**63),2**63-1),'int':(-(2**31),2**31-1),'short':(-(2**15),2**15-1),'byte':(-128,127),
  'nonNegativeInteger':(0,None),'unsignedLong':(0,2**64-1),'unsignedInt':(0,2**32-1),
  'unsignedShort':(0,2**16-1),'unsignedByte':(0,255),'positiveInteger':(1,None)}
+NUMERIC_ITEMS={'decimalItemType','monetaryItemType','sharesItemType','pureItemType',
+               'integerItemType','nonNegativeIntegerItemType','positiveIntegerItemType'}
+
+def _built_in_numeric(name):
+ if name.startswith('{'+XS+'}'):
+  return name.split('}',1)[1] in INTEGER_BOUNDS.keys()|{'decimal'}
+ return name.startswith('{'+X+'}') and name.split('}',1)[1] in NUMERIC_ITEMS
 
 def declaration(node):
  """Retain a named restriction or an explicit reason it cannot be validated."""
@@ -51,7 +58,11 @@ def declaration(node):
    if n.children or n.text().strip()or set(n.attrs)-{'value','id'}:
     result['unsupported'].append('ENUMERATION_FACET_STRUCTURE_UNSUPPORTED');continue
    value=n.attrs.get('value')
-   if type(value)is not str or len(value)>64 or not DECIMAL.fullmatch(value.strip(' \t\r\n')):raise XBRLError('dts_type_enumeration_lexical')
+   if type(value)is not str:raise XBRLError('dts_type_enumeration_lexical')
+   if len(value)>64 or not DECIMAL.fullmatch(value.strip(' \t\r\n')):
+    if _built_in_numeric(result['base']):raise XBRLError('dts_type_enumeration_lexical')
+    result['unsupported'].append('NONNUMERIC_OR_UNRESOLVED_ENUMERATION_LEXICAL')
+    continue
    result['facets'].append({'kind':kind,'value':value})
    if len(result['facets'])>16:raise XBRLError('dts_type_facet_budget')
    continue
@@ -62,10 +73,13 @@ def declaration(node):
   if kind not in FACETS or n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen:
    result['unsupported'].append('FACET_OR_STRUCTURE_UNSUPPORTED');continue
   seen.add(kind);value=n.attrs.get('value')
-  if type(value)is not str or len(value)>64:raise XBRLError('dts_type_facet_budget')
+  if type(value)is not str:raise XBRLError('dts_type_facet_budget')
   if kind in('totalDigits','fractionDigits'):
    if not re.fullmatch('[0-9]{1,2}',value)or not (1 if kind=='totalDigits'else 0)<=int(value)<=64:raise XBRLError('dts_type_digit_facet')
-  elif not DECIMAL.fullmatch(value):raise XBRLError('dts_type_numeric_facet')
+  elif len(value)>64 or not DECIMAL.fullmatch(value):
+   if _built_in_numeric(result['base']):raise XBRLError('dts_type_numeric_facet')
+   result['unsupported'].append('NONNUMERIC_OR_UNRESOLVED_RANGE_LEXICAL')
+   continue
   facet={'kind':kind,'value':value}
   if 'fixed'in n.attrs:
    if n.attrs['fixed']not in('true','false','1','0'):raise XBRLError('dts_type_fixed_boolean')
@@ -82,13 +96,7 @@ def _resolve(name,definitions,profile):
   if current in seen:raise XBRLError('dts_type_cycle')
   if len(path)>=8:raise XBRLError('dts_type_depth')
   seen.add(current)
-  if current.startswith('{'+XS+'}'):
-   local=current.split('}',1)[1]
-   if local=='decimal'or local in INTEGER_BOUNDS:
-    if profile in(RESTRICTION_PROFILE,BOUNDS_PROFILE):_restriction_constraints(current,path)
-    if profile==BOUNDS_PROFILE:_bound_restrictions(current,path)
-    return current,path
-  if current.startswith('{'+X+'}')and current.split('}',1)[1]in('decimalItemType','monetaryItemType','sharesItemType','pureItemType','integerItemType','nonNegativeIntegerItemType','positiveIntegerItemType'):
+  if _built_in_numeric(current):
    if profile in(RESTRICTION_PROFILE,BOUNDS_PROFILE):_restriction_constraints(current,path)
    if profile==BOUNDS_PROFILE:_bound_restrictions(current,path)
    return current,path
