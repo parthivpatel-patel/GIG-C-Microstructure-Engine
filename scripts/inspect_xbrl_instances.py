@@ -10,7 +10,7 @@ from terminal.stocks.xbrl_dimensions import INHERITED_PROFILE,OPEN_CROSS_ROLE_PR
 from terminal.stocks.xbrl_dimensional_calculation import PROFILE as DIMENSIONAL_CALCULATIONS,BOUND_NUMERIC_PROFILE,WEIGHTED_DIMENSIONAL_PROFILE,EFFECTIVE_ROLE_CALCULATIONS
 from terminal.stocks.xbrl_types import BOUNDS_PROFILE
 from terminal.stocks.xbrl_calculation_report import WEIGHTED_PROFILE
-from terminal.stocks.inline_set import TRANSFORMATION_PROFILE
+from terminal.stocks.inline_set import TRANSFORMATION_PROFILES
 
 def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,company_symbol=None,statement_role=None,statement_form='10-K',statement_profile='legacy-v1',embedded_profile=None,inline_transformation_profile=None,calculation_profile=None,calculation_role=None,accounting_roles=None,compare_at=()):
  from terminal.stocks.xbrl_dts import EMBEDDED_PROFILE
@@ -76,7 +76,7 @@ def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_prof
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  if statement_profile not in('legacy-v1','accuracy-extension-v2'):raise XBRLError('statement_profile_unsupported')
  if statement_profile!='legacy-v1'and company_symbol is None:raise XBRLError('statement_profile_requires_company')
- if inline_transformation_profile not in(None,TRANSFORMATION_PROFILE):raise XBRLError('inline_set_transformation_profile_unsupported')
+ if inline_transformation_profile not in (None,*TRANSFORMATION_PROFILES):raise XBRLError('inline_set_transformation_profile_unsupported')
  from terminal.stocks.xbrl_types import PROFILES
  if set(batch)!={'schema','issuer_cik','origin','numeric_profile','entries'}or type(batch['entries'])is not list or not 1<=len(batch['entries'])<=MAX_BATCH or batch['numeric_profile']not in(None,*PROFILES):raise XBRLError('xbrl_input_inline_set_contract')
  collection=FilingCollection(batch['issuer_cik'],origin=batch['origin'],allow_observed=allow_observed);total=0;count=0;entries=[]
@@ -189,7 +189,7 @@ def company_export(collection,as_of,symbol,role,form,profile='legacy-v1'):
 def main(argv=None):
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--batch',required=True);parser.add_argument('--as-of',required=True);parser.add_argument('--output');parser.add_argument('--allow-observed',action='store_true',help='Only for a separately authorized private supplied copy;does not fetch or grant rights')
  parser.add_argument('--dimensional-profile',choices=DIMENSIONAL_PROFILES)
- parser.add_argument('--inline-transformation-profile',choices=[TRANSFORMATION_PROFILE])
+ parser.add_argument('--inline-transformation-profile',choices=TRANSFORMATION_PROFILES)
  parser.add_argument('--calculation-profile',choices=[DIMENSIONAL_CALCULATIONS,BOUND_NUMERIC_PROFILE,WEIGHTED_PROFILE,WEIGHTED_DIMENSIONAL_PROFILE,EFFECTIVE_ROLE_CALCULATIONS])
  parser.add_argument('--calculation-role')
  parser.add_argument('--accounting-roles',help='Local JSON mapping from filing accessions to explicit statement and accounting roles')

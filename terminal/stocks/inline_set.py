@@ -1,10 +1,11 @@
 """Explicit bounded default-target inline-XBRL1.1 document sets.
 
 Preserves ordered text,original document identities and continuation lineage.
-Only documented narrow numeric transformation subsets are admitted. This is not
+Only documented numeric and scalar transformation subsets are admitted. This is not
 HTML rendering,full inline-XBRL/schema validation or complete financial statements.
 """
 import copy,re
+from datetime import date
 from .xbrl_instance import X,L,I,XL,MAX_BYTES,MAX_FACTS,Node,tag,parse_xml,qname,identifier,validate_manifest,_interpret_instance,digest,canonical,XBRLError
 from .inline_xbrl import IX,HTML,transformed
 from .xbrl_dts import uri
@@ -13,6 +14,19 @@ from . import sec
 MAX_DOCUMENTS=8;MAX_SET_BYTES=8*1024*1024;MAX_NODES=60000;MAX_VALUE=16384;MAX_CHAIN=32;MAX_OUTPUT=8*1024*1024
 TRANSFORMS='http://www.xbrl.org/inlineXBRL/transformation/2015-02-26'
 TRANSFORMATION_PROFILE='REGISTRY_2015_NUMERIC_V2'
+SCALAR_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SCALAR_V3'
+TRANSFORMATION_PROFILES=(TRANSFORMATION_PROFILE,SCALAR_TRANSFORMATION_PROFILE)
+MODERN_REGISTRIES=tuple('http://www.xbrl.org/inlineXBRL/transformation/'+version
+                        for version in ('2020-02-12','2022-02-16'))
+MONTHS={}
+for number,name in enumerate(('January','February','March','April','May','June',
+                              'July','August','September','October','November','December'),1):
+ for token in (name,name[:3],name.upper(),name[:3].upper()):
+  MONTHS[token]=number
+MONTH_NAME='(?:'+'|'.join(MONTHS)+')'
+DATE_SEPARATOR=r'[ ./,\- ]+'
+DAY=r'([0-9]{1,2})(?:st|nd|rd|th|ST|ND|RD|TH)?'
+
 ZERO_DASHES=frozenset('-\u058a\u05be\u2010\u2011\u2012\u2013\u2014\u2015\ufe58\ufe63\uff0d')
 PASSIVE={'span','div','p','b','i','strong','em','small','sup','sub','br','table','thead','tbody','tfoot','tr','td','th','ul','ol','li','a'}
 
@@ -34,10 +48,76 @@ def _registry_numeric(text,format_name):
  value=value.replace(' ','').replace('\u00a0','')
  return value.replace('.','').replace(',','.')if local=='numcommadecimal'else value.replace(',','')
 
+# XBRL International, Transformation Registries 3, 4 and 5, sections 3 and 4.
+# Bounded date subset: four-digit years, ASCII digits and English month names.
+def _registry_name(format_name):
+ namespace,separator,local=format_name.partition('}')
+ if not separator or not namespace.startswith('{'):
+  raise XBRLError('inline_set_transform_unsupported')
+ return namespace[1:],local
+
+
+def _nonnumeric(text,format_name,profile):
+ if format_name is None:return text
+ if profile!=SCALAR_TRANSFORMATION_PROFILE or type(format_name)is not str:
+  raise XBRLError('inline_set_nonnumeric_or_nil_transform')
+ namespace,local=_registry_name(format_name)
+ if namespace==TRANSFORMS:
+  fixed={'booleantrue':'true','booleanfalse':'false','nocontent':''}
+  month_first='datemonthdayyearen';day_first='datedaymonthyearen'
+  numeric_dates={'datemonthdayyear':'mdy','datedaymonthyear':'dmy'}
+ elif namespace in MODERN_REGISTRIES:
+  fixed={'fixed-true':'true','fixed-false':'false','fixed-empty':''}
+  month_first='date-monthname-day-year-en';day_first='date-day-monthname-year-en'
+  numeric_dates={'date-month-day-year':'mdy','date-day-month-year':'dmy','date-year-month-day':'ymd'}
+ else:
+  raise XBRLError('inline_set_transform_unsupported')
+ if local in fixed:return fixed[local]
+ value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
+ if len(value)>128:raise XBRLError('inline_set_transform_lexical_subset')
+ year=r'([0-9]{4})';short=r'([0-9]{1,2})'
+ day=month=None
+ if local in (month_first,day_first):
+  fields=('('+MONTH_NAME+')',DAY,year) if local==month_first else (DAY,'('+MONTH_NAME+')',year)
+  match=re.fullmatch(DATE_SEPARATOR.join(fields),value)
+  if match:
+   first,second,y=match.groups()
+   month,day=(MONTHS[first],int(second)) if local==month_first else (MONTHS[second],int(first))
+ elif local in numeric_dates:
+  order=numeric_dates[local]
+  match=re.fullmatch(DATE_SEPARATOR.join(year if part=='y'else short for part in order),value)
+  if match:
+   mapped=dict(zip(order,match.groups()))
+   y=mapped['y'];month=int(mapped['m']);day=int(mapped['d'])
+ else:
+  raise XBRLError('inline_set_transform_unsupported')
+ if day is None:raise XBRLError('inline_set_transform_lexical_subset')
+ try:return date(int(y),month,day).isoformat()
+ except ValueError:raise XBRLError('inline_set_transform_lexical_subset')from None
+
+
+def _scalar_numeric(text,format_name):
+ namespace,local=_registry_name(format_name)
+ if namespace==TRANSFORMS:return _registry_numeric(text,format_name)
+ if namespace not in MODERN_REGISTRIES:raise XBRLError('inline_set_transform_unsupported')
+ if local=='fixed-zero':return '0'
+ if local not in ('num-dot-decimal','num-comma-decimal'):raise XBRLError('inline_set_transform_unsupported')
+ value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
+ point=',' if local=='num-comma-decimal' else '.'
+ grouping='.' if point==',' else ','
+ integer,separator,fraction=value.partition(point)
+ whole=integer.replace(grouping,'').replace(' ','').replace('\u00a0','')
+ decimal=fraction.replace(' ','').replace('\u00a0','')
+ if not re.fullmatch('[0-9]*',whole) or separator and not re.fullmatch('[0-9]+',decimal) or not (whole or decimal):
+  raise XBRLError('inline_set_transform_lexical_subset')
+ return (whole or '0')+('.'+decimal if separator else '')
+
+
 def _numeric(text,format_name,scale,sign,transformation_profile=None):
  if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
- if transformation_profile==TRANSFORMATION_PROFILE and format_name is not None:
-  return transformed(_registry_numeric(text,format_name),scale,sign,max_scale=18)
+ if format_name is not None and transformation_profile in TRANSFORMATION_PROFILES:
+  value=_scalar_numeric(text,format_name) if transformation_profile==SCALAR_TRANSFORMATION_PROFILE else _registry_numeric(text,format_name)
+  return transformed(value,scale,sign,max_scale=18)
  value=text.strip(' \t\r\n')
  if format_name is not None:
   if format_name==tag(TRANSFORMS,'numdotdecimal'):
@@ -66,7 +146,7 @@ def _text(node,*,nonnumeric):
  return ''.join(parts)
 
 def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None):
- if transformation_profile not in(None,TRANSFORMATION_PROFILE):raise XBRLError('inline_set_transformation_profile_unsupported')
+ if transformation_profile is not None and transformation_profile not in TRANSFORMATION_PROFILES:raise XBRLError('inline_set_transformation_profile_unsupported')
  if type(documents)is not list or not 1<=len(documents)<=MAX_DOCUMENTS:raise XBRLError('inline_set_document_budget')
  supplied={};total=0
  # Gate every supplied original before parsing any XML in the set.
@@ -141,9 +221,12 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   name=qname(node.attrs.get('name',''),node)
   if nonnumeric and(name in concepts or any(k in node.attrs for k in('unitRef','decimals','precision'))):raise XBRLError('inline_set_fact_kind_conflict')
   if not nonnumeric and 'unitRef'not in node.attrs:raise XBRLError('inline_set_numeric_unit_required')
-  if nonnumeric or nil in('true','1'):
+  if nil in('true','1'):
    if any(k in node.attrs for k in('scale','sign','format')):raise XBRLError('inline_set_nonnumeric_or_nil_transform')
    value=text
+  elif nonnumeric:
+   if 'scale'in node.attrs or 'sign'in node.attrs:raise XBRLError('inline_set_nonnumeric_or_nil_transform')
+   value=_nonnumeric(text,format_name,transformation_profile)
   else:value=_numeric(text,format_name,scale,sign,transformation_profile)
   attrs={k:v for k,v in node.attrs.items()if k in('contextRef','unitRef','decimals','precision','id',tag(I,'nil'))}
   virtual.children.append(Node(name,attrs,node.ns,parts=[value],length=len(value)))
@@ -160,7 +243,10 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
  if transformation_profile is not None:
   result['document_set']['transformation_profile']=transformation_profile
-  result['document_set']['limitations'][0]='Bounded Registry3 numeric functions only;not complete registry conformance'
+  result['document_set']['limitations'][0]=(
+   'Bounded Registry3–5 decimal, fixed-value and four-digit date functions only'
+   if transformation_profile==SCALAR_TRANSFORMATION_PROFILE else
+   'Bounded Registry3 numeric functions only;not complete registry conformance')
  result['completeness']='BOUNDED_SUPPLIED_INLINE_SET_NOT_COMPLETE_SCHEMA_DRS_STATEMENTS_OR_HISTORY'
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('inline_set_output_budget')
  result['canonical_sha256']=digest(result);return result

@@ -59,8 +59,8 @@ class FilingCollection:
    values.append(bound)
   return self._commit_parsed(values)
  def ingest_inline_set_batch(self,entries,*,numeric_profile=None,dimensional_profile=None,embedded_profile=None,transformation_profile=None,namespace_locations=None):
-  from .inline_set import parse_document_set,TRANSFORMATION_PROFILE
-  if transformation_profile not in(None,TRANSFORMATION_PROFILE):raise XBRLError('inline_set_transformation_profile_unsupported')
+  from .inline_set import parse_document_set,TRANSFORMATION_PROFILES
+  if transformation_profile not in (None,*TRANSFORMATION_PROFILES):raise XBRLError('inline_set_transformation_profile_unsupported')
   from .xbrl_dts import discover_inline_set
   from .xbrl_binding import bind_declarations
   from .xbrl_types import PROFILES,corroborate

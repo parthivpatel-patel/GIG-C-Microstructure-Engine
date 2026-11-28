@@ -6,7 +6,7 @@ source permissions/defaults are unchanged. A separate explicit API audits inline
 """
 from .xbrl_instance import parse_instance,validate_manifest,digest,canonical,XBRLError
 from .xbrl_dts import discover,discover_inline_set,uri,EMBEDDED_PROFILE,_supplied_documents
-from .inline_set import parse_document_set,TRANSFORMATION_PROFILE
+from .inline_set import parse_document_set,TRANSFORMATION_PROFILES
 from .sec_inline_manifest import normalize as normalize_inline_manifest
 PROFILE='ORIGINAL_PLAIN_DTS_SOURCE_AUDIT_V1'
 SCHEMA='gig.sec.xbrl.dts_source_audit.v1'
@@ -70,7 +70,7 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  the original parsed set itself does not retain authored acquisition-list order.
  """
  if type(inline_documents)is not list or not 1<=len(inline_documents)<=8:raise XBRLError('inline_audit_document_budget')
- if transformation_profile not in(None,TRANSFORMATION_PROFILE):raise XBRLError('inline_audit_transformation_profile')
+ if transformation_profile not in (None,*TRANSFORMATION_PROFILES):raise XBRLError('inline_audit_transformation_profile')
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('inline_audit_embedded_profile')
  supplied={};authored=[];total=0
  # No XML parser is called until every original's approval and identity passes.
@@ -135,7 +135,7 @@ def _inline_preflight(entry,stored,allow_observed,planned_identity=None,has_plan
  checked after reconstruction rather than inferred from source bytes or features.
  """
  from .sec_inline_manifest import normalize
- if entry['transformation_profile']not in(None,TRANSFORMATION_PROFILE)or entry['embedded_profile']not in(None,EMBEDDED_PROFILE):raise XBRLError('financial_intelligence_inline_profile')
+ if entry['transformation_profile']not in (None,*TRANSFORMATION_PROFILES)or entry['embedded_profile']not in(None,EMBEDDED_PROFILE):raise XBRLError('financial_intelligence_inline_profile')
  documents=entry['documents'];taxonomies=entry['taxonomy_documents']
  if type(documents)is not list or not 1<=len(documents)<=8:raise XBRLError('financial_intelligence_inline_budget')
  supplied={};authored=[];total=0

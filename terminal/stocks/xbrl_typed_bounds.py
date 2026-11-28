@@ -117,14 +117,14 @@ def _fingerprint(proof,p):
 
 def _validate_inline_traces(parsed):
     """Join retained segment receipts and repeat the selected inline transformation."""
-    from .inline_set import MAX_CHAIN, MAX_DOCUMENTS, MAX_NODES, MAX_VALUE, TRANSFORMATION_PROFILE, _numeric
+    from .inline_set import MAX_CHAIN, MAX_DOCUMENTS, MAX_NODES, MAX_VALUE, TRANSFORMATION_PROFILES, _numeric, _nonnumeric
     from .xbrl_instance import identifier
 
     document_set = parsed['document_set']
     documents = document_set['documents']
     profile = document_set.get('transformation_profile')
     if (type(documents) is not list or not 1 <= len(documents) <= MAX_DOCUMENTS
-            or profile not in (None, TRANSFORMATION_PROFILE)):
+            or profile not in (None, *TRANSFORMATION_PROFILES)):
         raise XBRLError('drs_typed_bound_inline_documents')
     originals = {row['uri']: row['source']['source_sha256'] for row in documents}
     if (len(originals) != len(documents)
@@ -173,9 +173,10 @@ def _validate_inline_traces(parsed):
         if numeric and not fact['nil']:
             lexical = _numeric(text, trace['format'], trace['scale'], trace['sign'], profile)
         else:
-            if trace['format'] is not None or trace['sign'] is not None or trace['scale'] != ('0' if numeric else None):
+            if (trace['sign'] is not None or trace['scale'] != ('0' if numeric else None)
+                    or fact['nil'] and trace['format'] is not None):
                 raise XBRLError('drs_typed_bound_inline_trace')
-            lexical = text
+            lexical = text if fact['nil'] else _nonnumeric(text, trace['format'], profile)
         if trace['transformed_lexical'] != lexical or fact['lexical_value'] != lexical:
             raise XBRLError('drs_typed_bound_inline_trace')
 

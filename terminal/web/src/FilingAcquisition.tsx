@@ -40,7 +40,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
  const [schedule,setSchedule]=useState<Schedule|null>(null),[accession,setAccession]=useState('');
  const [amends,setAmends]=useState(''),[manifest,setManifest]=useState<File|null>(null);
  const [imports,setImports]=useState<File|null>(null);
- const [transform,setTransform]=useState(false),[numericBounds,setNumericBounds]=useState(false),[busy,setBusy]=useState(false);
+ const [transform,setTransform]=useState(''),[numericBounds,setNumericBounds]=useState(false),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[receipt,setReceipt]=useState('');
  const active=useRef<AbortController|null>(null);
  useEffect(()=>{
@@ -81,7 +81,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
     const shard=schedule?.rows.find(row=>row.accession===accession)?.shard;
     const result=await requestV2<{schema:string;status:string;issuer_cik:string;accession:string;installed:boolean;collection_sha256:string}>(
      '/sec-filings/acquire',{action,symbol,accession,...(shard?{metadata_shard:shard}:{}),...(amends?{amends_accession:amends}:{}),
-     ...(manifest?{inline_manifest,...(transform?{transformation_profile:'REGISTRY_2015_NUMERIC_V2'}:{})}:{}),
+     ...(manifest?{inline_manifest,...(transform?{transformation_profile:transform}:{})}:{}),
       ...(numericBounds?{numeric_profile:'NUMERIC_BOUND_RESTRICTIONS_V6'}:{}),
       ...(imports?{namespace_locations}:{})},signal);
     if(signal.aborted)return;
@@ -111,8 +111,13 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
    <label>Exact accession<input required disabled={busy} value={accession} maxLength={20} onChange={e=>setAccession(e.target.value)}/></label>
    <label>Earlier accession for an amendment (optional)<input disabled={busy} value={amends} maxLength={20} onChange={e=>setAmends(e.target.value)}/></label>
    <label>Original inline document manifest (optional)<input type="file" accept="application/json,.json" disabled={busy}
-    onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform(false)}}/></label>
-   {manifest&&<label><input type="checkbox" checked={transform} disabled={busy} onChange={e=>setTransform(e.target.checked)}/>Use the 2015 numeric transformation profile</label>}
+    onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform('')}}/></label>
+   {manifest&&<label><select disabled={busy||!manifest} value={transform} onChange={event=>setTransform(event.target.value)}>
+      <option value="">Legacy inline transformations</option>
+      <option value="REGISTRY_2015_NUMERIC_V2">Registry 3 numeric subset</option>
+      <option value="REGISTRY_2015_2022_SCALAR_V3">Registry 3–5 decimal, fixed-value and date subset</option>
+     </select>
+   </label>}
    <label>Namespace to approved schema URL map (optional)<input type="file" accept="application/json,.json" disabled={busy}
     onChange={e=>setImports(e.target.files?.[0]??null)}/></label>
    <label><input type="checkbox" checked={numericBounds} disabled={busy} onChange={e=>setNumericBounds(e.target.checked)}/>

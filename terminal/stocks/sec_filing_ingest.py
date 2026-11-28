@@ -256,9 +256,9 @@ class FilingIngestor:
  async def ingest(self,accession,*,document=None,amends_accession=None,fresh=False,store=None,metadata_shard=None,inline_manifest=None,transformation_profile=None,numeric_profile=None,namespace_locations=None):
   if type(accession)is not str or not re.fullmatch('[0-9]{10}-[0-9]{2}-[0-9]{6}',accession):raise IngestError('sec_ingest_accession')
   if document is not None:filename(document)
-  from .inline_set import TRANSFORMATION_PROFILE
+  from .inline_set import TRANSFORMATION_PROFILES
   if numeric_profile not in (None,BOUNDS_PROFILE):raise IngestError('sec_ingest_numeric_profile_unsupported')
-  if transformation_profile not in(None,TRANSFORMATION_PROFILE):raise IngestError('sec_inline_transformation_profile_unsupported')
+  if transformation_profile not in (None,*TRANSFORMATION_PROFILES):raise IngestError('sec_inline_transformation_profile_unsupported')
   if transformation_profile is not None and inline_manifest is None:raise IngestError('sec_inline_transformation_manifest_required')
   if inline_manifest is not None:
    from .sec_inline_manifest import normalize
@@ -383,8 +383,8 @@ class FilingIngestor:
    required={'metadata','metadata_key','index_key','instance_key','document_keys','gaap_namespace','amends_accession'}
    if type(plan)is not dict:raise IngestError('sec_ingest_checkpoint_plan')
    if 'transformation_profile'in plan:
-    from .inline_set import TRANSFORMATION_PROFILE
-    if plan['transformation_profile']!=TRANSFORMATION_PROFILE or 'inline_manifest'not in plan:raise IngestError('sec_inline_checkpoint_transformation_profile')
+    from .inline_set import TRANSFORMATION_PROFILES
+    if plan['transformation_profile']not in TRANSFORMATION_PROFILES or 'inline_manifest'not in plan:raise IngestError('sec_inline_checkpoint_transformation_profile')
     required.add('transformation_profile')
    if 'numeric_profile'in plan:
     if plan['numeric_profile']!=BOUNDS_PROFILE:raise IngestError('sec_ingest_checkpoint_numeric_profile')
