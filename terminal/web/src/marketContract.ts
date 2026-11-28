@@ -20,6 +20,27 @@ export function validateMarketState(raw:unknown):Feed{
   const fields:{[key:string]:string[]}={quote:['bid','ask','bid_size','ask_size'],trade:['price','size'],bar:['open','high','low','close','volume'],correction:['original_price','corrected_price','original_size','corrected_size'],cancel:['price','size']};
   if(!fields[r.kind]||fields[r.kind].some(k=>typeof r.data[k]!=='string'||!r.data[k].trim()||!Number.isFinite(Number(r.data[k]))||Number(r.data[k])<0))throw Error('Invalid stock numeric observation');
  }
+ if(v.native_quote_analytics!==undefined){
+  if(!object(v.native_quote_analytics))throw Error('Invalid native quote analytics');
+  for(const [symbol,analysis] of Object.entries(v.native_quote_analytics)){
+   const quote=v.observations.find(r=>r.symbol===symbol&&r.kind==='quote');
+   if(!v.symbols.includes(symbol)||!quote||!object(analysis)||quote.out_of_order||!['LIVE','SIMULATED'].includes(quote.state)||
+      analysis.source_session_id!==v.source_session_id||analysis.source_session_id!==quote.source_session_id||
+      analysis.generation!==v.generation||analysis.generation!==quote.generation||analysis.receipt_index!==quote.receipt_index||
+      analysis.source_timestamp_ns!==quote.source_timestamp_ns||analysis.source_sha256!==quote.source_sha256||
+      !/^[0-9a-f]{64}$/.test(analysis.source_sha256)||
+      analysis.origin!==(quote.state==='SIMULATED'?'HISTORICAL_SYNTHETIC':'OBSERVED_OFFICIAL_RESPONSE')||
+      analysis.origin!==quote.origin)throw Error('Native analytics quote receipt disagreement');
+   if(analysis.status==='AVAILABLE'){
+    if(analysis.engine!=='native_C++20_AggregateDepth'||analysis.level!=='L1_SINGLE_VENUE_ONLY'||!object(analysis.metrics)||
+       Object.keys(analysis.metrics).sort().join(',')!=='depth_imbalance,microprice,midpoint,spread'||
+       Object.values(analysis.metrics).some(f=>f!==null&&(!object(f)||typeof f.numerator!=='string'||
+       !/^-?(0|[1-9][0-9]{0,38})$/.test(f.numerator)||typeof f.denominator!=='string'||!/^[1-9][0-9]{0,38}$/.test(f.denominator))))throw Error('Invalid exact native quote metrics');
+   }else if(analysis.status!=='UNAVAILABLE'||typeof analysis.reason!=='string'||analysis.reason.length>160){
+    throw Error('Invalid native quote diagnostic');
+   }
+  }
+ }
  if(v.trade_reconciliation!==undefined){if(!object(v.trade_reconciliation)||Object.keys(v.trade_reconciliation).length!==v.symbols.length||Object.keys(v.trade_reconciliation).some(s=>!v.symbols.includes(s)))throw Error('Trade derivation scope rejected');for(const s of v.symbols){const t=validateTradeTape(v.trade_reconciliation[s],s,v.generation);if(t.source_session_id!==null&&t.source_session_id!==v.source_session_id)throw Error('Trade/source capture disagreement');if(t.input_records!==v.history.length)throw Error('Trade/source window disagreement');const scoped=v.history.filter(r=>r.symbol===s&&r.generation===v.generation),ids=new Set(scoped.map(r=>r.receipt_index));if(t.relevant_records>scoped.length||t.trades.some(r=>!ids.has(r.original_receipt)||r.lineage_receipts.some(n=>!ids.has(n))))throw Error('Trade/source lineage disagreement')}}
  return v;
 }
