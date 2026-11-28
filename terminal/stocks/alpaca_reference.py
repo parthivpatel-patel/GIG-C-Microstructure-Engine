@@ -76,18 +76,20 @@ class AssetReference:
             ready = True
         except ValueError:
             ready = False
-        active = w.catalog.source.get('authority') == 'ALPACA_ACCOUNT_ASSET_REFERENCE'
-        return {'schema':'gig.alpaca.asset-reference.v1','status':self.status,'ready':ready,
+        catalog=w.catalog
+        active=catalog.source.get('authority')=='ALPACA_ACCOUNT_ASSET_REFERENCE'
+        return {'schema':'gig.alpaca.asset-reference.v1','status':'PERMISSION_SCOPE_CHANGED' if self.status=='ACCEPTED' and not active else self.status,'ready':ready,
             'automatic_enabled':self.enabled(),'last_error':self.last_error,
-            'accepted_count':len(w.catalog.rows) if active else 0,
-            'observed_provider_count':len(w.catalog.rows) if active and w.catalog.source.get('classification') == 'OBSERVED_OFFICIAL_RESPONSE' else 0,
-            'source':w.catalog.source if active else None,
+            'accepted_count':len(catalog.rows) if active else 0,
+            'observed_provider_count':len(catalog.rows) if active and catalog.source.get('classification') == 'OBSERVED_OFFICIAL_RESPONSE' else 0,
+            'source':catalog.source if active else None,
             'retention':'Process-lifetime reference only;no source files persisted',
             'boundary':'GET paper /v2/assets only;no account/order/position or trading operations'}
 
     async def refresh(self):
         w = self.workspace
         headers = w.permission('alpaca')
+        grant=w._market_grant('alpaca',headers) if w.fetcher is None else None
         if self.last_attempt is not None and w.clock() - self.last_attempt < 300:
             raise ValueError('alpaca_asset_refresh_cooldown')
         if w.lock.locked():
@@ -97,21 +99,24 @@ class AssetReference:
             try:
                 async with asyncio.timeout(25):
                     batches, receipts = [], []
+                    parent=w._catalog
                     for status in ('active','inactive'):
                         await asyncio.sleep(max(0, 1.01-(w.clock()-w.last_request)))
                         url = ASSETS + '?asset_class=us_equity&status=' + status
-                        data, digest = await w.fetch('alpaca',url,headers)
+                        data, digest = await w.fetch('alpaca',url,headers,market_grant=grant)
                         batches.append((status,data))
                         receipts.append({'url':url,'sha256':digest})
                     catalog = await asyncio.to_thread(parse,batches,w.origin)
+                    if w._catalog is not parent:raise ValueError('listing_catalog_superseded')
                     catalog.source['sources'] = receipts
                     # Do not relabel retained observations after provider symbol reuse.
                     protected = set(w.cache) | {key[0] for key in w.market_history_cache}
                     for symbol in protected:
-                        previous = w.catalog.rows.get(symbol,{})
+                        previous = parent.rows.get(symbol,{})
                         if previous.get('asset_id') is not None and (symbol not in catalog.rows or catalog.rows[symbol]['asset_id'] != previous['asset_id']):
                             raise ValueError('alpaca_cached_asset_identity_changed')
-                    w.catalog = catalog
+                    if grant is None:w.catalog=catalog
+                    else:w.install_observed_catalog(catalog,'alpaca',grant)
                     self.status, self.last_error = 'ACCEPTED', None
             except asyncio.CancelledError:
                 raise

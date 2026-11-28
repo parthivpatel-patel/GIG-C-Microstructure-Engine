@@ -161,11 +161,12 @@ class DirectoryService:
           raw.extend(block)
          if length is not None and len(raw)!=int(length):raise ValueError('directory_content_length')
          files[kind]=bytes(raw)
-     previous=self.workspace.catalog
+     previous=self.workspace._catalog
      catalog,change=await asyncio.to_thread(_build_catalog,files,'HISTORICAL_SYNTHETIC' if self.fetcher else 'OBSERVED_OFFICIAL_RESPONSE',previous)
-     if self.workspace.catalog is not previous:raise ValueError('directory_snapshot_superseded')
+     if self.workspace._catalog is not previous:raise ValueError('directory_snapshot_superseded')
      require_grant()
-     self.workspace.catalog=catalog
+     if self.fetcher:self.workspace.catalog=catalog
+     else:self.workspace.install_observed_catalog(catalog,'official-directory',reference)
      self.state={'status':'ACCEPTED','last_error':None,'accepted_count':len(catalog.rows),'last_success':catalog.source['received_at'],'reconciliation':change}
    except asyncio.CancelledError:raise
    except (ValueError,OSError,UnicodeError,httpx.HTTPError,TimeoutError):
@@ -175,7 +176,11 @@ class DirectoryService:
  def view(self):
   try:self.workspace.permission('sec');sec_ready=True
   except ValueError:sec_ready=False
-  return {**self.state,'approved':self.approved(),'source':self.workspace.catalog.source,'catalog_count':len(self.workspace.catalog.rows),'actual_official_count':self.state['accepted_count'] if self.workspace.catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':self.workspace.issuer_source,'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
+  catalog=self.workspace.catalog
+  if self.workspace._catalog is not catalog and self.workspace._catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE':
+   state={'status':'PERMISSION_SCOPE_CHANGED','last_error':None,'accepted_count':0,'last_success':None}
+  else:state=self.state
+  return {**state,'approved':self.approved(),'source':catalog.source,'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':self.workspace.issuer_source,'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
  async def run(self):
   while True:
    if self.approved():

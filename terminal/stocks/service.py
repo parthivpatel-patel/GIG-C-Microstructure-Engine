@@ -23,7 +23,9 @@ class StockWorkspace:
         from .sec_config import resolve
         self.environment,self.sec_config = resolve(os.environ) if environment is None else (environment,{'source':'explicit_environment','error':None})
         from .market_catalog import MarketCatalog
-        self.catalog=MarketCatalog.configured(self.environment)
+        self._catalog=MarketCatalog.configured(self.environment)
+        self._configured_catalog=self._catalog
+        self._catalog_grant=None
         from .directory import DirectoryService
         self.directory=DirectoryService(self)
         self.issuers={};self.issuer_source=None;self.sec_identity_accepted=None;self.sec_accepted={};self.sec_refresh_state={}
@@ -37,6 +39,30 @@ class StockWorkspace:
         self._market_cache_grants={}
         self.market_history_cache=OrderedDict();self.market_history_pending=0
         self.xbrl_collections={};self.filing_ingestors={};self._managed_sec_filings={}
+    @property
+    def catalog(self):
+        if self._catalog_grant is None:
+            return self._catalog
+        kind,grant=self._catalog_grant
+        allowed=(self._current_market_grant('alpaca',grant) if kind=='alpaca'
+                 else self.directory._permission_reference()==grant)
+        return self._catalog if allowed else self._configured_catalog
+
+    @catalog.setter
+    def catalog(self,value):
+        self._catalog=value
+        self._catalog_grant=None
+
+    def install_observed_catalog(self,value,kind,grant):
+        if kind not in ('alpaca','official-directory') or grant is None:
+            raise AccessError('listing_catalog_grant')
+        allowed=(self._current_market_grant('alpaca',grant) if kind=='alpaca'
+                 else self.directory._permission_reference()==grant)
+        if not allowed:
+            raise AccessError('listing_catalog_grant_changed')
+        self._catalog=value
+        self._catalog_grant=(kind,grant)
+
     def create_sec_filing_ingestor(self,symbol,*,transport=None,enabled=False,allow_observed=False,permission_reference=None,taxonomy_urls=(),receipt_clock=None,sleep=None,random_source=None):
         from .sec_filing_ingest import FilingIngestor
         identity=self.resolve(symbol)
