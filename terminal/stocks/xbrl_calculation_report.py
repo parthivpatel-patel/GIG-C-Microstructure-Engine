@@ -121,7 +121,7 @@ def bind_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-neare
  supported={key:_context(ctx,issuer)for key,ctx in contexts.items()}
  for unit in units.values():
   if type(unit)is not dict or set(unit)!={'numerator','denominator','semantic_sha256'}or type(unit['numerator'])is not list or not 1<=len(unit['numerator'])<=8 or type(unit['denominator'])is not list or len(unit['denominator'])>8 or digest({k:unit[k]for k in('numerator','denominator')})!=unit['semantic_sha256']:raise XBRLError('calculation_report_unit_identity')
- groups={};excluded=[];ids=set();provenance={};footprint=0
+ groups={};excluded=[];ids=set();provenance={};footprint=0;entity_identifiers={}
  for fact in facts:
   if type(fact)is not dict or type(fact.get('source_fact_id'))is not str or not HEX.fullmatch(fact['source_fact_id'])or fact['source_fact_id']in ids:raise XBRLError('calculation_report_fact_identity')
   _source_fact(parsed,fact);ids.add(fact['source_fact_id'])
@@ -145,6 +145,11 @@ def bind_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-neare
   declaration_sources=declarations[fact['concept']]['source_documents']
   if type(declaration_sources)is not list or not 1<=len(declaration_sources)<=16:raise XBRLError('calculation_report_declaration_lineage')
   if any(uri not in docmap for uri in declaration_sources):raise XBRLError('calculation_report_declaration_lineage')
+  # The legacy context digest uses a routing CIK. The XBRL entity identifier
+  # value is the reported string and can distinguish two otherwise equal points.
+  scope=(fact['context_sha256'],fact['unit_sha256'])
+  if entity_identifiers.setdefault(scope,context['identifier_lexical'])!=context['identifier_lexical']:
+   raise XBRLError('calculation_report_ambiguous_entity_identifier')
   key=(fact['concept'],fact['context_sha256'],fact['unit_sha256']);groups.setdefault(key,[]).append({**fact,'value':value})
   if len(groups[key])>8:raise XBRLError('calculation_report_duplicate_budget')
   provenance[fact['source_fact_id']]={'concept':fact['concept'],'context_ref':fact['context_ref'],'unit_ref':fact['unit_ref'],'reported_lexical_value':fact['lexical_value'],'reported_numeric_value':value,'raw_fact_value':fact['value'],'declaration_documents':[{'uri':uri,'sha256':docmap[uri]}for uri in declaration_sources],'inline_source_segments':copy.deepcopy(fact.get('inline_source_segments'))}

@@ -66,8 +66,10 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
    values[f['source_fact_id']]=value;row['numeric_facts'].append({'source_fact_id':f['source_fact_id'],'value':value,'original_lexical_value':f['lexical_value'],'context_sha256':f['context_sha256'],'unit_sha256':f['unit_sha256']})
    points.setdefault((concept,f['context_sha256'],f['unit_sha256'],parsed['contexts'][f['context_ref']]['identifier_lexical']),[]).append({**f,'value':value})
   numbers={Fraction(v)for v in values.values()if v is not None};units={f['unit_sha256']for f in facts};nil=any(v is None for v in values.values())
+  identifiers={parsed['contexts'][f['context_ref']]['identifier_lexical']for f in facts}
   if unsupported or decl['abstract']:row.update(status='UNSUPPORTED',reason='DECLARATION_OR_CONTEXT_OUTSIDE_NUMERIC_PROFILE')
   elif len(numbers)>1 or len(units)>1 or numbers and nil:row.update(status='CONFLICTING',reason='CONTRADICTORY_REPORTED_VALUES_OR_UNITS')
+  elif len(identifiers)>1:row.update(status='UNSUPPORTED',reason='AMBIGUOUS_REPORTED_ENTITY_IDENTIFIERS')
   elif numbers:row.update(status='SUPPORTED',reason=None,value=next(v for v in values.values()if v is not None),unit=copy.deepcopy(parsed['units'][facts[0]['unit_ref']]))
   elif facts:row['reason']='NIL_REPORTED'
   essences=set();states=[];equality_checks=[]

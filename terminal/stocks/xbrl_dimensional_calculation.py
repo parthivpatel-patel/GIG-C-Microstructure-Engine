@@ -185,7 +185,7 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
   if context['opaque_segment']or context['period']['kind']=='forever':raise XBRLError('dimcalc_opaque_or_forever_context')
  for unit in units.values():
   if type(unit)is not dict or set(unit)!={'numerator','denominator','semantic_sha256'}or type(unit['numerator'])is not list or not 1<=len(unit['numerator'])<=8 or type(unit['denominator'])is not list or len(unit['denominator'])>8 or any(type(q)is not str or not QNAME.fullmatch(q)for q in unit['numerator']+unit['denominator'])or digest({k:unit[k]for k in('numerator','denominator')})!=unit['semantic_sha256']:raise XBRLError('dimcalc_unit_identity')
- groups={};aspects={};lineage={};ids=set();placements=set();footprint=0
+ groups={};aspects={};lineage={};ids=set();placements=set();footprint=0;entity_identifiers={}
  for fact in facts:
   if type(fact.get('source_fact_id'))is not str or not HEX.fullmatch(fact['source_fact_id'])or fact['source_fact_id']in ids:raise XBRLError('dimcalc_fact_identity')
   _source_fact(parsed,fact);ids.add(fact['source_fact_id']);context=contexts.get(fact['context_ref']);unit=units.get(fact['unit_ref'])
@@ -217,7 +217,11 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
    _value_check(fact,base,path,units)
    value=None if fact['nil']else sec.exact(Decimal(fact['lexical_value'].strip(' \t\r\n')))
   except (XBRLError,ValueError,InvalidOperation):raise XBRLError('dimcalc_numeric_type_or_value_unsupported')from None
-  aspect={'issuer_cik':issuer,'period':copy.deepcopy(context['period']),'dimensions':[{'dimension':k,'member':v}for k,v in sorted(reported.items())],'effective_dimension_values':[{'dimension':k,'member':v}for k,v in sorted(normalized.items())],'unit_sha256':unit['semantic_sha256'],'unit':copy.deepcopy(unit)};key=digest(aspect);aspects[key]=aspect;rows=groups.setdefault((fact['concept'],key),[]);rows.append({**fact,'value':value})
+  aspect={'issuer_cik':issuer,'period':copy.deepcopy(context['period']),'dimensions':[{'dimension':k,'member':v}for k,v in sorted(reported.items())],'effective_dimension_values':[{'dimension':k,'member':v}for k,v in sorted(normalized.items())],'unit_sha256':unit['semantic_sha256'],'unit':copy.deepcopy(unit)}
+  key=digest(aspect)
+  if entity_identifiers.setdefault(key,context['identifier_lexical'])!=context['identifier_lexical']:
+   raise XBRLError('dimcalc_ambiguous_entity_identifier')
+  aspects[key]=aspect;rows=groups.setdefault((fact['concept'],key),[]);rows.append({**fact,'value':value})
   if len(rows)>8:raise XBRLError('dimcalc_duplicate_budget')
   declsources=dts['concepts'][fact['concept']]['source_documents']
   if not declsources or any(u not in docmap for u in declsources):raise XBRLError('dimcalc_declaration_lineage')
