@@ -18,8 +18,9 @@ def admit(workspace,symbol,collection):
  for parsed in clone._filings.values():selected_financials(parsed)
  candidate=dict(workspace.xbrl_collections);candidate[symbol]=clone
  if len(candidate)>MAX_COMPANIES or sum(len(canonical(c._filings))for c in candidate.values())>MAX_BYTES:raise XBRLError('xbrl_product_memory_budget')
+ receipt={'schema':'gig.company.xbrl.admission.v1','symbol':symbol,'issuer_cik':clone.cik,'collection_sha256':clone._identity(clone._filings),'origin':clone.origin,'provider_requested':False}
  workspace.xbrl_collections=candidate
- return {'schema':'gig.company.xbrl.admission.v1','symbol':symbol,'issuer_cik':clone.cik,'collection_sha256':clone._identity(clone._filings),'origin':clone.origin,'provider_requested':False}
+ return receipt
 
 def company_contract(workspace,symbol,as_of,*,role=None,form='10-K',profile='legacy-v1'):
  if profile not in('legacy-v1','accuracy-extension-v2'):raise XBRLError('statement_profile_unsupported')

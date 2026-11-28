@@ -768,15 +768,11 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             if action in ('save-checkpoint','restore-checkpoint'):
                 return await stocks.sec_filing_checkpoint(symbol,'save' if action=='save-checkpoint' else 'restore',
                                                           value.get('revision_sha256'))
-            coordinator=stocks.authorized_sec_filing_ingestor(symbol)
             options={key:value[key] for key in optional if key in value}
             if action=='discover':
+                coordinator=stocks.authorized_sec_filing_ingestor(symbol)
                 return await coordinator.discover_filings(start=value['start'],end=value['end'],**options)
-            receipt=await coordinator.ingest(value['accession'],**options)
-            # Installation is explicit and rechecks the same observed processing grant.
-            if stocks.authorized_sec_filing_ingestor(symbol) is not coordinator:
-                raise IngestError('sec_xbrl_coordinator_scope_changed')
-            stocks.install_sec_filing_result(symbol)
+            receipt=await stocks.acquire_sec_filing(symbol,value['accession'],**options)
             return {**receipt,'installed':True,'accession':value['accession']}
         except IngestError as exc:
             return error('SEC_FILING_REJECTED',str(exc),429 if str(exc)=='sec_ingest_busy' else 422)

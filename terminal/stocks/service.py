@@ -215,6 +215,18 @@ class StockWorkspace:
         coordinator=self.filing_ingestors.get(symbol)
         if coordinator is None or coordinator.state not in('ACCEPTED','PAUSED_RESTORED'):raise AccessError('sec_ingestor_result_not_admitted')
         return self.admit_xbrl_collection(symbol,coordinator.collection)
+
+    async def acquire_sec_filing(self,symbol,accession,**options):
+        from .sec_filing_ingest import IngestError
+        coordinator=self.authorized_sec_filing_ingestor(symbol)
+
+        def publish(collection):
+            if self.authorized_sec_filing_ingestor(symbol) is not coordinator:
+                raise IngestError('sec_xbrl_coordinator_scope_changed')
+            self.admit_xbrl_collection(symbol,collection)
+
+        return await coordinator.ingest(accession,publish_collection=publish,**options)
+
     def admit_xbrl_collection(self,symbol,collection):
         from .xbrl_product import admit
         return admit(self,symbol,collection)

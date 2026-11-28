@@ -253,7 +253,7 @@ class FilingIngestor:
      row_truncated|=parsed['integrity']['truncated'];groups.append((parsed['filings'],source(k)))
     rows,truncated=schedule(groups,start,end,max_filings)
     return {'schema':'gig.sec.filing_schedule.v1','issuer_cik':self.cik,'start':start,'end':end,'entries':rows,'shards_read':min(len(advertised),max_shards),'shards_deferred':max(0,len(advertised)-max_shards),'truncated':truncated or row_truncated or len(advertised)>max_shards,'complete_history':False,'requests':budget['requests'],'response_bytes':budget['bytes'],'scope':'Explicit metadata plan only;explicit ingest requires advertised shard name and independent source revalidation'}
- async def ingest(self,accession,*,document=None,amends_accession=None,fresh=False,store=None,metadata_shard=None,inline_manifest=None,transformation_profile=None,numeric_profile=None,namespace_locations=None):
+ async def ingest(self,accession,*,document=None,amends_accession=None,fresh=False,store=None,metadata_shard=None,inline_manifest=None,transformation_profile=None,numeric_profile=None,namespace_locations=None,publish_collection=None):
   if type(accession)is not str or not re.fullmatch('[0-9]{10}-[0-9]{2}-[0-9]{6}',accession):raise IngestError('sec_ingest_accession')
   if document is not None:filename(document)
   from .inline_set import TRANSFORMATION_PROFILES
@@ -269,7 +269,9 @@ class FilingIngestor:
   for location in namespace_locations.values():
    self._url(location,accession)
   if type(fresh)is not bool:raise IngestError('sec_ingest_query')
-  self._headers()
+  if publish_collection is not None and (not callable(publish_collection) or store is not None):
+   raise IngestError('sec_ingest_publication_target')
+  headers=self._headers()
   if self.lock.locked():raise IngestError('sec_ingest_busy')
   async with self.lock:
    self.state='LOADING';stage={};budget={'requests':0,'bytes':0}
@@ -348,9 +350,15 @@ class FilingIngestor:
      if previous is not None and any(canonical(previous[k])!=canonical(plan[k])for k in('metadata','instance_key','gaap_namespace','amends_accession')):raise IngestError('sec_ingest_immutable_filing_changed')
      if previous is not None and set(previous['document_keys'])!=set(plan['document_keys']):raise IngestError('sec_ingest_immutable_filing_changed')
      candidate=self._rebuild(plans,sources)
+     next_cache={url:v for url,v in self.cache.items()if v[1]in sources}
+     next_cache.update({r['url']:(self.clock(),k)for k,r in stage.items()if k in sources})
+     receipt={'schema':'gig.sec.filing_ingestion.v1','status':'ACCEPTED','origin':self.origin,'issuer_cik':self.cik,'filings':len(plans),'collection_sha256':candidate._identity(candidate._filings),'requests':budget['requests'],'response_bytes':budget['bytes'],'complete_history':False,'live_stream_connected':False,'scope':'Bounded read-only source transaction;not streaming or independent source authentication'}
+     if self._headers()!=headers:raise IngestError('sec_ingest_publication_permission_changed')
      if store is not None:store.save(self._image(plans,sources,candidate))
-     self.plans=plans;self.sources=sources;self.collection=candidate;self.cache={url:v for url,v in self.cache.items()if v[1]in sources};self.cache.update({r['url']:(self.clock(),k)for k,r in stage.items()if k in sources});self.state='ACCEPTED';self.last_error=None;self.metrics['committed_filings']=len(plans)
-     return {'schema':'gig.sec.filing_ingestion.v1','status':'ACCEPTED','origin':self.origin,'issuer_cik':self.cik,'filings':len(plans),'collection_sha256':candidate._identity(candidate._filings),'requests':budget['requests'],'response_bytes':budget['bytes'],'complete_history':False,'live_stream_connected':False,'scope':'Bounded read-only source transaction;not streaming or independent source authentication'}
+     if publish_collection is not None:publish_collection(candidate)
+     self.plans=plans;self.sources=sources;self.collection=candidate;self.cache=next_cache
+     self.state='ACCEPTED';self.last_error=None;self.metrics['committed_filings']=len(plans)
+     return receipt
    except BaseException as exc:
     self.state='CANCELLED'if isinstance(exc,asyncio.CancelledError)else'FAILED';self.last_error=str(exc)if isinstance(exc,IngestError)else'sec_ingest_validation_or_resource_failure';self.metrics['failed_transactions']+=1;raise
  def _image(self,plans,sources,collection):
