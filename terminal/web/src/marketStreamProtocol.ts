@@ -5,7 +5,7 @@ export function parseMarketEvent(event:string):unknown|null{
  if(types.some(x=>x==='event: error'))throw Error('Stock push snapshot rejected');
  if(!data.length)return null;
  if(types.length!==1||types[0]!=='event: state'||data.length!==1)throw Error('Unsupported stock push frame');
- return JSON.parse(data[0].slice(6));
+ return parseLiveMarketJson(data[0].slice(6));
 }
 export class MarketEventDecoder {
  private buffer='';private decoder=new TextDecoder('utf-8',{fatal:true});
@@ -19,3 +19,5 @@ export class MarketEventDecoder {
  }
  finish(){this.buffer+=this.decoder.decode();if(this.buffer.trim())throw Error('Truncated stock push frame')}
 }
+import {parseLiveMarketJson} from './offlineJson';
+

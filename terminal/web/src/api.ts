@@ -1,6 +1,6 @@
 import {validateState} from './contracts';import type {TerminalState} from './contracts';
 import {decoded} from './response';
-import {parseBoundedOfflineJson,parseOfflineJson} from './offlineJson';
+import {parseBoundedOfflineJson,parseLiveMarketJson,parseOfflineJson} from './offlineJson';
 export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=10000,signal?:AbortSignal):Promise<T>{
  const controller=new AbortController(),cancel=()=>controller.abort();
  const timer=setTimeout(cancel,Math.min(30000,Math.max(1000,timeoutMs)));
@@ -13,7 +13,10 @@ export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=100
   if(!/^[A-Za-z0-9_-]{43}$/.test(capability.proof))throw new Error('Invalid request proof');
   headers['X-GIG-Request-Proof']=capability.proof;
  }
- return await decoded(await fetch('/api/v1'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal}),controller.signal) as T;
+ return await decoded(
+  await fetch('/api/v1'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal}),
+  controller.signal,path==='/stocks/live'?parseLiveMarketJson:undefined,
+ ) as T;
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}}
 export async function getState(signal?:AbortSignal):Promise<TerminalState>{return validateState(await request('/state',undefined,10000,signal))}
 /** Cache-only v2 reads; caller cannot provide an arbitrary host or mutation. */
