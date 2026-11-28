@@ -52,11 +52,24 @@ Result<Schedule> pov(PlanConfig c,std::span<const VolumePoint> volume,std::uint6
     if(auto e=validate_plan(c,r))return Result<Schedule>::failure(e.code,e.field);
     if(denominator==0 || numerator>denominator || volume.size()>4096)return Result<Schedule>::failure(ErrorCode::invalid_range,"execution.participation");
     try{
-        std::pmr::vector<ChildSlice> slices(r);std::uint64_t cumulative=0,submitted=0;
-        for(std::size_t i=0;i<volume.size();++i){const auto& v=volume[i];if(v.available_at<c.start || v.available_at>c.end || (i && (v.available_at<volume[i-1].available_at || v.ordinal<=volume[i-1].ordinal)))fail(ErrorCode::ordering_error,"execution.causal_volume");
-            auto sum=types::detail::add(cumulative,v.lots.value());if(!sum)fail(ErrorCode::overflow,"execution.volume");cumulative=*sum.data;
-            auto budget=static_cast<std::uint64_t>(static_cast<Unsigned>(cumulative)*numerator/denominator);auto wanted=std::min(c.target.value(),budget);
-            append(slices,c,v.available_at,wanted-submitted);submitted=wanted;
+        std::pmr::vector<ChildSlice> slices(r);
+        Unsigned cumulative=0;
+        std::uint64_t submitted=0;
+        const auto target=c.target.value();
+        const auto scaled_target=static_cast<Unsigned>(target)*denominator;
+        const auto saturation=numerator?scaled_target/numerator+(scaled_target%numerator!=0):Unsigned{0};
+        for(std::size_t i=0;i<volume.size();++i){
+            const auto& point=volume[i];
+            if(point.available_at<c.start || point.available_at>c.end ||
+                (i && (point.available_at<volume[i-1].available_at || point.ordinal<=volume[i-1].ordinal)))
+                fail(ErrorCode::ordering_error,"execution.causal_volume");
+            // At most 4096 u64 lots fit in the wide accumulator. Below the
+            // saturation threshold the product is smaller than target*denominator.
+            cumulative+=point.lots.value();
+            const auto wanted=!numerator?std::uint64_t{0}:cumulative>=saturation?target:
+                static_cast<std::uint64_t>(cumulative*numerator/denominator);
+            append(slices,c,point.available_at,wanted-submitted);
+            submitted=wanted;
         }
         return Result<Schedule>::success(Schedule(c,Algorithm::pov,false,Available<Identity>::missing(MissingReason::not_applicable),std::move(slices),std::pmr::vector<std::uint64_t>(r),std::pmr::vector<VolumePoint>(volume.begin(),volume.end(),r),numerator,denominator));
     }catch(const Failure& e){return Result<Schedule>::failure(e.error.code,e.error.field);}catch(const std::bad_alloc&){return Result<Schedule>::failure(ErrorCode::resource_exhausted,"execution.pov");}
