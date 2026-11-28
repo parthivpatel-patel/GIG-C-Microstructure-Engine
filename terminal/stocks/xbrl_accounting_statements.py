@@ -17,6 +17,7 @@ from .xbrl_accuracy import calculation_duplicates,calculation_consistency
 from .xbrl_calculation_report import _original_decimal_weight,WEIGHTED_PROFILE
 from .xbrl_accounting_relationships import extract_accounting_relationships,_extract
 from .xbrl_dts_source_audit import reconstruct_admitted_inline
+from .xbrl_labels import LANGUAGE,original_labels,statement_labels
 
 MAX_OUTPUT=1024*1024;MAX_PERIODS=12;MAX_CONCEPTS=128
 UNDIMENSIONED_SCOPE = 'UNDIMENSIONED_REPORT_ENTITY'
@@ -77,7 +78,7 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
   rows.append(row)
  return rows,points
 
-def _section(parsed,graph,relations,binding):
+def _section(parsed,graph,relations,binding,label_index=None):
  role=binding['presentation_role'];accounting_role=binding['accounting_role'];result={'presentation_role':role,'accounting_role':accounting_role,'status':'UNAVAILABLE','reason':'PRESENTATION_ROLE_NOT_DESIGNATED','periods':[],'relationships':[]}
  calculation_role=binding.get('calculation_role',role)
  if 'calculation_role'in binding:
@@ -86,6 +87,8 @@ def _section(parsed,graph,relations,binding):
                         if n['kind']=='calculation' and n['role']==calculation_role]
   if len(calculation_networks)>1:raise XBRLError('accounting_statement_ambiguous_calculation_role')
   result['calculation_role_status']='SOURCE_ROLE_PRESENT'if calculation_networks else'SOURCE_ROLE_NOT_IN_SELECTED_FILING'
+ language=binding.get('label_language')
+ if language is not None:result.update(label_language=language,labels={})
  scoped=binding.get('context_scope')==UNDIMENSIONED_SCOPE
  if scoped:result.update(context_scope=UNDIMENSIONED_SCOPE,excluded_context_fact_count=0)
  if role is None:return result
@@ -105,6 +108,7 @@ def _section(parsed,graph,relations,binding):
   if concept in seen:continue
   seen.add(concept);order.append(concept);pending.extend(reversed(children.get(concept,[])))
  if seen!=concepts:raise XBRLError('accounting_statement_unreachable_concept')
+ if language is not None:result['labels']=statement_labels(net,order,language,label_index)
  facts_by_period={}
  for fact in parsed['facts']:
   if fact['concept'] not in concepts:continue
@@ -166,11 +170,13 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
   if type(bindings)is not dict or set(bindings)!=set(KINDS):raise XBRLError('accounting_statement_role_binding')
   for binding in bindings.values():
    required={'presentation_role','accounting_role'}
-   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role'}
+   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role','label_language'}
        or any(binding[key] is not None and (type(binding[key])is not str or not 1<=len(binding[key])<=512)for key in required)
        or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE
        or 'calculation_role'in binding and (type(binding['calculation_role'])is not str
-            or not 1<=len(binding['calculation_role'])<=512)):
+            or not 1<=len(binding['calculation_role'])<=512)
+       or 'label_language'in binding and (type(binding['label_language'])is not str
+            or not LANGUAGE.fullmatch(binding['label_language']))):
     raise XBRLError('accounting_statement_role_binding')
   presentations=[v['presentation_role']for v in bindings.values()if v['presentation_role']is not None]
   if len(presentations)!=len(set(presentations)):raise XBRLError('accounting_statement_ambiguous_presentation_roles')
@@ -195,7 +201,11 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
   parsed,graph,relations=_plain_sources(entry,stored,source,allow_observed=collection.allow_observed)
  if relations.get('complete_definition_scope')is not True:raise XBRLError('accounting_statement_definition_scope')
  result.update(accounting_report=relations,original_parsed_sha256=parsed['canonical_sha256'],admitted_parsed_sha256=stored['canonical_sha256'],dts_sha256=graph['canonical_sha256'])
- for kind in KINDS:result['statements'][kind]=_section(parsed,graph,relations,role_bindings[accession][kind])
+ selected_bindings=role_bindings[accession]
+ label_index=None
+ if any('label_language'in binding for binding in selected_bindings.values()):
+  label_index=original_labels(graph,entry['taxonomy_documents']if 'document_set'in stored else entry['documents'])
+ for kind in KINDS:result['statements'][kind]=_section(parsed,graph,relations,selected_bindings[kind],label_index)
  available=sum(v['status']=='AVAILABLE'for v in result['statements'].values());result.update(status='AVAILABLE'if available==3 else'PARTIAL'if available else'UNAVAILABLE',reason=None if available==3 else'SOME_SOURCE_VIEWS_UNAVAILABLE')
  return _finish(result),parsed,graph
 

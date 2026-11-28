@@ -3,7 +3,7 @@ import {requestV2} from './api';
 import {StatementComparison,StatementComparisonView} from './StatementComparison';
 import {readOfflineJson,readBoundedOfflineJson,MAX_OFFLINE_BYTES} from './offlineJson';
 import {verifySourceAccounting,verifyInlineAudit,MAX_SOURCE_ACCOUNTING_BYTES,MAX_SOURCE_ACCOUNTING_NODES} from './financialSourceContract';
-import type {SourceAccountingPacket,InlineAuditPacket} from './financialSourceContract';
+import type {SourceAccountingPacket,InlineAuditPacket,StatementLabel} from './financialSourceContract';
 import {createSourceImportGuard} from './sourceImportGuard';
 
 import {verifyStatementComparison} from './statementComparisonContract';
@@ -72,6 +72,7 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
  const [packet,setPacket]=useState<Packet|StatementComparisonPacket|CalculationPacket|null>(null),[pending,setPending]=useState<RetainedKind|null>(null);
  const [previous,setPrevious]=useState('');
  const [undimensioned,setUndimensioned]=useState(false);
+ const [labelLanguage,setLabelLanguage]=useState('');
  const [calculationRole,setCalculationRole]=useState('');
  const [calculationProfile,setCalculationProfile]=useState('exact');
  const [error,setError]=useState('');
@@ -92,6 +93,7 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
    const bindings=Object.fromEntries(statementKinds.map(([kind])=>[kind,{
     presentation_role:roles[kind]?.presentation_role||null,accounting_role:roles[kind]?.accounting_role||null,
     ...(undimensioned?{context_scope:'UNDIMENSIONED_REPORT_ENTITY'}:{}),
+    ...(labelLanguage?{label_language:labelLanguage}:{}),
     ...(roles[kind]?.calculation_role?{calculation_role:roles[kind]?.calculation_role}:{}),
    }]));
    if(action==='comparison'&&acceptanceNanoseconds(previous)>=acceptanceNanoseconds(asOf)){
@@ -135,6 +137,9 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
     <label>Exact calculation role (optional)<input value={roles[key]?.calculation_role??''} maxLength={512}
      onChange={e=>update(key,'calculation_role',e.target.value)}/></label>
    </fieldset>)}
+   <label>Original label language (optional)<input disabled={pending!==null} value={labelLanguage}
+    placeholder="en-US" maxLength={44} pattern="[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}"
+    onChange={event=>setLabelLanguage(event.target.value)}/></label>
    <label><input type="checkbox" checked={undimensioned} disabled={pending!==null}
     onChange={event=>setUndimensioned(event.target.checked)}/>Use only undimensioned contexts for the reporting entity</label>
    <button disabled={pending!==null||!Object.values(roles).some(row=>row?.presentation_role)}>Analyze statement roles</button>
@@ -191,14 +196,20 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
   {a.lineage&&<details><summary>Explicit supplied amendment lineage · {a.lineage.status}</summary><p>Each supplied source remains separate. No additive amendment filling or complete-history claim.</p>{a.lineage.sources.map(s=><p key={s.source.accession}>{s.source.accession} · accepted {s.source.accepted_at??'unavailable'} · original <code>{s.source.source_sha256}</code> · admitted parsed <code>{s.parsed_sha256}</code></p>)}</details>}
   {Object.entries(a.statements).map(([kind,statement])=><section key={kind} aria-label={`${kind.replaceAll('_',' ')} source view`}><h6>{kind.replaceAll('_',' ')} · {statement.status}</h6><p>Caller-designated presentation role: {statement.presentation_role??'unavailable'} · accounting relationship role: {statement.accounting_role??'unavailable'}</p>{statement.calculation_role&&<p>Calculation role {statement.calculation_role} · {statement.calculation_role_status==='SOURCE_ROLE_PRESENT'?'present in filing':'unavailable in selected filing'}</p>}{statement.context_scope&&<p>Undimensioned reporting-entity contexts · {statement.excluded_context_fact_count} out-of-scope facts retained in the original filing.</p>}{statement.reason&&<p role="status">{statement.reason}</p>}
    {statement.periods.map((period,index)=><section key={index} aria-label={`${kind.replaceAll('_',' ')} period ${index+1}`}><p><strong>Exact reported period: {period.start??'Instant'} → {period.end}</strong></p>
-    <div role="region" aria-label={`${kind.replaceAll('_',' ')} source-accounting table ${index+1}`} tabIndex={0} style={{overflowX:'auto'}}><table><caption>Original source facts and explicit relationship classifications; incomplete statement</caption><thead><tr><th scope="col">Source concept</th><th scope="col">Reported value and status</th><th scope="col">Units and source evidence</th></tr></thead><tbody>{period.rows.map(row=><AccountingRow key={row.concept} row={row}/>)}</tbody></table></div>
+    <div role="region" aria-label={`${kind.replaceAll('_',' ')} source-accounting table ${index+1}`} tabIndex={0} style={{overflowX:'auto'}}><table><caption>Original source facts and explicit relationship classifications; incomplete statement</caption><thead><tr><th scope="col">Source concept</th><th scope="col">Reported value and status</th><th scope="col">Units and source evidence</th></tr></thead><tbody>{period.rows.map(row=><AccountingRow key={row.concept} row={row} label={statement.labels?.[row.concept]}/>)}</tbody></table></div>
     {period.calculations.length>0&&<details><summary>Exact source calculation intervals</summary><p>Diagnostics retain missing inputs and original aspects; they do not select reported values or certify accounting validity.</p>{period.calculations.map((check,i)=><div key={i}><p>{check.parent??'Network'} · {check.calculation?.status??check.status??'unavailable'}</p>{check.calculation&&<><p>Context <code>{check.context_sha256}</code> · unit <code>{check.unit_sha256}</code></p><ExactInterval label="Parent enclosure" interval={check.calculation.parent_interval}/><ExactInterval label="Weighted-sum enclosure" interval={check.calculation.weighted_sum_interval}/><ExactInterval label="Residual enclosure" interval={check.calculation.residual_interval}/></>}</div>)}</details>}
    </section>)}
   </section>)}
  </section>;
 }
 
-function AccountingRow({row}:{row:Row}){return <tr><th scope="row">{row.concept}</th><td><p>{row.status} · {row.value??'Value unavailable'}</p>{row.reason&&<p>{row.reason}</p>}<p>Source equivalence: {row.equivalence_status}</p><p>Source essence concept: {row.essence_concept??'unavailable'}</p></td><td>
+function AccountingRow({row,label}:{row:Row;label?:StatementLabel}){return <tr><th scope="row">
+ {label?.text&&<div>{label.text}</div>}
+ <code>{row.concept}</code>
+ {label&&<details><summary>Original taxonomy label · {label.status}</summary>
+ <p>{label.role??'No unique preferred label role'}</p>{label.sources.map((source,index)=><p key={index}>
+ {source.language} · {source.source_uri} · <code>{source.source_sha256}</code> · resource {source.resource_node_ordinal}</p>)}
+ </details>}</th><td><p>{row.status} · {row.value??'Value unavailable'}</p>{row.reason&&<p>{row.reason}</p>}<p>Source equivalence: {row.equivalence_status}</p><p>Source essence concept: {row.essence_concept??'unavailable'}</p></td><td>
  {row.unit?<p>{row.unit.numerator.join(' × ')}{row.unit.denominator.length?' / '+row.unit.denominator.join(' × '):''}</p>:<p>Projected unit unavailable</p>}
  <details><summary>Original declaration and relationship classification</summary><p>{row.classification.basis}</p><p>Declared type {row.classification.declared_type} · period type {row.classification.period_type} · balance {row.classification.balance??'unspecified'}</p><p>Accounting metric unavailable; no GAAP alias inferred.</p>{row.classification.declaration_documents.map(d=><p key={d.uri}>{d.uri} · <code>{d.sha256}</code></p>)}{row.accounting_relationships.map((r,i)=><div key={i}><p>{r.kind} · {r.role} · {r.from} → {r.to}</p>{r.provenance.map((arc,j)=><p key={j}>Original relationship source {arc.source_uri} · <code>{arc.source_sha256}</code></p>)}{r.checks.map((c,j)=><div key={j}><p>Source relationship check: {c.status}</p>{c.source_fact_ids.map(id=><p key={id}>Comparison source fact <code>{id}</code></p>)}{c.essence_facts?.map(f=><p key={f.source_fact_id}>Essence reported value {f.reported_value??'unavailable'} · lexical {f.lexical_value} · source fact <code>{f.source_fact_id}</code></p>)}{c.alias_facts?.map(f=><p key={f.source_fact_id}>Alias reported value {f.reported_value??'unavailable'} · lexical {f.lexical_value} · source fact <code>{f.source_fact_id}</code></p>)}</div>)}</div>)}</details>
  <details><summary>{row.facts.length} original reported fact reference(s)</summary>{row.facts.length===0&&<p>No reported source fact. Missing values remain unavailable.</p>}{row.facts.map(f=><p key={f.source_fact_id}><code>{f.source_fact_id}</code> · context {f.context_ref} · unit {f.unit_ref??'unavailable'} · lexical <span>{f.lexical_value||'(empty)'}</span> · nil {f.nil?'true':'false'} · decimals {f.decimals??'unspecified'} · precision {f.precision??'unspecified'} · context SHA <code>{f.context_sha256}</code> · unit SHA <code>{f.unit_sha256??'unavailable'}</code></p>)}{row.numeric_facts.map(f=><p key={f.source_fact_id}>Source numeric value {f.value??'unavailable'} · fact <code>{f.source_fact_id}</code> · original lexical {f.original_lexical_value}</p>)}</details>

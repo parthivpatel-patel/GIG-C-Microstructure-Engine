@@ -22,8 +22,10 @@ type AccountingRelation={kind:string;role:string;from:string;to:string;declarati
 export type AccountingRow={concept:string;status:string;reason:string|null;value:string|null;unit:Unit|null;facts:SourceFact[];numeric_facts:{source_fact_id:string;value:string|null;original_lexical_value:string;context_sha256:string;unit_sha256:string|null}[];classification:{basis:string;concept:string;declared_type:string|null;period_type:string|null;balance:string|null;accounting_metric:null;declaration_documents:{uri:string;sha256:string}[]};essence_concept:string|null;equivalence_status:string;accounting_relationships:AccountingRelation[]};
 type MathCheck={status:string;reason:string|null;parent_interval:Bounds|null;weighted_sum_interval:Bounds|null;residual_interval:Bounds|null;source_fact_ids:string[];terms:{concept:string;weight:Rational;source_fact_ids:string[];weighted_interval:Bounds}[];[key:string]:unknown};
 type Calculation={weight_profile?:string;parent?:string;context_sha256?:string;identifier_lexical?:string;unit_sha256?:string;calculation?:MathCheck;relationship_provenance?:Provenance[][];status?:string;issues?:string[]};
-type Section={calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
-type Arc={from:string;to:string;weight?:Rational;provenance:Provenance[];[key:string]:unknown};
+export type StatementLabel={status:string;role:string|null;text:string|null;
+ sources:{text:string;language:string;role:string;source_uri:string;source_sha256:string;arc_node_ordinal:number;resource_node_ordinal:number}[]};
+type Section={label_language?:string;labels?:Record<string,StatementLabel>;calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
+type Arc={from:string;to:string;preferred_label?:string|null;weight?:Rational;provenance:Provenance[];[key:string]:unknown};
 type AccountingNetwork={kind:string;role:string;arcrole:string;arcs:(Arc&{checks:RelationCheck[];declaration_constraints:unknown})[];[key:string]:unknown};
 type Audit={namespace_import_locations?:Record<string,string>;embedded_profile:string|null;schema:string;status:string;profile:string;parsed_sha256:string;dts_sha256:string;source_sha256:string;source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;provider_requested:false;independent_source_authentication:false;documents:{uri:string;sha256:string}[];sha256:string};
 type Accounting={schema:string;instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;form_family:string;collection_sha256:string;status:string;reason:string|null;source_filing:SourceFiling|null;admitted_parsed_sha256:string|null;original_parsed_sha256:string|null;dts_sha256:string|null;lineage:Lineage|null;accounting_report:null|{schema:string;profile:string;source_filing:SourceFiling;parsed_sha256:string;dts_sha256:string;source_audit:Audit|InlineReceipt;excluded_source_content?:{source_uri:string;source_sha256:string;kind:string;count:number}[];complete_definition_scope:true;networks:AccountingNetwork[];gaap_aliases_inferred:false;facts_inferred:false;provider_requested:false;selected_reported_value:null;sha256:string};statements:Record<string,Section>;complete_statements:false;complete_history:false;policy:string;read_only:true;provider_requested:false;sha256:string};
@@ -217,6 +219,7 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
   let unavailable:string|null=section.presentation_role===null?'PRESENTATION_ROLE_NOT_DESIGNATED':!net?'PRESENTATION_ROLE_NOT_IN_SELECTED_FILING':!net.usable?'PRESENTATION_NETWORK_UNSUPPORTED':section.accounting_role!==null&&!r.networks.some(n=>n.role===section.accounting_role)?'ACCOUNTING_ROLE_NOT_IN_SELECTED_FILING':!net.arcs.length?'EMPTY_PRESENTATION_NETWORK':null;
   const order:string[]=[],concepts=new Set(net?.arcs.flatMap(arc=>[arc.from,arc.to]));
   if(!unavailable&&net){const pending=[...net.roots].reverse(),seen=new Set<string>();while(pending.length){const c=pending.pop()!;if(seen.has(c))continue;seen.add(c);order.push(c);pending.push(...net.arcs.filter(arc=>arc.from===c).map(arc=>arc.to).reverse())}if(seen.size!==concepts.size||[...seen].some(c=>!concepts.has(c)))bad()}
+  verifyStatementLabels(section,unavailable?[]:order,net?.arcs??[],docs);
   const calculationRole=section.calculation_role??section.presentation_role;
   if(section.calculation_role!==undefined){
    if(typeof section.calculation_role!=='string'||!section.calculation_role.length||section.calculation_role.length>512)bad();
@@ -254,6 +257,32 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
   }
  }if(p.status!==(available===3?'AVAILABLE':available?'PARTIAL':'UNAVAILABLE'))bad();return p;
 }
+const labelLanguage=/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/;
+function verifyStatementLabels(section:Section,concepts:string[],arcs:Arc[],docs:Map<string,string>){
+ const language=section.label_language,labels=section.labels;
+ if(language===undefined){if(labels!==undefined)bad();return}
+ if(typeof language!=='string'||!labelLanguage.test(language)||!labels||Array.isArray(labels))bad();
+ equal(Object.keys(labels).sort(),[...concepts].sort());
+ const roles=new Map<string,Set<string>>(),standard='http://www.xbrl.org/2003/role/label';
+ for(const arc of arcs){const incoming=roles.get(arc.to)??new Set<string>();incoming.add(arc.preferred_label??standard);roles.set(arc.to,incoming)}
+ for(const concept of concepts){
+  const received=labels[concept],preferred=roles.get(concept)??new Set([standard]);
+  if(!received||!Array.isArray(received.sources)||received.sources.length>16||
+     received.role!==(preferred.size===1?[...preferred][0]:null))bad();
+  for(const source of received.sources){
+   if(!source||source.role!==received.role||typeof source.language!=='string'||source.language.toLowerCase()!==language.toLowerCase()||
+      typeof source.text!=='string'||!source.text.trim()||Array.from(source.text).length>512||
+      docs.get(source.source_uri)!==source.source_sha256||
+      [source.arc_node_ordinal,source.resource_node_ordinal].some(n=>!Number.isSafeInteger(n)||n<1||n>30000))bad();
+  }
+  const texts=new Set(received.sources.map(source=>source.text));
+  const expected=received.role===null?'AMBIGUOUS_PREFERRED_ROLE':texts.size>1?'CONFLICTING_LABELS':texts.size?'AVAILABLE':'LABEL_NOT_REPORTED';
+  if(received.status!==expected&&!(received.role!==null&&received.status==='UNSUPPORTED_LABEL_RELATIONSHIP')||
+     received.status==='AVAILABLE'&&received.text!==[...texts][0]||
+     received.status!=='AVAILABLE'&&received.text!==null)bad();
+ }
+}
+
 const WEIGHTED_PROFILE='SOURCE_BOUND_DECIMAL_WEIGHT_CALCULATIONS_V2';
 function decimalWeightNetwork(net:Graph['effective_relationships']['networks'][number],g:Graph):boolean{
  if(net.usable||net.issues.length!==1||net.issues[0]!=='WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE')return false;
