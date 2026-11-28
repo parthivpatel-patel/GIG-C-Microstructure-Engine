@@ -19,6 +19,7 @@ from .xbrl_accounting_relationships import extract_accounting_relationships,_ext
 from .xbrl_dts_source_audit import reconstruct_admitted_inline
 
 MAX_OUTPUT=1024*1024;MAX_PERIODS=12;MAX_CONCEPTS=128
+UNDIMENSIONED_SCOPE = 'UNDIMENSIONED_REPORT_ENTITY'
 
 def _finish(result):
  result['sha256']=digest(result)
@@ -36,7 +37,11 @@ def _number(fact,parsed,graph):
  value=None if fact['nil']else sec.exact(Decimal(lexical));_value_check({**fact,'value':value},base,path,parsed['units'])
  return value
 
-def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document_hashes):
+def _in_scope(context, issuer):
+ return context['issuer_cik']==issuer and not context['dimensions'] and not context['opaque_segment']
+
+
+def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document_hashes,scoped):
  rows=[];points={}
  for concept in concepts:
   entry=graph['concepts'][concept];decl=entry['declaration'];facts=period_facts.get(concept,[])
@@ -59,7 +64,9 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
     checks=[]
     for check in arc['checks']:
      context=ctx_by_sha.get(check.get('context_sha256'))
-     if context is None or tuple(context['period'][k]for k in('start','end'))==period:checks.append(copy.deepcopy(check))
+     if context is None or (tuple(context['period'][k]for k in('start','end'))==period
+        and (not scoped or _in_scope(context,parsed['source']['issuer_cik']))):
+      checks.append(copy.deepcopy(check))
     row['accounting_relationships'].append({'kind':net['kind'],'role':net['role'],'from':arc['from'],'to':arc['to'],'declaration_constraints':copy.deepcopy(arc['declaration_constraints']),'checks':checks,'provenance':copy.deepcopy(arc['provenance'])})
     if net['kind']=='essence-alias':essences.add(arc['from']);states.extend(c['status']for c in checks);equality_checks.extend(checks)
   if len(essences)>1:row.update(status='UNSUPPORTED',reason='MULTIPLE_SOURCE_ESSENCE_CANDIDATES',value=None,unit=None,equivalence_status='AMBIGUOUS_SOURCE_RELATIONSHIPS')
@@ -72,6 +79,8 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
 
 def _section(parsed,graph,relations,binding):
  role=binding['presentation_role'];accounting_role=binding['accounting_role'];result={'presentation_role':role,'accounting_role':accounting_role,'status':'UNAVAILABLE','reason':'PRESENTATION_ROLE_NOT_DESIGNATED','periods':[],'relationships':[]}
+ scoped=binding.get('context_scope')==UNDIMENSIONED_SCOPE
+ if scoped:result.update(context_scope=UNDIMENSIONED_SCOPE,excluded_context_fact_count=0)
  if role is None:return result
  nets=[n for n in graph['effective_relationships']['networks']if n['kind']=='presentation'and n['role']==role]
  if len(nets)!=1:result['reason']='PRESENTATION_ROLE_NOT_IN_SELECTED_FILING';return result
@@ -92,8 +101,12 @@ def _section(parsed,graph,relations,binding):
  facts_by_period={}
  for fact in parsed['facts']:
   if fact['concept'] not in concepts:continue
-  aspect=parsed['contexts'][fact['context_ref']]['period']
+  context=parsed['contexts'][fact['context_ref']]
+  aspect=context['period']
   if aspect['end'] is None:continue
+  if scoped and not _in_scope(context,parsed['source']['issuer_cik']):
+   result['excluded_context_fact_count']+=1
+   continue
   key=(aspect['start'],aspect['end'])
   if key not in facts_by_period:
    if len(facts_by_period)>=MAX_PERIODS:raise XBRLError('accounting_statement_period_budget')
@@ -104,7 +117,7 @@ def _section(parsed,graph,relations,binding):
  ctx_by_sha={value['semantic_sha256']:value for value in parsed['contexts'].values()}
  document_hashes={source['uri']:source['sha256'] for source in graph['documents']}
  for period in sorted(facts_by_period,key=lambda p:(p[1],p[0]or''),reverse=True):
-  rows,points=_rows(order,period,facts_by_period[period],parsed,graph,accounting,ctx_by_sha,document_hashes);checks=[]
+  rows,points=_rows(order,period,facts_by_period[period],parsed,graph,accounting,ctx_by_sha,document_hashes,scoped);checks=[]
   for cn in graph['effective_relationships']['networks']:
    if cn['kind']!='calculation'or cn['role']!=role:continue
    weighted=not cn['usable'] and cn['issues']==['WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE']
@@ -145,7 +158,11 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
  for bindings in role_bindings.values():
   if type(bindings)is not dict or set(bindings)!=set(KINDS):raise XBRLError('accounting_statement_role_binding')
   for binding in bindings.values():
-   if type(binding)is not dict or set(binding)!={'presentation_role','accounting_role'}or any(v is not None and(type(v)is not str or not 1<=len(v)<=512)for v in binding.values()):raise XBRLError('accounting_statement_role_binding')
+   required={'presentation_role','accounting_role'}
+   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope'}
+       or any(binding[key] is not None and (type(binding[key])is not str or not 1<=len(binding[key])<=512)for key in required)
+       or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE):
+    raise XBRLError('accounting_statement_role_binding')
   presentations=[v['presentation_role']for v in bindings.values()if v['presentation_role']is not None]
   if len(presentations)!=len(set(presentations)):raise XBRLError('accounting_statement_ambiguous_presentation_roles')
  view=company_contract(workspace,symbol,as_of,form=form,profile='accuracy-extension-v2')['statement_view'];collection=workspace.visible_xbrl_collection(symbol);identity=view['collection_sha256']

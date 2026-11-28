@@ -191,8 +191,8 @@ def company_statement_vintage_comparison(workspace,symbol,cutoffs,source_inputs,
             'current_status':None if after is None else after['status'],
             'previous_reason':old['reason']if before is None else before['reason'],
             'current_reason':new['reason']if after is None else after['reason'],
-            'previous_role_binding':None if before is None else{k:before[k]for k in('presentation_role','accounting_role')},
-            'current_role_binding':None if after is None else{k:after[k]for k in('presentation_role','accounting_role')},
+            'previous_role_binding':None if before is None else{k:before[k]for k in ('presentation_role','accounting_role','context_scope') if k in before},
+            'current_role_binding':None if after is None else{k:after[k]for k in ('presentation_role','accounting_role','context_scope') if k in after},
             'status':'UNAVAILABLE_ADJACENT_VIEW','rows':[]}
    if before is not None and after is not None and before['status']==after['status']=='AVAILABLE':
     section['status']='ANALYZED_SOURCE_ROWS';left=_rows(before);right=_rows(after)
