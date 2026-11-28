@@ -108,7 +108,7 @@ class LiveIEX:
         self.restored_backfill_endpoints={}
         self.backfill_anchors={}
         self.trade_history={};self.trade_seen={}
-        self._observation_permission_reference=None
+        self._observation_grant=None
         self._socket_permission=None
         if self.store and workspace.environment.get('GIG_ALPACA_RECOVER_CONTROL')=='1':self.restore_control()
     def control(self,*,symbols=None,channels=None,generation=None,receipt=None,phase=None,pending=None):
@@ -136,7 +136,8 @@ class LiveIEX:
             except (ValueError,OSError):raise ProtocolError('recovery_checkpoint_rejected') from None
     def restore_control(self):
         # No socket,task,credential serialization,observed-data replay or automatic start.
-        self.require()
+        keys=self.require()
+        grant=self.workspace._market_grant('alpaca',keys)
         if self.task and not self.task.done() or self.history or self.receipts:raise ValueError('live_recovery_requires_idle_worker')
         if self.restored_control is not None:
             if self.generation!=self.restored_control['generation']:raise ValueError('live_recovery_already_consumed')
@@ -171,7 +172,7 @@ class LiveIEX:
         candidate=(tuple(old['symbols']),tuple(old['channels']),old['generation'],old['failures'],old['connection_count'],receipt);returned=dict(receipt)
         self.symbols,self.channels,self.generation,self.failures,self.connection_count,self.restored_control=candidate
         self.restored_backfill_endpoints=endpoints
-        self._observation_permission_reference=self.permission_reference()
+        self._observation_grant=grant
         self.pending=None;self.phase='DISCONNECTED';self.state='RECOVERY_REQUIRED';self.reason='restored_intent_requires_explicit_start'
         return returned
     def symbol_limit(self):
@@ -189,26 +190,35 @@ class LiveIEX:
     def permission_reference(self):
         return self.workspace.environment.get('GIG_ALPACA_PERMISSION_REFERENCE')
 
-    def current_observation_scope(self):
-        return self.connector is not None or self._observation_permission_reference in (None,self.permission_reference())
+    def current_observation_scope(self,keys=None):
+        if self.connector is not None:
+            return True
+        try:
+            current=self.workspace._market_grant('alpaca',self.require() if keys is None else keys)
+        except ValueError:
+            return False
+        return self._observation_grant in (None,current)
 
-    def _bind_observation_scope(self,reference):
+    def _bind_observation_scope(self,keys):
         if self.connector is not None:return
-        prior=self._observation_permission_reference
-        if prior is not None and prior!=reference:
+        grant=self.workspace._market_grant('alpaca',keys)
+        if self._observation_grant is not None and self._observation_grant!=grant:
             self.evicted+=len(self.history)
             self.history=[];self.trade_history={};self.trade_seen={};self.seen=[];self.latest={}
-            self.backfill_anchors={};self.restored_backfill_endpoints={}
-        self._observation_permission_reference=reference
+            self.backfill_anchors={};self.restored_backfill_endpoints={};self._native_quotes={}
+        self._observation_grant=grant
 
     def _socket_scope_current(self,keys):
         return self._socket_permission==(self.permission_reference(),keys)
 
     def process(self,raw,*,socket_owner=None):
-        if self.connector is None and (socket_owner is None or self._observation_permission_reference is None):
+        if self.connector is None and (socket_owner is None or self._observation_grant is None):
             raise ProtocolError('observed_transport_token_required')
         if socket_owner is not None and socket_owner is not self.socket:raise ProtocolError('stale_transport_frame')
-        if not self.current_observation_scope():raise ProtocolError('provider_permission_changed')
+        if self.connector is None:
+            keys=self.require()
+            if not self.current_observation_scope(keys) or not self._socket_scope_current(keys):
+                raise ProtocolError('provider_permission_changed')
         # Accepted event dictionaries are never edited by process();copy containers only.
         # All new rows/counters are staged until the complete frame validates.
         symbols,channels,generation=self.symbols,self.channels,self.generation
@@ -363,7 +373,7 @@ class LiveIEX:
             ready={'ready':False,'reason':str(exc)[:128],'symbol_limit':None}
         retention=self.retention_current()
         durable=self.store.cached if retention else {'enabled':False,'reason':'retention_permission_changed' if self.store else self.store_reason}
-        allowed=(ready['ready'] and self.current_observation_scope()) or self.connector is not None
+        allowed=(ready['ready'] and self.current_observation_scope(keys)) or self.connector is not None
         ready['retained_observation_scope_current']=allowed
         observations=self.history if allowed else ()
         live_eligible=allowed and (self.connector is not None or self._socket_scope_current(keys))
@@ -439,7 +449,7 @@ class LiveIEX:
                 try:
                     keys=self.require()
                     reference=self.permission_reference()
-                    self._bind_observation_scope(reference)
+                    self._bind_observation_scope(keys)
                     if self.pending:self.symbols,self.channels=self.pending['symbols'],self.pending['channels'];self.pending=None
                     if self.generation>=2**53-2:raise ProtocolError('generation_exhausted')
                     self.generation+=1;self.phase='CONNECTED_PENDING';self.latest={};self.state='CONNECTING';self.last_data=None

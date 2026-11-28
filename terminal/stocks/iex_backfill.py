@@ -22,8 +22,15 @@ def retain_anchor(anchors, event, channel):
 
 
 def gaps(live):
-    if live.phase != 'SUBSCRIBED' or live.pending or not live.current_observation_scope():
+    if live.phase != 'SUBSCRIBED' or live.pending:
         return []
+    if live.connector is None:
+        try:
+            keys=live.require()
+        except ValueError:
+            return []
+        if not live.current_observation_scope(keys) or not live._socket_scope_current(keys):
+            return []
     previous, current = {}, {}
     if live.retention_current() and live.restored_backfill_endpoints:
         now = live.store.clock()
