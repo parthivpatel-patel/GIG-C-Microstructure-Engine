@@ -155,7 +155,7 @@ class LiveIEX:
             if self.generation!=self.restored_control['generation']:raise ValueError('live_recovery_already_consumed')
             return dict(self.restored_control)
         if not self.retention_current():raise ValueError('live_recovery_store_required')
-        from .iex_backfill import KINDS
+        from .iex_backfill import ENDPOINT_PROOF,KINDS
         endpoints={}
         def retain_endpoint(control,value):
             event=value['event']
@@ -175,6 +175,7 @@ class LiveIEX:
                 return
             endpoints[symbol,KINDS[kind]]={key:event[key] for key in
                 ('timestamp','receipt_index','origin','source_session_id','generation')}
+            endpoints[symbol,KINDS[kind]].update({key:event[key] for key in ENDPOINT_PROOF if key in event})
             endpoints[symbol,KINDS[kind]]['expires_seconds']=value['expires_seconds']
         envelope=self.store.recover_control(visit=retain_endpoint)
         if envelope is None:return {'status':'NO_CONTROL_CHECKPOINT','requires_fresh_observation':True}

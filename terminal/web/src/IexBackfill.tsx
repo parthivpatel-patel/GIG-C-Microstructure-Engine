@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api';
-import {backfillCandidates,backfillPage} from './iexBackfill';
+import {backfillCandidates,backfillPage,verifyGapReceipts} from './iexBackfill';
 
 export function IexBackfill({capture,generation}:{capture:string;generation:number}){
  const [gaps,setGaps]=useState<ReturnType<typeof backfillCandidates>>([]);
@@ -30,6 +30,7 @@ export function IexBackfill({capture,generation}:{capture:string;generation:numb
     if(!signal.aborted)setPage({...report,gap});
    }else{
     const candidates=backfillCandidates(await request('/stocks/live-backfill',undefined,10000,signal),capture,generation);
+    await verifyGapReceipts(candidates);
     if(!signal.aborted){setGaps(candidates);if(!candidates.length)setMessage('No gap is bounded by retained observations.')}
    }
   }catch{
@@ -48,6 +49,9 @@ export function IexBackfill({capture,generation}:{capture:string;generation:numb
   {busy&&<p role="status">Reading IEX backfill…</p>}
   {message&&<p role={failed?'alert':'status'}>{message}</p>}
   {history&&<>
+   {page?.gap.endpoint_receipts&&<details><summary>Exact reconnect boundary receipts</summary>
+    {Object.entries(page.gap.endpoint_receipts).map(([side,row])=><p key={side}>{side} · {row.source_timestamp_ns} ns · wire <code>{row.source_sha256}</code> · observation <code>{row.identity_sha256}</code></p>)}
+   </details>}
    <p role="status">{history.record_count} historical {history.kind} in this batch · {history.origin} · {history.has_more?(page?.continuation&&page.continuation.pages_seen===page.continuation.page_limit?'Backfill page limit reached':'More source pages advertised'):'Source response exhausted'} · {history.canonical_sha256}</p>
    {page?.continuation&&<p>{page.continuation.pages_seen} of {page.continuation.page_limit} permitted pages read for this gap.</p>}
    {page?.continuation?.next_revision&&<button disabled={busy} onClick={()=>void load(page.gap,true)}>Fetch next historical batch</button>}

@@ -7,6 +7,7 @@ from .historical_v2 import canonical, ns, utc
 
 MAX_GAP_NS = 2 * 86400 * 10**9
 KINDS = {'quote': 'quotes', 'trade': 'trades'}
+ENDPOINT_PROOF = ('source_sha256', 'identity_sha256', 'source_timestamp_ns')
 
 
 def retain_anchor(anchors, event, channel):
@@ -15,6 +16,7 @@ def retain_anchor(anchors, event, channel):
     key = event['symbol'], channel
     point = {name: event[name] for name in
              ('timestamp', 'receipt_index', 'origin', 'source_session_id', 'generation')}
+    point.update({name: event[name] for name in ENDPOINT_PROOF if name in event})
     previous, first, last = anchors.get(key, (None, None, None))
     if last is None or last['generation'] != point['generation']:
         previous, first = last, point
@@ -68,7 +70,8 @@ def gaps(live):
         if right is None or left['origin'] != right['origin']:
             continue
         try:
-            start = ns(left['timestamp']) + 1
+            previous_instant = ns(left['timestamp'])
+            start = previous_instant + 1
             end = ns(right['timestamp'])
         except WireError:
             continue  # This stream timestamp cannot bind an exact historical query.
@@ -82,6 +85,17 @@ def gaps(live):
         }
         if left['source_session_id'] != live.source_session_id:
             gap['previous_capture'] = left['source_session_id']
+        proofs = {}
+        for name, row, instant in (('previous', left, previous_instant), ('current', right, end)):
+            proof = {key: row.get(key) for key in ENDPOINT_PROOF}
+            if (proof['source_timestamp_ns'] == str(instant) and all(
+                    type(proof[key]) is str and re.fullmatch('[0-9a-f]{64}', proof[key])
+                    for key in ('source_sha256', 'identity_sha256'))):
+                proofs[name] = proof
+        if len(proofs) == 2:
+            gap['endpoint_receipts'] = proofs
+        elif left['origin'] == 'OBSERVED_OFFICIAL_RESPONSE':
+            continue
         gap['gap_id'] = hashlib.sha256(canonical(gap)).hexdigest()
         result.append(gap)
     return result
