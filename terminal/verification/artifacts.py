@@ -17,21 +17,12 @@ def digest(value,size=64):
     return value
 
 
-def read_bytes(path,limit=1024*1024):
-    path=Path(path).absolute()
-    if any(p.is_symlink()for p in (path,*path.parents)):raise EvidenceError('artifact_symlink')
+def read_bytes_at(directory,name,limit):
+    """Read one member relative to a caller-owned directory descriptor."""
+    if type(name) is not str or name in ('','.','..') or '/' in name or '\0' in name:
+        raise EvidenceError('artifact_path')
     try:
-        flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY
-        directory=os.open(path.anchor,flags)
-        try:
-            for component in path.parts[1:-1]:
-                child=os.open(component,flags,dir_fd=directory)
-                old=directory
-                directory=child
-                os.close(old)
-            fd=os.open(path.name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
-        finally:
-            os.close(directory)
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         try:
             before=os.fstat(fd)
             if not stat.S_ISREG(before.st_mode):raise EvidenceError('artifact_not_regular')
@@ -47,6 +38,25 @@ def read_bytes(path,limit=1024*1024):
             if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):raise EvidenceError('artifact_changed')
             return bytes(data)
         finally:os.close(fd)
+    except EvidenceError:raise
+    except OSError:raise EvidenceError('artifact_read_failed')from None
+
+
+def read_bytes(path,limit=1024*1024):
+    path=Path(path).absolute()
+    if any(p.is_symlink()for p in (path,*path.parents)):raise EvidenceError('artifact_symlink')
+    try:
+        flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY
+        directory=os.open(path.anchor,flags)
+        try:
+            for component in path.parts[1:-1]:
+                child=os.open(component,flags,dir_fd=directory)
+                old=directory
+                directory=child
+                os.close(old)
+            return read_bytes_at(directory,path.name,limit)
+        finally:
+            os.close(directory)
     except EvidenceError:raise
     except OSError:raise EvidenceError('artifact_read_failed')from None
 

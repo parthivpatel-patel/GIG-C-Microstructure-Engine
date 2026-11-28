@@ -222,9 +222,9 @@ class JointRecordedSession:
   from .l2_playback import metadata
   m=metadata(directory,identity)if expected_manifest is None else expected_manifest
   if m.get('origin')=='LIVE_OBSERVED'and not allow_observed:raise ValueError('observed_processing_permission_required')
-  target=root_path(directory)/safe_id(identity);path=target/'events.jsonl'
-  if target.is_symlink()or path.is_symlink():raise ValueError('recording_path')
-  manifest,rows,frames,size=validate_log(identity,m,read_bytes(path,MAX_BYTES),include_frames=True,projection=True)
+  from .l2_recording import recording_members
+  manifest,body=recording_members(directory,identity,expected_manifest=m,allow_observed=allow_observed)
+  manifest,rows,frames,size=validate_log(identity,manifest,body,include_frames=True,projection=True)
   self.manifest=copy.deepcopy(manifest);self.frames=frames;self.cache_bytes=size
   self.identity=identity;self.total_records=len(rows);self.expired=False
  def check_expiry(self):

@@ -53,11 +53,11 @@ def discover(directory,*,allow_observed=False):
 
 class RecordedSession:
     """Construct in a worker; native objects never cross threads. Public frames are owned copies."""
-    def __init__(self,directory,identity,*,allow_observed=False):
-        m=metadata(directory,identity)
+    def __init__(self,directory,identity,*,allow_observed=False,expected_manifest=None):
+        m=metadata(directory,identity) if expected_manifest is None else expected_manifest
         if m.get('origin')=='LIVE_OBSERVED' and not allow_observed:raise ValueError('observed_processing_permission_required')
         if m.get('schema') in JOINT_SCHEMAS:raise ValueError('recording_joint_consumer_required')
-        manifest,rows=load_l2(directory,identity)
+        manifest,rows=load_l2(directory,identity,expected_manifest=m,allow_observed=allow_observed)
         if not 0<len(rows)<=MAX_RECORDS:raise ValueError('empty_recording')
         book=gig._native.AggregateDepth(32,1048576)
         def apply(**e):gig._checked((book.snapshot if e['snapshot'] else book.update)(e['bids'],e['asks'],e['sequence']))
@@ -179,4 +179,4 @@ def open_recorded_session(directory,identity,*,allow_observed=False):
     m=metadata(directory,identity)
     from .kraken_joint_recording import JointRecordedSession
     if m['schema'] in JOINT_SCHEMAS:return JointRecordedSession(directory,identity,allow_observed=allow_observed,expected_manifest=m)
-    return RecordedSession(directory,identity,allow_observed=allow_observed)
+    return RecordedSession(directory,identity,allow_observed=allow_observed,expected_manifest=m)

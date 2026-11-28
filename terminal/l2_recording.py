@@ -12,7 +12,7 @@ import tempfile
 import time
 from .providers.kraken import Permission,ProviderError,decode
 from .recording import canonical,root_path,safe_id,sync_directory
-from .verification.artifacts import read_bytes,decode as decode_object
+from .verification.artifacts import read_bytes_at,decode as decode_object
 
 MAX_RECORDS=512
 MAX_BYTES=2*1024*1024
@@ -125,20 +125,35 @@ class L2Writer:
             self.closed=True;self.stream.close();shutil.rmtree(self.stage,ignore_errors=True)
 
 
-def load_l2(directory,identity,*,clock=time.time):
-    root=root_path(directory);target=root/safe_id(identity)
-    if target.is_symlink() or not target.is_dir():raise ValueError('recording_path')
-    content=[]
-    for name,limit in [('manifest.json',8192),('events.jsonl',MAX_BYTES)]:
-        path=target/name
-        if path.is_symlink():raise ValueError('recording_path')
-        value=read_bytes(path,limit)
-        content.append(value)
-    m=recording_object(content[0])
-    if type(m) is not dict:raise ValueError('recording_manifest')
+def recording_members(directory,identity,*,expected_manifest=None,allow_observed=True):
+    from gig_microstructure.itch_capsule_store import _parent
+    target=root_path(directory)/safe_id(identity)
+    descriptor,name=_parent(target/'manifest.json',private_directory=True)
+    try:
+        raw=read_bytes_at(descriptor,name,8192)
+        manifest=recording_object(raw)
+        if type(manifest) is not dict:raise ValueError('recording_manifest')
+        if manifest.get('schema') in JOINT_SCHEMAS:
+            from .kraken_joint_recording import joint_object
+            manifest=joint_object(raw)
+        if (manifest.get('schema') not in (SCHEMA,SCHEMA2,*JOINT_SCHEMAS) or
+            manifest.get('identity')!=identity or manifest.get('complete') is not True or
+            manifest.get('origin') not in ('HISTORICAL_SYNTHETIC','LIVE_OBSERVED')):
+            raise ValueError('recording_manifest')
+        if expected_manifest is not None and manifest!=expected_manifest:
+            raise ValueError('recording_manifest_changed')
+        if manifest['origin']=='LIVE_OBSERVED' and not allow_observed:
+            raise ValueError('observed_processing_permission_required')
+        return manifest,read_bytes_at(descriptor,'events.jsonl',MAX_BYTES)
+    finally:
+        os.close(descriptor)
+
+
+def load_l2(directory,identity,*,clock=time.time,expected_manifest=None,allow_observed=True):
+    m,body=recording_members(directory,identity,expected_manifest=expected_manifest,allow_observed=allow_observed)
     if m.get('schema') in JOINT_SCHEMAS:
-        from .kraken_joint_recording import validate_log,joint_object
-        return validate_log(identity,joint_object(content[0]),content[1],clock=clock)
+        from .kraken_joint_recording import validate_log
+        return validate_log(identity,m,body,clock=clock)
     if (m.get('schema') not in (SCHEMA,SCHEMA2) or m.get('identity')!=identity or m.get('complete') is not True
             or m.get('origin') not in ('HISTORICAL_SYNTHETIC','LIVE_OBSERVED') or m.get('provider')!='kraken'
             or m.get('profile')!='provisional_kraken_v2' or m.get('symbol') not in ('BTC/USD','ETH/USD')
@@ -150,10 +165,10 @@ def load_l2(directory,identity,*,clock=time.time):
     for key,minimum,maximum in [('created_unix_seconds',0,2**63-1),('retention_seconds',1,MAX_AGE),('records',0,MAX_RECORDS),('bytes',0,MAX_BYTES)]:
         if type(m.get(key)) is not int or not minimum<=m[key]<=maximum:raise ValueError('recording_manifest')
     if clock()<m['created_unix_seconds'] or clock()-m['created_unix_seconds']>m['retention_seconds']:raise ValueError('recording_expired')
-    if len(content[1])!=m['bytes'] or hashlib.sha256(content[1]).hexdigest()!=m['sha256']:raise ValueError('recording_digest')
-    if content[1] and not content[1].endswith(b'\n'):raise ValueError('recording_truncated')
+    if len(body)!=m['bytes'] or hashlib.sha256(body).hexdigest()!=m['sha256']:raise ValueError('recording_digest')
+    if body and not body.endswith(b'\n'):raise ValueError('recording_truncated')
     rows=[];previous=None
-    for i,line in enumerate(content[1].splitlines()):
+    for i,line in enumerate(body.splitlines()):
         row=recording_object(line)
         keys={'ordinal','receive_monotonic_ns','raw'}
         if m['schema']==SCHEMA2:keys|={'receive_unix_ns','normalized'}
