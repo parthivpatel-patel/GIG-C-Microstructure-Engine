@@ -74,12 +74,12 @@ def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=Non
     documents=entry['taxonomy_documents'];instance_uri=None
     references=[v['manifest']['permission_reference']for v in sorted(entry['documents'],key=lambda d:d['uri'])]
     graph=discover_inline_set(parsed,documents,allow_observed=collection.allow_observed,
-                             permission_references=references,embedded_profile=entry['embedded_profile'])
+                             permission_references=references,embedded_profile=entry['embedded_profile'],namespace_locations=entry.get('namespace_locations'))
    else:
     documents=entry['documents'];instance_uri=entry['instance_uri'];source=entry['manifest']
     graph=discover(entry['raw'],instance_uri,source['source_sha256'],documents,origin=source['origin'],
                    allow_observed=collection.allow_observed,permission_reference=source['permission_reference'],
-                   embedded_profile=entry['embedded_profile'])
+                   embedded_profile=entry['embedded_profile'],namespace_locations=entry.get('namespace_locations'))
    graphs[accession]=graph;originals[accession]={'documents':documents,'instance_uri':instance_uri}
   return company_calculation_contract(workspace,symbol,as_of,graphs,role=calculation_role,form=form,
       expected_collection_sha256=expected_collection_sha256,

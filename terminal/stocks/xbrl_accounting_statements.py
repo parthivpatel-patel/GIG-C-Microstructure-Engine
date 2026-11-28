@@ -175,7 +175,7 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
 
 def _plain_sources(entry,stored,source,*,allow_observed):
  required={'raw','manifest','concepts','instance_uri','documents'}
- if type(entry)is not dict or not required<=entry.keys()<=required|{'embedded_profile'}:
+ if type(entry)is not dict or not required<=entry.keys()<=required|{'embedded_profile','namespace_locations'}:
   raise XBRLError('accounting_statement_original_recipe')
  embedded=entry.get('embedded_profile')
  if embedded not in (None,EMBEDDED_PROFILE):raise XBRLError('accounting_statement_embedded_profile')
@@ -197,9 +197,9 @@ def _plain_sources(entry,stored,source,*,allow_observed):
  if parsed['concept_profile_sha256']!=stored['concept_profile_sha256']:
   raise XBRLError('accounting_statement_admitted_concept_profile_mismatch')
  if canonical(parsed['source'])!=canonical(source)or any(canonical(parsed[k])!=canonical(stored[k])for k in('facts','contexts','units')):raise XBRLError('accounting_statement_admitted_source_mismatch')
- graph=discover(entry['raw'],entry['instance_uri'],source['source_sha256'],entry['documents'],origin=source['origin'],allow_observed=allow_observed,permission_reference=entry['manifest']['permission_reference'],embedded_profile=embedded)
+ graph=discover(entry['raw'],entry['instance_uri'],source['source_sha256'],entry['documents'],origin=source['origin'],allow_observed=allow_observed,permission_reference=entry['manifest']['permission_reference'],embedded_profile=embedded,namespace_locations=entry.get('namespace_locations'))
  if 'dts_corroboration'in stored and stored['dts_corroboration']['dts_sha256']!=graph['canonical_sha256']:raise XBRLError('accounting_statement_admitted_dts_mismatch')
- relations=extract_accounting_relationships(parsed,graph,entry['raw'],entry['documents'],manifest=entry['manifest'],concepts=entry['concepts'],instance_uri=instance_uri,allow_observed=allow_observed,embedded_profile=embedded)
+ relations=extract_accounting_relationships(parsed,graph,entry['raw'],entry['documents'],manifest=entry['manifest'],concepts=entry['concepts'],instance_uri=instance_uri,allow_observed=allow_observed,embedded_profile=embedded,namespace_locations=entry.get('namespace_locations'))
  return parsed,graph,relations
 
 def company_accounting_history(workspace,symbol,cutoffs,source_inputs,role_bindings,*,form='10-K',expected_collection_sha256=None):

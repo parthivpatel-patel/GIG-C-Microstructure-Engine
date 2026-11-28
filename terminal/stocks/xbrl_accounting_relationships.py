@@ -108,9 +108,9 @@ def _checks(parsed,dts,arc,kind,facts):
  if not checks:checks=[{'status':'MISSING_COUNTERPART','reason':'NEITHER_CONCEPT_REPORTED','source_fact_ids':[],'essence_facts':[],'alias_facts':[],'selected_reported_value':None}]
  return checks
 
-def extract_accounting_relationships(parsed,dts,instance_raw,documents,*,manifest,concepts,instance_uri,allow_observed=False,embedded_profile=None,profile=PROFILE):
+def extract_accounting_relationships(parsed,dts,instance_raw,documents,*,manifest,concepts,instance_uri,allow_observed=False,embedded_profile=None,profile=PROFILE,namespace_locations=None):
  if profile!=PROFILE:raise XBRLError('accounting_relationship_profile_unsupported')
- audit=audit_dts_sources(parsed,dts,instance_raw,documents,manifest=manifest,concepts=concepts,instance_uri=instance_uri,allow_observed=allow_observed,embedded_profile=embedded_profile)
+ audit=audit_dts_sources(parsed,dts,instance_raw,documents,manifest=manifest,concepts=concepts,instance_uri=instance_uri,allow_observed=allow_observed,embedded_profile=embedded_profile,namespace_locations=namespace_locations)
  return _extract(parsed,dts,documents,audit,embedded_profile=embedded_profile)
 
 def _extract(parsed,dts,documents,audit,*,embedded_profile=None):

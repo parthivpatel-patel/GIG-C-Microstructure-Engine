@@ -166,12 +166,12 @@ def _inline_preflight(entry,stored,allow_observed,planned_identity=None,has_plan
 
 def reconstruct_admitted_inline(e,stored,*,allow_observed=False,planned_identity=None,has_plan=False):
  required={'documents','concepts','taxonomy_documents','transformation_profile','embedded_profile','acquisition_manifest','expected_acquisition_manifest_sha256'}
- if type(e)is not dict or set(e)!=required:raise XBRLError('financial_intelligence_inline_recipe')
+ if type(e)is not dict or not required<=set(e)<=required|{'namespace_locations'}:raise XBRLError('financial_intelligence_inline_recipe')
  _inline_preflight(e,stored,allow_observed,planned_identity,has_plan)
  parsed=parse_document_set(e['documents'],e['concepts'],allow_observed=allow_observed,transformation_profile=e['transformation_profile'])
  if parsed['concept_profile_sha256']!=stored['concept_profile_sha256']or canonical(parsed['source'])!=canonical(stored['source'])or any(canonical(parsed[k])!=canonical(stored[k])for k in('facts','contexts','units','document_set')):raise XBRLError('financial_intelligence_inline_source_mismatch')
  refs=[d['manifest']['permission_reference']for d in sorted(e['documents'],key=lambda d:d['uri'])]
- graph=discover_inline_set(parsed,e['taxonomy_documents'],allow_observed=allow_observed,permission_references=refs,embedded_profile=e['embedded_profile'])
+ graph=discover_inline_set(parsed,e['taxonomy_documents'],allow_observed=allow_observed,permission_references=refs,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'))
  if stored.get('dts_corroboration',{}).get('dts_sha256')!=graph['canonical_sha256']:raise XBRLError('financial_intelligence_inline_dts_mismatch')
- receipt=audit_inline_dts_sources(parsed,graph,e['documents'],e['taxonomy_documents'],concepts=e['concepts'],acquisition_manifest=e['acquisition_manifest'],expected_acquisition_manifest_sha256=e['expected_acquisition_manifest_sha256'],transformation_profile=e['transformation_profile'],allow_observed=allow_observed,embedded_profile=e['embedded_profile'])
+ receipt=audit_inline_dts_sources(parsed,graph,e['documents'],e['taxonomy_documents'],concepts=e['concepts'],acquisition_manifest=e['acquisition_manifest'],expected_acquisition_manifest_sha256=e['expected_acquisition_manifest_sha256'],transformation_profile=e['transformation_profile'],allow_observed=allow_observed,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'))
  return parsed,graph,receipt

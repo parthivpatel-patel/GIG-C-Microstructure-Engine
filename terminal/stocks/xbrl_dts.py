@@ -180,7 +180,7 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
   elif node.name==tag(L,'linkbase'):linkbases.append((key,node))
   else:raise XBRLError('dts_document_root')
  if imports:
-  if used_imports!=set(imports):raise XBRLError('dts_unused_namespace_import_location')
+  if not unresolved and used_imports!=set(imports):raise XBRLError('dts_unused_namespace_import_location')
   metadata={**metadata,'namespace_import_locations':imports}
  networks=[]
  for key,root in linkbases:
