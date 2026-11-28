@@ -34,7 +34,10 @@ def _originals(parsed,dts,documents,allow_observed,instance_uri):
  if proof.get('dts_sha256')!=dts['canonical_sha256']:raise XBRLError('drs_cross_dts_binding_required')
  if canonical(proof.get('documents'))!=canonical(dts['documents'])or canonical(proof.get('concept_declarations'))!=canonical(dts['concepts']):raise XBRLError('drs_cross_retained_binding_mismatch')
  if dts.get('structural_closure')is not True or dts.get('unresolved'):raise XBRLError('drs_cross_closure_required')
- if dts.get('embedded_linkbase_profile')is not None or any(u['feature']=='EMBEDDED_LINKBASE_UNSUPPORTED'for u in dts['unsupported_semantics']):raise XBRLError('drs_cross_embedded_unsupported')
+ # An enabled discovery profile with no embedded content still describes
+ # external linkbases. The exact original graph is rebuilt below.
+ if dts.get('embedded_linkbases') or any(u['feature']=='EMBEDDED_LINKBASE_UNSUPPORTED'for u in dts['unsupported_semantics']):
+  raise XBRLError('drs_cross_embedded_unsupported')
  return _typed_original_graph(parsed,dts,documents,instance_uri)
 
 def _read(parsed,dts,supplied,*,effective=False,negative=False,allow_unusable=False):
