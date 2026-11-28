@@ -23,6 +23,8 @@ WEIGHTED_DIMENSIONAL_PROFILE='POSITIVE_EXPLICIT_DIMENSIONAL_DECIMAL_WEIGHT_CALCU
 WEIGHTED_DIMENSIONAL_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v3'
 EFFECTIVE_ROLE_CALCULATIONS='SOURCE_BOUND_EFFECTIVE_ROLE_EXPLICIT_CALCULATIONS_V4'
 EFFECTIVE_ROLE_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v4'
+EFFECTIVE_DEFAULT_CALCULATIONS='SOURCE_BOUND_EFFECTIVE_ROLE_DEFAULT_CALCULATIONS_V5'
+EFFECTIVE_DEFAULT_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v5'
 MAX_OUTPUT=4*1024*1024;MAX_BINDINGS=128
 QNAME=re.compile(r'\{[^{}]{1,512}\}[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 
@@ -71,11 +73,13 @@ def _global_defaults(dts,docmap):
   if default not in members:raise XBRLError('dimcalc_default_outside_domain')
  return defaults,sources
 
-def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-nearest',dimensional_profile=INHERITED_PROFILE,numeric_profile=None,weight_profile=None,original_documents=None,instance_uri=None,allow_observed=False):
+def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-nearest',dimensional_profile=INHERITED_PROFILE,numeric_profile=None,weight_profile=None,original_documents=None,instance_uri=None,allow_observed=False,effective_defaults=False):
  if weight_profile not in (None,WEIGHTED_PROFILE):raise XBRLError('dimcalc_weight_profile_unsupported')
  weighted=weight_profile==WEIGHTED_PROFILE
  if numeric_profile not in (None,BOUNDS_PROFILE):raise XBRLError('dimcalc_numeric_profile_unsupported')
  effective_roles=dimensional_profile==OPEN_CROSS_ROLE_PROFILE
+ if type(effective_defaults)is not bool or effective_defaults and not effective_roles:
+  raise XBRLError('dimcalc_effective_defaults_profile_required')
  if dimensional_profile not in (INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE):raise XBRLError('dimcalc_profile_unsupported')
  if type(rounding_mode)is not str or rounding_mode not in ROUNDING_MODES:raise XBRLError('dimcalc_rounding_mode')
  if role is not None and(type(role)is not str or not 1<=len(role)<=512):raise XBRLError('dimcalc_role')
@@ -120,8 +124,16 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
                       allow_observed=allow_observed,instance_uri=instance_uri)
   drs=derived['dts_corroboration']['dimensional_validation']
   arcs=drs['effective_relationships']
-  if any(a['kind']=='dimension-default' for a in arcs):raise XBRLError('dimcalc_effective_global_defaults_unsupported')
   defaults,default_sources={},{}
+  for index,arc in enumerate(arcs):
+   if arc['kind']!='dimension-default':continue
+   if not effective_defaults:raise XBRLError('dimcalc_effective_global_defaults_unsupported')
+   axis,member=arc['from'],arc['to']
+   if axis in defaults and defaults[axis]!=member:raise XBRLError('dimcalc_ambiguous_global_default')
+   defaults[axis]=member
+   default_sources.setdefault(axis,[]).append({'member':member,'role':arc['role'],'arc_index':index,
+       'source_uri':arc['source_uri'],'source_sha256':docmap[arc['source_uri']]})
+  if len(defaults)>32:raise XBRLError('dimcalc_global_default_budget')
   roles=sorted({a['role']for a in arcs if a['kind']in ('all','notAll')})
   definition={'roles':roles,'relationships':arcs}
   definition_role=None
@@ -182,7 +194,10 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
    if defaults.get(axis)==member:raise XBRLError('dimcalc_explicit_default_member')
    reported[axis]=member
   normalized={**defaults,**reported}
-  if len(normalized)>32 or any(defaults.get(k)!=v for k,v in r['used_defaults'].items()):raise XBRLError('dimcalc_default_proof_scope')
+  if (len(normalized)>32 or any(defaults.get(k)!=v for k,v in r['used_defaults'].items())
+      or effective_defaults and (r['global_defaults']!=defaults or
+       r['used_defaults']!={axis:value for axis,value in defaults.items()if axis not in reported})):
+   raise XBRLError('dimcalc_default_proof_scope')
   decl=_declaration(dts,fact['concept'],tag(X,'item'))
   if decl['abstract']or decl['period_type']!=context['period']['kind']or(fact['nil']and not decl['nillable']):raise XBRLError('dimcalc_numeric_declaration_scope')
   try:
@@ -211,6 +226,9 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
  if effective_roles:
   result.update(schema=EFFECTIVE_ROLE_SCHEMA,profile=EFFECTIVE_ROLE_CALCULATIONS,definition_roles=roles)
   result['limitations'][0]='Original-source effective explicit open/closed role proof;global defaults,typed dimensions and mixed context placement are outside this profile'
+ if effective_defaults:
+  result.update(schema=EFFECTIVE_DEFAULT_SCHEMA,profile=EFFECTIVE_DEFAULT_CALCULATIONS)
+  result['limitations'][0]='Original-source effective explicit roles with global defaults;typed dimensions and mixed context placement are outside this profile'
  for parent,arcs in sorted(parents.items()):
   for (concept,key),rows in sorted(groups.items()):
    if concept!=parent:continue
