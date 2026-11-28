@@ -124,11 +124,16 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     work_lock = asyncio.Lock()
     analysis = AnalysisGate()
     l2_directory=Path(os.environ.get('GIG_TERMINAL_L2_RECORDINGS',str(ROOT/'terminal'/'recordings'/'l2')))
-    def observed_processing_allowed():
+    def observed_processing_scope():
         from terminal.providers.supervisor import configured_permission
         from terminal.providers.kraken import ProviderError
-        try:configured_permission(os.environ).require_live();return True
-        except ProviderError:return False
+        try:
+            permission=configured_permission(os.environ)
+            permission.require_live()
+            return permission.evidence_reference
+        except ProviderError:return None
+    def observed_processing_allowed():
+        return observed_processing_scope() is not None
     # Aggregate operation rate bound, including all connected browser clients.
     last_actions = []
 
@@ -1076,10 +1081,17 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                     elif data['action']=='delete_l2':
                         result={'deleted':await asyncio.to_thread(delete_session,l2_directory,identity)}
                     else:
-                        candidate=await asyncio.to_thread(open_recorded_session,l2_directory,identity,allow_observed=observed_processing_allowed())
+                        permission=observed_processing_scope()
+                        candidate=await asyncio.to_thread(open_recorded_session,l2_directory,identity,allow_observed=permission is not None)
+                        observed=candidate.manifest['origin']=='LIVE_OBSERVED'
                         async with lock:
+                            if observed and observed_processing_scope()!=permission:
+                                raise ValueError('recording_processing_permission_changed')
                             await feed.close()
+                            if observed and observed_processing_scope()!=permission:
+                                raise ValueError('recording_processing_permission_changed')
                             native.itch_session=None;native.recorded_session=candidate;native.dataset='recorded-l2'
+                            native.recorded_read_authorized=(lambda:observed_processing_scope()==permission) if observed else None
                             native.mode='HISTORICAL_REPLAY';native.position=0;native.playing=False
                         result={'identity':identity,'records':candidate.event_count,'cache_encoded_bytes':candidate.cache_bytes}
                 except (ValueError,OSError,gig.EngineError):

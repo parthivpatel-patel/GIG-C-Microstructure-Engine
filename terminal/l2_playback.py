@@ -64,7 +64,7 @@ class RecordedSession:
         adapter=KrakenBookAdapter(apply,symbol=manifest['symbol'],price_scale=manifest['price_scale'],
             quantity_scale=manifest['quantity_scale'],origin=manifest['origin'])
         self.frames=[];self.cache_bytes=0;self.identity=identity;self.manifest=manifest
-        self.total_records=len(rows);self.expired=False
+        self.total_records=len(rows);self.expired=False;self.permission_revoked=False
         from .l2_research import ResearchWindow
         research=ResearchWindow()
         last_exchange=None
@@ -85,6 +85,12 @@ class RecordedSession:
             if self.cache_bytes>MAX_CACHE_BYTES:raise ValueError('recording_prefix_cache_budget')
             self.frames.append(frame)
         if not adapter.snapshots:raise ValueError('recording_snapshot_required')
+    def invalidate_permission(self):
+        self.permission_revoked=True
+        self.expired=True
+        self.frames.clear()
+        self.cache_bytes=0
+
     def check_expiry(self):
         if time.time()>self.manifest['created_unix_seconds']+self.manifest['retention_seconds']:
             self.expired=True;self.frames.clear();self.cache_bytes=0
@@ -96,7 +102,7 @@ class RecordedSession:
             return {'mode':'HISTORICAL_REPLAY','origin':'UNAVAILABLE','instrument':self.manifest['symbol'],'provider':'kraken-recorded','venue':'Kraken',
                 'book':{'bids':[],'asks':[]},'position':0,'event_count':0,'playing':False,'speed':speed,'revision':'0',
                 'metrics':{k:None for k in ('spread','midprice','microprice','imbalance')},
-                'feed':{'state':'ERROR','reason':'recording_retention_expired','real_time':False},
+                'feed':{'state':'ERROR','reason':'recording_processing_permission_changed' if self.permission_revoked else 'recording_retention_expired','real_time':False},
                 'provenance':{'category':'UNAVAILABLE','dataset':self.identity,'session_segment':self.identity+':expired','complete_initialization':False}}
         if type(position) is not int or not 0<=position<=self.event_count:raise ValueError('replay_position')
         frame=deepcopy(self.frames[position]);native=frame.pop('native');m=self.manifest

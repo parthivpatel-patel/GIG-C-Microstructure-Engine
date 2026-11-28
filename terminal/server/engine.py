@@ -85,6 +85,7 @@ class NativeSession:
         self.itch_session = None
         self.live_feed = None
         self.recorded_session = None
+        self.recorded_read_authorized = None
         self.mode = 'HISTORICAL_REPLAY'
         self.dataset = 'terminal-authored-v2'
         self.aggregate = None
@@ -144,10 +145,19 @@ class NativeSession:
         self.adapter = KrakenBookAdapter(apply)
         self.position = 0
 
+    def _guard_recorded_access(self):
+        if (self.recorded_session is not None and self.recorded_read_authorized is not None
+                and not self.recorded_read_authorized()):
+            self.recorded_session.invalidate_permission()
+            self.position=0
+            self.playing=False
+
     @property
     def source_events(self):
         if self.itch_session is not None:return range(self.itch_session.total)
-        if self.recorded_session is not None:return range(self.recorded_session.event_count)
+        if self.recorded_session is not None:
+            self._guard_recorded_access()
+            return range(self.recorded_session.event_count)
         if self.dataset == 'kraken-authored-profile-v1':
             from terminal.providers.fixtures import EVENTS as profile_events
             return profile_events
@@ -180,6 +190,7 @@ class NativeSession:
             self.itch_session.playing=self.playing
             return accepted
         if self.recorded_session is not None:
+            self._guard_recorded_access()
             if self.position>=self.recorded_session.event_count:self.playing=False;return False
             self.position+=1
             if self.position==self.recorded_session.event_count:self.playing=False
@@ -281,15 +292,18 @@ class NativeSession:
         live = self.mode == 'LIVE'
         simulation = self.mode == 'SIMULATION'
         origin = 'UNAVAILABLE' if live else 'SIMULATED' if simulation else 'HISTORICAL_SYNTHETIC'
-        book = self.replay.snapshot('10')['data']['book'] if not live and not simulation else {'bids': [], 'asks': [], 'revision': '0'}
+        recorded = self.recorded_session is not None and not live and not simulation
+        if recorded:self._guard_recorded_access()
+        authored = not live and not simulation and not recorded
+        book = self.replay.snapshot('10')['data']['book'] if authored and self.replay is not None else {'bids': [], 'asks': [], 'revision': '0'}
         profile = self.dataset == 'kraken-authored-profile-v1'
         metrics = {name: None for name in ('spread', 'midprice', 'microprice', 'imbalance', 'top_imbalance', 'bid_depth', 'ask_depth')}
-        aggregate = gig._checked(self.aggregate.state()) if profile else None
-        if profile and not live and not simulation:
+        aggregate = gig._checked(self.aggregate.state()) if profile and self.aggregate is not None else None
+        if profile and authored and aggregate is not None:
             book = {'bids':aggregate['bids'], 'asks':aggregate['asks'], 'revision':aggregate['revision']}
             for target, source in [('spread','spread'),('midprice','midpoint'),('microprice','microprice'),('imbalance','depth_imbalance'),('bid_depth','bid_depth'),('ask_depth','ask_depth')]:
                 metrics[target] = aggregate['metrics'][source]
-        elif not live and not simulation:
+        elif authored and self.replay is not None:
             native = self.replay.metrics('10')['data']['result']['metrics']
             for target, source in [('spread', 'spread'), ('midprice', 'midpoint'), ('microprice', 'microprice'),
                                    ('imbalance', 'depth_imbalance'), ('top_imbalance', 'top_imbalance'),
@@ -321,11 +335,11 @@ class NativeSession:
             'engine': {'native': True, **gig.native_build_info()},
             'diagnostics': {'connected_clients': self.clients, 'queue_capacity': 1, 'queue_occupancy': 0,
                             'stream_timeouts': self.stream_timeouts, 'rejected_requests': self.rejected,
-                            'native_status': aggregate if profile else self.replay.status(), 'uptime_seconds': round(time.monotonic() - self.started, 3)},
+                            'native_status': aggregate if profile else self.replay.status() if not recorded and self.replay is not None else None, 'uptime_seconds': round(time.monotonic() - self.started, 3)},
             'notifications': list(self.notifications), 'simulation': deepcopy(self.last_simulation) if simulation else None,
         }
 
-        if not live and not simulation and self.recorded_session is not None:
+        if recorded:
             result.update(self.recorded_session.view(self.position,self.playing,self.speed))
             result['diagnostics']['native_status']={'recorded_native_prefix_cache':True,'prefixes':len(self.recorded_session.frames),'encoded_bytes':self.recorded_session.cache_bytes}
         if live and self.live_feed is not None:

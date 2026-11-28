@@ -230,7 +230,12 @@ class JointRecordedSession:
   manifest,body=recording_members(directory,identity,expected_manifest=m,allow_observed=allow_observed)
   manifest,rows,frames,size=validate_log(identity,manifest,body,include_frames=True,projection=True,pack_frames=True)
   self.manifest=copy.deepcopy(manifest);self.frames=frames;self.cache_bytes=size
-  self.identity=identity;self.total_records=len(rows);self.expired=False
+  self.identity=identity;self.total_records=len(rows);self.expired=False;self.permission_revoked=False
+ def invalidate_permission(self):
+  self.permission_revoked=True
+  self.expired=True
+  self.frames.clear()
+  self.cache_bytes=0
  def check_expiry(self):
   now=time.time()
   if now<self.manifest['created_unix_seconds']or now>self.manifest['created_unix_seconds']+self.manifest['retention_seconds']:
@@ -240,6 +245,7 @@ class JointRecordedSession:
  def event_count(self):return 0 if self.check_expiry()else self.total_records
  def view(self,position,playing,speed):
   expired=self.check_expiry()
+  unavailable='recording_processing_permission_changed' if self.permission_revoked else 'recording_retention_expired'
   if not expired and(type(position)is not int or not 0<=position<=self.total_records):raise ValueError('replay_position')
   frame=None
   if not expired:
@@ -262,11 +268,11 @@ class JointRecordedSession:
    'position':0 if expired else position,'event_count':0 if expired else self.total_records,
    'playing':playing if not expired else False,'speed':speed,'book':{k:native[k][:10]if native else[]for k in('bids','asks')},
    'revision':native['revision']if native else'0','metrics':metrics,**(frame or{}),
-   'research':frame['research']if frame else{'status':'UNAVAILABLE','reason':'recording_retention_expired'},
+   'research':frame['research']if frame else{'status':'UNAVAILABLE','reason':unavailable},
    'flow':{'trades':frame['trades']if frame else[],'classification':'provider_reported_side_not_inferred_cancellations',
           'display_limit':16 if self.manifest['schema']==JOINT_DEPTH_SCHEMA else 256},
    'feed':{'state':'ERROR'if expired else'HISTORICAL_REPLAY'if native else'SYNCHRONIZING',
-    'reason':'recording_retention_expired'if expired else'Exact raw joint-session prefix;not live or complete L3',
+    'reason':unavailableif expired else'Exact raw joint-session prefix;not live or complete L3',
     'real_time':False,'stale':False,'capture_complete':not expired,
     'depth':10,'native_depth_counts':native.get('level_counts',{k:len(native[k])for k in('bids','asks')})if native else{'bids':0,'asks':0},'market_session_complete':False,'sequence_complete':False},
    'provenance':{'category':origin if native else'UNAVAILABLE','recording_origin':origin,'dataset':self.identity,
