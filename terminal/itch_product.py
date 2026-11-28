@@ -4,14 +4,13 @@ An immutable bundle carries the full native/context artifact and a bounded autho
 continuation. The owner pins the bundle digest outside it. Unknown schema/code or
 binary changes require explicit migration; no fallback to a different dataset.
 """
-import base64,dataclasses,hashlib,json,os,stat,zlib
+import base64,dataclasses,hashlib,json,zlib
 from fractions import Fraction
 from pathlib import Path
 import gig_microstructure as gig
 from gig_microstructure.itch_recovery import ItchRecovery,ItchAdmission,ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
 from terminal.native_recovery import native_binary_identity
-from terminal.verification.artifacts import read_bytes,decode
-from terminal.session_recovery import _private_parent
+from terminal.verification.artifacts import EvidenceError,read_bytes,decode
 from terminal.itch_recovery import publish_new
 MAX_BUNDLE=48*1024*1024;MAX_TAIL=2*1024*1024;MAX_RECORDS=256
 class ItchProductError(ValueError):pass
@@ -54,7 +53,7 @@ PARTIAL_HISTORY_FIELDS={'source_profile','residual_bytes','residual_sha256','nex
 
 def _admit(raw,expected_sha256,*,migration=False):
     if type(raw)is not bytes or not 1<=len(raw)<=MAX_BUNDLE or type(expected_sha256)is not str or digest(raw)!=expected_sha256:raise ItchProductError('itch_product_digest_or_budget')
-    v=decode(raw)
+    v=decode(raw,numeric_policy='exact-integer')
     keys={'schema','version','image','admission','tail','tail_sha256','selected_book','speed','native_binary_sha256','migration_history'}
     version=v.get('version')
     if type(version)is not int or version not in(1,2,3,4):raise ItchProductError('itch_product_schema')
@@ -349,11 +348,11 @@ def continue_partial_source(raw,expected_sha256,source,source_admission):
 def save_new(path,raw,expected_sha256,**hooks):
     ItchProduct.restore(raw,expected_sha256);publish_new(path,raw,**hooks);return expected_sha256
 def read_private(path,*,limit=MAX_BUNDLE):
-    path=Path(path).absolute()
-    if not path.parent.is_dir():raise ItchProductError('itch_product_private_file')
-    path=_private_parent(path);info=path.stat()
-    if not stat.S_ISREG(info.st_mode)or info.st_uid!=os.getuid()or stat.S_IMODE(info.st_mode)&0o077:raise ItchProductError('itch_product_private_file')
-    return read_bytes(path,limit)
+    try:return read_bytes(path,limit,private=True)
+    except EvidenceError as exc:
+        if exc.code in ('artifact_private_file_required','artifact_private_directory_required','artifact_not_regular'):
+            raise ItchProductError('itch_product_private_file') from None
+        raise
 
 def load(path,expected_sha256):return ItchProduct.restore(read_private(path),expected_sha256)
 def select_product_session(environment):

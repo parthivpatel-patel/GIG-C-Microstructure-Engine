@@ -17,7 +17,7 @@ def digest(value,size=64):
     return value
 
 
-def read_bytes_at(directory,name,limit):
+def read_bytes_at(directory,name,limit,*,private=False):
     """Read one member relative to a caller-owned directory descriptor."""
     if type(name) is not str or name in ('','.','..') or '/' in name or '\0' in name:
         raise EvidenceError('artifact_path')
@@ -26,6 +26,8 @@ def read_bytes_at(directory,name,limit):
         try:
             before=os.fstat(fd)
             if not stat.S_ISREG(before.st_mode):raise EvidenceError('artifact_not_regular')
+            if private and (before.st_uid!=os.getuid() or before.st_mode&0o077):
+                raise EvidenceError('artifact_private_file_required')
             if before.st_size>limit:raise EvidenceError('artifact_byte_budget')
             data=bytearray(before.st_size)
             written=0
@@ -35,14 +37,16 @@ def read_bytes_at(directory,name,limit):
                 data[written:written+len(block)]=block
                 written+=len(block)
             after=os.fstat(fd)
-            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):raise EvidenceError('artifact_changed')
+            if (before.st_size,before.st_mtime_ns,before.st_ctime_ns,before.st_mode,before.st_uid)!=(
+                    after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_mode,after.st_uid):
+                raise EvidenceError('artifact_changed')
             return bytes(data)
         finally:os.close(fd)
     except EvidenceError:raise
     except OSError:raise EvidenceError('artifact_read_failed')from None
 
 
-def read_bytes(path,limit=1024*1024):
+def read_bytes(path,limit=1024*1024,*,private=False):
     path=Path(path).absolute()
     if any(p.is_symlink()for p in (path,*path.parents)):raise EvidenceError('artifact_symlink')
     try:
@@ -54,7 +58,11 @@ def read_bytes(path,limit=1024*1024):
                 old=directory
                 directory=child
                 os.close(old)
-            return read_bytes_at(directory,path.name,limit)
+            if private:
+                info=os.fstat(directory)
+                if info.st_uid!=os.getuid() or info.st_mode&0o077:
+                    raise EvidenceError('artifact_private_directory_required')
+            return read_bytes_at(directory,path.name,limit,private=private)
         finally:
             os.close(directory)
     except EvidenceError:raise

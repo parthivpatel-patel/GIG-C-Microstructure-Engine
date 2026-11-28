@@ -8,7 +8,7 @@ from pathlib import Path
 import gig_microstructure as gig
 from terminal.native_recovery import native_binary_identity
 from terminal.server.fixtures import rules,replay_config,EVENTS,FIXTURE_SHA256
-from terminal.verification.artifacts import decode,read_bytes
+from terminal.verification.artifacts import EvidenceError,decode,read_bytes
 
 LIMITS={'max_orders':'128','max_levels':'32','max_snapshot_depth':'20'}
 MAX_BYTES=8*1024*1024
@@ -98,8 +98,12 @@ def save_new(path,payload,expected_sha256,implementation_sha256,*,before_publish
  return expected_sha256
 
 def load(path,expected_sha256,implementation_sha256):
- path=_private_parent(path);info=path.stat()
- if not stat.S_ISREG(info.st_mode)or info.st_uid!=os.getuid()or stat.S_IMODE(info.st_mode)&0o077:raise SessionRecoveryError('session_private_file_required')
  # A crash after atomic link can leave an extra private temp hardlink. Admission
  # relies on verified bytes/private ownership,not a single-link-count assumption.
- value=decode(read_bytes(path,MAX_BYTES));return restore(value,expected_sha256,implementation_sha256)
+ try:raw=read_bytes(path,MAX_BYTES,private=True)
+ except EvidenceError as exc:
+  if exc.code=='artifact_private_directory_required':raise SessionRecoveryError('session_private_directory_required')from None
+  if exc.code in ('artifact_private_file_required','artifact_not_regular'):raise SessionRecoveryError('session_private_file_required')from None
+  if exc.code=='artifact_symlink':raise SessionRecoveryError('session_checkpoint_symlink')from None
+  raise
+ value=decode(raw,numeric_policy='exact-integer');return restore(value,expected_sha256,implementation_sha256)
