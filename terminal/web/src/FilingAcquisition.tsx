@@ -39,6 +39,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
  const [ready,setReady]=useState(false),[start,setStart]=useState(''),[end,setEnd]=useState('');
  const [schedule,setSchedule]=useState<Schedule|null>(null),[accession,setAccession]=useState('');
  const [amends,setAmends]=useState(''),[manifest,setManifest]=useState<File|null>(null);
+ const [imports,setImports]=useState<File|null>(null);
  const [transform,setTransform]=useState(false),[numericBounds,setNumericBounds]=useState(false),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[receipt,setReceipt]=useState('');
  const active=useRef<AbortController|null>(null);
@@ -68,13 +69,21 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
    }else{
     if(!accessionPattern.test(accession)||amends&&!accessionPattern.test(amends))throw Error('Exact accession is required');
     if(manifest&&(!manifest.size||manifest.size>16384))throw Error('Invalid manifest size');
+    if(imports&&(!imports.size||imports.size>4096))throw Error('Invalid namespace map size');
     const inline_manifest=manifest?await readOfflineJson(manifest,signal):undefined;
+    const namespace_locations=imports?await readOfflineJson(imports,signal):undefined;
+    if(imports&&(!namespace_locations||typeof namespace_locations!=='object'||Array.isArray(namespace_locations)||
+       !Object.keys(namespace_locations).length||Object.keys(namespace_locations).length>16||
+       Object.values(namespace_locations).some(uri=>typeof uri!=='string'||!uri.startsWith('https://')||uri.length>512))){
+     throw Error('Invalid supplied namespace map');
+    }
     if(signal.aborted)return;
     const shard=schedule?.rows.find(row=>row.accession===accession)?.shard;
     const result=await requestV2<{schema:string;status:string;issuer_cik:string;accession:string;installed:boolean;collection_sha256:string}>(
      '/sec-filings/acquire',{action,symbol,accession,...(shard?{metadata_shard:shard}:{}),...(amends?{amends_accession:amends}:{}),
      ...(manifest?{inline_manifest,...(transform?{transformation_profile:'REGISTRY_2015_NUMERIC_V2'}:{})}:{}),
-      ...(numericBounds?{numeric_profile:'NUMERIC_BOUND_RESTRICTIONS_V6'}:{})},signal);
+      ...(numericBounds?{numeric_profile:'NUMERIC_BOUND_RESTRICTIONS_V6'}:{}),
+      ...(imports?{namespace_locations}:{})},signal);
     if(signal.aborted)return;
     if(result?.schema!=='gig.sec.filing_ingestion.v1'||result.status!=='ACCEPTED'||result.issuer_cik!==issuer||
        result.accession!==accession||result.installed!==true||!hashPattern.test(result.collection_sha256))throw Error('Invalid filing receipt');
@@ -104,6 +113,8 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
    <label>Original inline document manifest (optional)<input type="file" accept="application/json,.json" disabled={busy}
     onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform(false)}}/></label>
    {manifest&&<label><input type="checkbox" checked={transform} disabled={busy} onChange={e=>setTransform(e.target.checked)}/>Use the 2015 numeric transformation profile</label>}
+   <label>Namespace to approved schema URL map (optional)<input type="file" accept="application/json,.json" disabled={busy}
+    onChange={e=>setImports(e.target.files?.[0]??null)}/></label>
    <label><input type="checkbox" checked={numericBounds} disabled={busy} onChange={e=>setNumericBounds(e.target.checked)}/>
     Apply inherited numeric bounds from supplied schemas
    </label>
