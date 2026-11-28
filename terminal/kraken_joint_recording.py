@@ -152,7 +152,7 @@ def validate_log(identity,manifest,body,*,clock=time.time,include_frames=False,p
 
 def _derive_frames(c,token,rows,*,digest_receipts=False,retain=True,projection=False,requested_position=None,pack_frames=False):
  from .l2_research import ResearchWindow
- research=ResearchWindow();frames=[];size=0;research_ready=False;last_exchange=None;last_book_receive=None;sources={}
+ research=ResearchWindow(require_trade_boundary=True);frames=[];size=0;research_ready=False;last_exchange=None;last_book_receive=None;sources={}
  last_book_clock=None;last_book_position=None
  display_depth=10
  def displayed_book(native):
@@ -174,6 +174,7 @@ def _derive_frames(c,token,rows,*,digest_receipts=False,retain=True,projection=F
    seeded=not research_ready
    if seeded:
     research.observe({'kind':'snapshot'},displayed_book(native),last_book_clock,last_book_position)
+    research.open_trade_interval(now)
     research_ready=True
    if kind=='trades':
     research.observe({**observed,'historical_snapshot':observed.get('type')=='snapshot'},None,now,position)

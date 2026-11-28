@@ -66,7 +66,7 @@ class RecordedSession:
         self.frames=[];self.cache_bytes=0;self.identity=identity;self.manifest=manifest
         self.total_records=len(rows);self.expired=False;self.permission_revoked=False
         from .l2_research import ResearchWindow
-        research=ResearchWindow()
+        research=ResearchWindow(require_trade_boundary=True)
         last_exchange=None
         for position in range(len(rows)+1):
             row=rows[position-1] if position else None;receipt=None
@@ -76,7 +76,10 @@ class RecordedSession:
                 if receipt['kind'] in ('snapshot','update'):last_exchange=receipt.get('source_timestamp_ns')
                 if receipt['kind'] in ('snapshot','update','trades'):
                     observed={**receipt,'historical_snapshot':adapter.last_trade_snapshot} if receipt['kind']=='trades' else receipt
-                    research.observe(observed,gig._checked(book.state()) if receipt['kind']!='trades' else None,int(row['receive_monotonic_ns']),position)
+                    now=int(row['receive_monotonic_ns'])
+                    if receipt['kind']=='trades' and observed.get('trades') and not observed['historical_snapshot']:
+                        research.open_trade_interval(now)
+                    research.observe(observed,gig._checked(book.state()) if receipt['kind']!='trades' else None,now,position)
             native=gig._checked(book.state())
             frame={'research':research.view(int(row['receive_monotonic_ns']) if row else 0),'native':native,'last_event':receipt,'source_timestamp_ns':last_exchange,
                    'received_at_ns':row.get('receive_unix_ns') if row else None,

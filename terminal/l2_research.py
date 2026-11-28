@@ -34,12 +34,18 @@ def field(calculation,reason='insufficient_observations'):
     except (ArithmeticError,ValueError):return {'value':None,'reason':'exact_capacity_or_invalid_denominator'}
 
 class ResearchWindow:
-    def __init__(self,*,window_ns=10_000_000_000,aggressor_side_confirmed=False):
+    def __init__(self,*,window_ns=10_000_000_000,aggressor_side_confirmed=False,require_trade_boundary=False):
         if type(window_ns) is not int or not 1<=window_ns<=60_000_000_000:raise ValueError('research_window')
         self.window=window_ns;self.aggressor=aggressor_side_confirmed
         self.quotes=deque(maxlen=LIMIT);self.trades=deque(maxlen=LIMIT)
         self.last_time=None;self.last_ordinal=None;self.started=None
         self.quote_dropped=self.trade_dropped=None
+        self.require_trade_boundary=require_trade_boundary
+        self.trade_started=None
+    def open_trade_interval(self,now):
+        if type(now) is not int or now<0 or self.last_time is not None and now<self.last_time:
+            raise ValueError('research_trade_boundary')
+        if self.trade_started is None:self.trade_started=now
     def observe(self,receipt,native,now,ordinal):
         if type(now) is not int or now<0 or type(ordinal) is not int or ordinal<0:raise ValueError('research_identity')
         if self.last_time is not None and (now<self.last_time or ordinal<=self.last_ordinal):raise ValueError('research_order')
@@ -89,14 +95,19 @@ class ResearchWindow:
         top=cls.top(q)
         return Fraction(top[0]+top[1],2) if top else None
     def view(self,now):
-        if type(now) is not int or now<0 or (self.last_time is not None and now<self.last_time):raise ValueError('research_future_observation')
+        if (type(now) is not int or now<0 or (self.last_time is not None and now<self.last_time)
+                or (self.trade_started is not None and now<self.trade_started)):
+            raise ValueError('research_future_observation')
         start=max(self.started if self.started is not None else now,now-self.window)
         quotes=list(self.quotes);anchor=[q for q in quotes if q['time']<=start]
         selected=([q for q in quotes if q['time']>=start] if start==self.started else ([anchor[-1]] if anchor else [])+[q for q in quotes if q['time']>start])
-        trades=[t for t in self.trades if t['time']>=start]
+        trade_start=(max(start,self.trade_started) if self.trade_started is not None else None
+                     ) if self.require_trade_boundary else start
+        trades=[t for t in self.trades if trade_start is not None and t['time']>=trade_start]
         complete_quotes=(self.quote_dropped is None or self.quote_dropped<start) and bool(anchor)
-        complete_trades=self.trade_dropped is None or self.trade_dropped<start
+        complete_trades=trade_start is not None and (self.trade_dropped is None or self.trade_dropped<trade_start)
         elapsed=now-start;latest=quotes[-1] if quotes else None;top=self.top(latest)
+        trade_elapsed=now-trade_start if trade_start is not None else 0
         def ofi():
             if not complete_quotes or len(selected)<2:return None
             total=0
@@ -169,7 +180,7 @@ class ResearchWindow:
           'ofi':field(ofi,'incomplete_top_quote_interval'),
           'matched_level_replenishment':field(lambda:dynamics(True),'incomplete_matched_level_interval'),
           'matched_level_depletion':field(lambda:dynamics(False),'incomplete_matched_level_interval'),
-          'trade_intensity_per_second':field(lambda:Fraction(len(trades)*10**9,elapsed) if complete_trades and elapsed>0 and self.started is not None else None,'incomplete_trade_interval'),
+          'trade_intensity_per_second':field(lambda:Fraction(len(trades)*10**9,trade_elapsed) if complete_trades and trade_elapsed>0 and self.started is not None else None,'incomplete_trade_interval'),
           'reported_side_net_quantity':field(lambda:sum(t['quantity']*(1 if t['side']=='buy' else -1) for t in trades) if complete_trades and self.started is not None else None),
           'event_sampled_realized_variance':field(variance,'incomplete_return_interval'),
           'effective_spread':field(effective,'aggressor_semantics_or_prior_quote_unverified'),
@@ -180,7 +191,7 @@ class ResearchWindow:
         if rv:
             with localcontext() as c:
                 c.prec=34;volatility=str((Decimal(rv['numerator'])/Decimal(rv['denominator'])).sqrt())
-        return {'schema_version':'1','status':('AVAILABLE' if complete_quotes and complete_trades else 'PARTIAL') if latest else 'INSUFFICIENT',
+        result={'schema_version':'1','status':('AVAILABLE' if complete_quotes and complete_trades else 'PARTIAL') if latest else 'INSUFFICIENT',
             'as_of_receive_ns':str(now),'effective_start_receive_ns':str(start),'requested_window_ns':str(self.window),
             'quotes':len(selected),'trades':len(trades),'maximum_each':LIMIT,
             'window_warmup_complete':self.started is not None and now-self.started>=self.window,
@@ -196,3 +207,7 @@ class ResearchWindow:
                 'effective_spread':'quantity weighted, strictly prior captured valid quote,max age10s;no future quote',
                 'arithmetic':'Python Fraction exact,1024-bit capacity;Decimal34 approximate square root;not native hot path',
                 'research_status':'descriptive;not empirically validated alpha'}}
+        if self.require_trade_boundary:
+            result['trade_effective_start_receive_ns']=str(trade_start) if trade_start is not None else None
+            result['methodology']['trade_interval']='Starts at the jointly eligible subscription or the first accepted non-historical trade, whichever is independently established for this source.'
+        return result

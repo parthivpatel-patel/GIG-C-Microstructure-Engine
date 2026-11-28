@@ -100,7 +100,8 @@ class FeedSupervisor:
             self.capture_token=None;self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
             self.exchange_ns=self.received_at_ns=None
             from terminal.l2_research import ResearchWindow
-            self.research=ResearchWindow(aggressor_side_confirmed=self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1')
+            self.research=ResearchWindow(aggressor_side_confirmed=self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1',
+                                         require_trade_boundary=True)
             self.research_cache=None;self.research_cache_until=0
             return
         aggregate=gig._native.AggregateDepth(32 if self.provider=='kraken' else 256,1048576)
@@ -117,7 +118,8 @@ class FeedSupervisor:
         self.exchange_ns=self.received_at_ns=None
         adapter.connect()
         from terminal.l2_research import ResearchWindow
-        self.research=ResearchWindow(aggressor_side_confirmed=self.provider=='kraken' and self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1')
+        self.research=ResearchWindow(aggressor_side_confirmed=self.provider=='kraken' and self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1',
+                                     require_trade_boundary=True)
         self.research_cache=None;self.research_cache_until=0
 
     def cancel(self):
@@ -295,6 +297,7 @@ class FeedSupervisor:
                                 baseline={side:native[side][:self.depth] for side in ('bids','asks')}
                                 self.research.observe({'kind':'snapshot'},baseline,
                                                       self.adapter.last_book_receive_ns,self.joint_book_ordinal)
+                                self.research.open_trade_interval(now)
                                 self.joint_research_ready=True
                                 seeded_research=True
                         else:
@@ -310,6 +313,8 @@ class FeedSupervisor:
                         if researchable and (not self.coordinator or joint['book_eligible'] and self.joint_research_ready):
                             historical=observed.get('type')=='snapshot' if self.coordinator else getattr(self.adapter,'last_trade_snapshot',False)
                             research_event={**observed,'historical_snapshot':historical} if self.provider=='kraken' and observed['kind']=='trades' else observed
+                            if not self.coordinator and research_event['kind']=='trades' and research_event.get('trades') and not research_event.get('historical_snapshot'):
+                                self.research.open_trade_interval(now)
                             state=gig._checked(self.aggregate.state()) if observed['kind']!='trades' else None
                             if state is not None:state={**state,'bids':state['bids'][:self.depth],'asks':state['asks'][:self.depth]}
                             self.research.observe(research_event,state,now,self.messages+1)
