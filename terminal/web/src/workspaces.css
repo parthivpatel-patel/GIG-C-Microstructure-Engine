@@ -1583,7 +1583,8 @@ button:hover:not(:disabled) {
   color: var(--atlas-text);
 }
 
-button[aria-pressed=true] {
+button[aria-pressed=true],
+button[role=tab][aria-selected=true] {
   background: var(--atlas-raised);
   border-color: var(--atlas-blue);
   color: var(--atlas-blue);
@@ -1764,7 +1765,8 @@ button[aria-pressed=true] {
   max-width: 100%;
 }
 
-.atlas-stock nav button {
+.atlas-stock nav button,
+.atlas-stock .company-research-tabs [role=tab] {
   font-size: 13px;
   white-space: nowrap;
   padding: 8px 16px;
@@ -2335,7 +2337,8 @@ button[aria-pressed=true] {
   color: var(--atlas-muted);
 }
 
-.atlas-stock nav button[aria-pressed=true] {
+.atlas-stock nav button[aria-pressed=true],
+.atlas-stock .company-research-tabs [role=tab][aria-selected=true] {
   color: var(--atlas-blue);
 }
 
