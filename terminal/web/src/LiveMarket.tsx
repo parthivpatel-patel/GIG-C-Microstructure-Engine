@@ -45,10 +45,49 @@ export default function LiveMarket({comparison=false,focus}:{comparison?:boolean
   void searchDirectory('',true);
   return()=>directoryRequest.current?.abort();
  },[]);
- useEffect(()=>{let active=true;const controller=new AbortController();async function connect(){for(let attempt=0;active&&attempt<5;attempt++){try{await consumeMarketStream(controller.signal,raw=>{const v=validateMarketState(raw);if(active){setFeed(v);setError('')}})}catch(e){if(active)setError((e as Error).message)}if(active)await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);controller.signal.removeEventListener('abort',done);resolve()},timer=setTimeout(done,Math.min(16000,1000*2**attempt));controller.signal.addEventListener('abort',done,{once:true})})}if(active)setError('Stock push retry budget exhausted;use Reconnect browser stream')}void connect();return()=>{active=false;controller.abort()}},[streamAttempt]);
+ const stream=useRef<AbortController|null>(null);
+ const command=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{command.current?.abort();command.current=null},[]);
+ useEffect(()=>{
+  if(busy)return;
+  const controller=new AbortController();stream.current=controller;
+  async function connect(){
+   for(let attempt=0;!controller.signal.aborted&&attempt<5;attempt++){
+    try{
+     await consumeMarketStream(controller.signal,raw=>{
+      if(controller.signal.aborted)return;
+      setFeed(validateMarketState(raw));setError('');
+     });
+    }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
+    if(controller.signal.aborted)break;
+    await new Promise<void>(resolve=>{
+     const done=()=>{clearTimeout(timer);controller.signal.removeEventListener('abort',done);resolve()};
+     const timer=setTimeout(done,Math.min(16000,1000*2**attempt));
+     controller.signal.addEventListener('abort',done,{once:true});
+    });
+   }
+   if(!controller.signal.aborted)setError('Stock push retry budget exhausted;use Reconnect browser stream');
+  }
+  void connect();
+  return()=>{controller.abort();if(stream.current===controller)stream.current=null};
+ },[streamAttempt,busy]);
  useEffect(()=>{try{localStorage.setItem('gig.iex.pins.v1',JSON.stringify(selected))}catch{}},[selected]);
  useEffect(()=>{try{localStorage.setItem('gig.iex.watch.v1',JSON.stringify(watch))}catch{}},[watch]);
- const act=async(stop=false)=>{setBusy(true);try{setFeed(validateMarketState(await request<unknown>('/stocks/live',stop?{action:'stop'}:{action:'start',symbols:selected,channels:bars?['quotes','trades','bars']:['quotes','trades']})));setError('')}catch(e){setError((e as Error).message)}finally{setBusy(false)}};
+ const act=async(stop=false)=>{
+  if(command.current)return;
+  const controller=new AbortController();command.current=controller;
+  stream.current?.abort();setPaused(null);setFeed(null);setBusy(true);
+  try{
+   const state=await request('/stocks/live',stop?{action:'stop'}:{
+    action:'start',symbols:selected,channels:bars?['quotes','trades','bars']:['quotes','trades'],
+   },10000,controller.signal);
+   if(controller.signal.aborted)return;
+   setFeed(validateMarketState(state));setError('');
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message)}
+  finally{
+   if(command.current===controller){command.current=null;setBusy(false)}
+  }
+ };
  const pauseEligible=!!feed&&feed.readiness.retained_observation_scope_current!==false;
  const displayPaused=!!paused&&pauseEligible&&feed?.source_session_id===paused.source_session_id&&feed?.generation===paused.generation;
  useEffect(()=>{if(paused&&!displayPaused)setPaused(null)},[paused,displayPaused]);
