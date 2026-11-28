@@ -1,6 +1,6 @@
 import {validateState} from './contracts';import type {TerminalState} from './contracts';
 import {decoded} from './response';
-import {parseBoundedOfflineJson,parseLiveMarketJson,parseOfflineJson} from './offlineJson';
+import {parseBoundedOfflineJson,parseLiveMarketJson,parseOfflineJson,parseTerminalStateJson} from './offlineJson';
 export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=10000,signal?:AbortSignal):Promise<T>{
  const controller=new AbortController(),cancel=()=>controller.abort();
  const timer=setTimeout(cancel,Math.min(30000,Math.max(1000,timeoutMs)));
@@ -16,7 +16,8 @@ export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=100
  return await decoded(
   await fetch('/api/v1'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal}),
   controller.signal,path==='/stocks/live'?parseLiveMarketJson:
-   path==='/stocks/live-backfill'?(text:string)=>parseBoundedOfflineJson(text,1024*1024,160000):undefined,
+   path==='/stocks/live-backfill'?(text:string)=>parseBoundedOfflineJson(text,1024*1024,160000):
+   path==='/state'?parseTerminalStateJson:undefined,
  ) as T;
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}}
 export async function getState(signal?:AbortSignal):Promise<TerminalState>{return validateState(await request('/state',undefined,10000,signal))}

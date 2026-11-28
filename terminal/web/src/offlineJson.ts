@@ -77,6 +77,13 @@ export function parseLiveMarketJson(text:string):unknown{
  });
 }
 
+export function parseTerminalStateJson(text:string):unknown{
+ return parseBoundedJson(text,2*1024*1024,320000,MAX_DEPTH,path=>{
+  const offset=path[0]==='state'?1:0;
+  return path.length===offset+2&&path[offset]==='diagnostics'&&path[offset+1]==='uptime_seconds';
+ });
+}
+
 export function parseOfflineJson(text:string):unknown{return parseBoundedOfflineJson(text,MAX_OFFLINE_BYTES,MAX_NODES)}
 
 export async function readBoundedOfflineJson(file:Pick<Blob,'size'|'arrayBuffer'>,maxBytes:number,maxNodes:number,maxDepth=MAX_DEPTH,signal?:AbortSignal):Promise<unknown>{
