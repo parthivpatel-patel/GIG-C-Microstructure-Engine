@@ -6,12 +6,14 @@ from .xbrl_dts_source_audit import reconstruct_admitted_inline
 from .xbrl_product import company_contract
 from .xbrl_lineage import filing_lineage
 
-MAX_OUTPUT=256*1024
+MAX_OUTPUT=1024*1024
+MAX_INLINE_OUTPUT=256*1024
 CONFIDENCE={'basis':'SUPPLIED_ORIGINAL_AUDIT_RECEIPT','independent_issuer_authentication':False,'browser_original_xml_validation':False}
 
 def _finish(value):
  value['sha256']=digest(value)
- if len(canonical(value))>MAX_OUTPUT:raise XBRLError('financial_intelligence_export_budget')
+ limit=min(MAX_OUTPUT,MAX_INLINE_OUTPUT)if value['schema']=='gig.backend.company_inline_source_audit.v1'else MAX_OUTPUT
+ if len(canonical(value))>limit:raise XBRLError('financial_intelligence_export_budget')
  return value
 
 def company_source_accounting(workspace,symbol,as_of,source_inputs,role_bindings,*,form='10-K',expected_collection_sha256=None):

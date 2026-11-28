@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {requestV2} from './api';
 import {StatementComparison,StatementComparisonView} from './StatementComparison';
-import {readOfflineJson,MAX_OFFLINE_BYTES} from './offlineJson';
-import {verifySourceAccounting,verifyInlineAudit} from './financialSourceContract';
+import {readOfflineJson,readBoundedOfflineJson,MAX_OFFLINE_BYTES} from './offlineJson';
+import {verifySourceAccounting,verifyInlineAudit,MAX_SOURCE_ACCOUNTING_BYTES,MAX_SOURCE_ACCOUNTING_NODES} from './financialSourceContract';
 import type {SourceAccountingPacket,InlineAuditPacket} from './financialSourceContract';
 import {createSourceImportGuard} from './sourceImportGuard';
 
@@ -21,8 +21,9 @@ const empty=():Slot=>({packet:null,busy:false,error:''});
 
 /** The file path used by both controls always passes the strict byte reader first. */
 export async function readSourceEvidence(kind:Kind,file:Blob,symbol:string,cik:string|null,signal?:AbortSignal):Promise<Packet>{
- if(!cik||!['accounting','inline'].includes(kind)||!file.size||file.size>MAX_OFFLINE_BYTES)throw Error('Unavailable identity or file size');
- const raw=await readOfflineJson(file,signal);
+ const maxBytes=kind==='accounting'?MAX_SOURCE_ACCOUNTING_BYTES:MAX_OFFLINE_BYTES;
+ if(!cik||!['accounting','inline'].includes(kind)||!file.size||file.size>maxBytes)throw Error('Unavailable identity or file size');
+ const raw=await(kind==='accounting'?readBoundedOfflineJson(file,maxBytes,MAX_SOURCE_ACCOUNTING_NODES,32,signal):readOfflineJson(file,signal));
  const packet=await(kind==='accounting'?verifySourceAccounting(raw,symbol,cik):verifyInlineAudit(raw,symbol,cik));
  if(signal?.aborted)throw new DOMException('Offline import aborted','AbortError');
  return packet;
