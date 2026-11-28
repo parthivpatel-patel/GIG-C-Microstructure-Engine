@@ -22,6 +22,18 @@ from .xbrl_labels import LANGUAGE,original_labels,statement_labels
 MAX_OUTPUT=1024*1024;MAX_PERIODS=12;MAX_CONCEPTS=128
 UNDIMENSIONED_SCOPE = 'UNDIMENSIONED_REPORT_ENTITY'
 
+def _period_selection(value):
+ if type(value)is not dict or set(value)!={'start','end'}:
+  raise XBRLError('accounting_statement_period_selection')
+ try:
+  start=None if value['start'] is None else sec.date(value['start'])
+  end=sec.date(value['end'])
+ except ValueError:
+  raise XBRLError('accounting_statement_period_selection') from None
+ if start is not None and start>end:
+  raise XBRLError('accounting_statement_period_selection')
+ return start,end
+
 def _finish(result):
  result['sha256']=digest(result)
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('accounting_statement_output_budget')
@@ -91,6 +103,10 @@ def _section(parsed,graph,relations,binding,label_index=None):
  if language is not None:result.update(label_language=language,labels={})
  scoped=binding.get('context_scope')==UNDIMENSIONED_SCOPE
  if scoped:result.update(context_scope=UNDIMENSIONED_SCOPE,excluded_context_fact_count=0)
+ selected=None
+ if 'period_selection'in binding:
+  selected=_period_selection(binding['period_selection'])
+  result['period_selection']={'start':selected[0],'end':selected[1]}
  if role is None:return result
  nets=[n for n in graph['effective_relationships']['networks']if n['kind']=='presentation'and n['role']==role]
  if len(nets)!=1:result['reason']='PRESENTATION_ROLE_NOT_IN_SELECTED_FILING';return result
@@ -115,10 +131,11 @@ def _section(parsed,graph,relations,binding,label_index=None):
   context=parsed['contexts'][fact['context_ref']]
   aspect=context['period']
   if aspect['end'] is None:continue
+  key=(aspect['start'],aspect['end'])
+  if selected is not None and key!=selected:continue
   if scoped and not _in_scope(context,parsed['source']['issuer_cik']):
    result['excluded_context_fact_count']+=1
    continue
-  key=(aspect['start'],aspect['end'])
   if key not in facts_by_period:
    if len(facts_by_period)>=MAX_PERIODS:raise XBRLError('accounting_statement_period_budget')
    facts_by_period[key]={}
@@ -155,7 +172,9 @@ def _section(parsed,graph,relations,binding,label_index=None):
      checks.append(row)
      if len(checks)>128:raise XBRLError('accounting_statement_calculation_budget')
   result['periods'].append({'start':period[0],'end':period[1],'rows':rows,'calculations':checks})
- result.update(status='AVAILABLE'if facts_by_period else'UNAVAILABLE',reason=None if facts_by_period else'NO_SOURCE_PERIODS',relationships=copy.deepcopy(net['arcs']))
+ result.update(status='AVAILABLE'if facts_by_period else'UNAVAILABLE',
+               reason=None if facts_by_period else'EXACT_PERIOD_NOT_REPORTED'if selected is not None else'NO_SOURCE_PERIODS',
+               relationships=copy.deepcopy(net['arcs']))
  return result
 
 def company_accounting_statements(workspace,symbol,as_of,source_inputs,role_bindings,*,form='10-K',expected_collection_sha256=None):
@@ -170,7 +189,7 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
   if type(bindings)is not dict or set(bindings)!=set(KINDS):raise XBRLError('accounting_statement_role_binding')
   for binding in bindings.values():
    required={'presentation_role','accounting_role'}
-   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role','label_language'}
+   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role','label_language','period_selection'}
        or any(binding[key] is not None and (type(binding[key])is not str or not 1<=len(binding[key])<=512)for key in required)
        or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE
        or 'calculation_role'in binding and (type(binding['calculation_role'])is not str
@@ -178,6 +197,7 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
        or 'label_language'in binding and (type(binding['label_language'])is not str
             or not LANGUAGE.fullmatch(binding['label_language']))):
     raise XBRLError('accounting_statement_role_binding')
+   if 'period_selection'in binding:_period_selection(binding['period_selection'])
   presentations=[v['presentation_role']for v in bindings.values()if v['presentation_role']is not None]
   if len(presentations)!=len(set(presentations)):raise XBRLError('accounting_statement_ambiguous_presentation_roles')
  view=company_contract(workspace,symbol,as_of,form=form,profile='accuracy-extension-v2')['statement_view'];collection=workspace.visible_xbrl_collection(symbol);identity=view['collection_sha256']

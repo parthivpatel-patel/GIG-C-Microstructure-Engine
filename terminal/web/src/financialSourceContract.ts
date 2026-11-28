@@ -24,7 +24,7 @@ type MathCheck={status:string;reason:string|null;parent_interval:Bounds|null;wei
 type Calculation={weight_profile?:string;parent?:string;context_sha256?:string;identifier_lexical?:string;unit_sha256?:string;calculation?:MathCheck;relationship_provenance?:Provenance[][];status?:string;issues?:string[]};
 export type StatementLabel={status:string;role:string|null;text:string|null;
  sources:{text:string;language:string;role:string;source_uri:string;source_sha256:string;arc_node_ordinal:number;resource_node_ordinal:number}[]};
-type Section={label_language?:string;labels?:Record<string,StatementLabel>;calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
+type Section={period_selection?:{start:string|null;end:string};label_language?:string;labels?:Record<string,StatementLabel>;calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
 type Arc={from:string;to:string;preferred_label?:string|null;weight?:Rational;provenance:Provenance[];[key:string]:unknown};
 type AccountingNetwork={kind:string;role:string;arcrole:string;arcs:(Arc&{checks:RelationCheck[];declaration_constraints:unknown})[];[key:string]:unknown};
 type Audit={namespace_import_locations?:Record<string,string>;embedded_profile:string|null;schema:string;status:string;profile:string;parsed_sha256:string;dts_sha256:string;source_sha256:string;source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;provider_requested:false;independent_source_authentication:false;documents:{uri:string;sha256:string}[];sha256:string};
@@ -229,7 +229,14 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
   const scoped=section.context_scope==='UNDIMENSIONED_REPORT_ENTITY';
   if(section.context_scope!==undefined&&!scoped)bad();
   const inScope=(context:Context)=>!scoped||(context.issuer_cik===p.instrument.cik&&!context.dimensions.length&&!context.opaque_segment.length);
-  const relevant=unavailable?[]:s.facts.filter(f=>concepts.has(f.concept)&&s.contexts[f.context_ref].period.end!==null);
+  const selected=section.period_selection;
+  if(selected!==undefined&&(!selected||typeof selected!=='object'||Array.isArray(selected)||
+     Object.keys(selected).sort().join(',')!=='end,start'||!date(selected.end)||
+     selected.start!==null&&(!date(selected.start)||selected.start>selected.end)))bad();
+  const relevant=unavailable?[]:s.facts.filter(f=>{
+   const {start,end}=s.contexts[f.context_ref].period;
+   return concepts.has(f.concept)&&end!==null&&(!selected||start===selected.start&&end===selected.end);
+  });
   const admitted=relevant.filter(f=>inScope(s.contexts[f.context_ref]));
   if(scoped?section.excluded_context_fact_count!==relevant.length-admitted.length:section.excluded_context_fact_count!==undefined)bad();
   const groups=new Map<string,{period:[string|null,string];facts:Map<string,SourceFact[]>}>();
@@ -245,7 +252,7 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
   }
   const expectedPeriods=[...groups.values()].map(group=>group.period)
    .sort((a,b)=>(b[1]+'|'+(b[0]||'')).localeCompare(a[1]+'|'+(a[0]||'')));
-  equal(section.periods.map(per=>[per.start,per.end]),expectedPeriods);equal(section.relationships,unavailable?[]:net!.arcs);if(!unavailable&&!expectedPeriods.length)unavailable='NO_SOURCE_PERIODS';
+  equal(section.periods.map(per=>[per.start,per.end]),expectedPeriods);equal(section.relationships,unavailable?[]:net!.arcs);if(!unavailable&&!expectedPeriods.length)unavailable=selected?'EXACT_PERIOD_NOT_REPORTED':'NO_SOURCE_PERIODS';
   if(section.status!==(unavailable?'UNAVAILABLE':'AVAILABLE')||section.reason!==unavailable)bad();if(!unavailable)available++;
   for(const per of section.periods){if(!date(per.end)||per.start!==null&&(!date(per.start)||per.start>per.end)||!Array.isArray(per.rows)||per.rows.length>128||!Array.isArray(per.calculations)||per.calculations.length>128)bad();equal(per.rows.map(row=>row.concept),order);const values=new Map<string,string|null>();
    for(const row of per.rows){const decl=g.concepts[row.concept];if(!decl||row.reason!==null&&typeof row.reason!=='string'||row.classification.accounting_metric!==null||row.classification.concept!==row.concept||row.classification.declared_type!==decl.declaration.type||row.classification.period_type!==decl.declaration.period_type||row.classification.balance!==decl.declaration.balance)bad();equal(row.classification.declaration_documents,decl.source_documents.map(uri=>({uri,sha256:docs.get(uri)})));const facts=groups.get(canonical([per.start,per.end]))?.facts.get(row.concept)??[];equal(row.facts,facts);if(facts.length>8)bad();const numericFacts=facts.flatMap(f=>{try{return [{source_fact_id:f.source_fact_id,value:accountingNumericValue(f,s,g),original_lexical_value:f.lexical_value,context_sha256:f.context_sha256,unit_sha256:f.unit_sha256}]}catch{return []}});equal(row.numeric_facts,numericFacts);const nums=new Map<string,string|null>();for(const nf of numericFacts){nums.set(nf.source_fact_id,nf.value);values.set(nf.source_fact_id,nf.value)}
