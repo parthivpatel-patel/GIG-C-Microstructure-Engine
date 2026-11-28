@@ -917,10 +917,19 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     async def stock_risk(request):
         from terminal.stocks.history import from_workspace
         from terminal.stocks.risk import analyze
-        if request.query_params:return error('RISK_QUERY','cache-only endpoint accepts no query parameters')
+        query=request.query_params
+        if query and (set(query)!={'source_sha256','received_at'} or len(query.multi_items())!=2
+                      or not re.fullmatch('[a-f0-9]{64}',query['source_sha256']) or len(query['received_at'])>40):
+            return error('RISK_QUERY','expected exact cached price source and receipt time')
         try:
             history=from_workspace(stocks,request.path_params['symbol'])
-            return {'schema':'gig.backend.risk.v2','symbol':history['symbol'],'data_state':history['state'],'source_sha256':history.get('source_sha256',[]),'normalized_history_sha256':history.get('canonical_sha256'),'risk':analyze(history['bars'])}
+            sources=history.get('source_sha256',[])
+            receipt=history.get('source',{}).get('received_at')
+            if query and (sources!=[query['source_sha256']] or receipt!=query['received_at']):
+                return error('RISK_SOURCE_CHANGED','accepted price source changed; refresh the company view',409)
+            return {'schema':'gig.backend.risk.v2','symbol':history['symbol'],'data_state':history['state'],
+                    'source_sha256':sources,'bar_source_received_at':receipt,
+                    'normalized_history_sha256':history.get('canonical_sha256'),'risk':analyze(history['bars'])}
         except (ValueError,KeyError,TypeError):return error('RISK_INVALID','invalid symbol or accepted source history',422)
 
     @route('/api/v1/stocks/research', methods=['POST'])
