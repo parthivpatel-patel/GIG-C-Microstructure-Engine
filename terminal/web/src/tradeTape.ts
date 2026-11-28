@@ -1,6 +1,7 @@
 import {historicalAmount} from './historicalMarket.ts';
 export type TapeTrade={trade_id:string;exchange:string;tape:string;price:string;size:string;original_receipt:number;source_timestamp_ns:string;lineage_receipts:number[]};
-export type TradeTape={schema:string;source_session_id:string|null;symbol:string;generation:number;state:'UNRESOLVED'|'NO_TRADE_INPUT'|'CONSISTENT_RETAINED_WINDOW';origin:string;input_records:number;relevant_records:number;accepted_prefix_records:number;duplicate_records:number;applied_corrections:number;applied_cancels:number;active_count:number;trades:TapeTrade[];error:{code:string;receipt_index:number|null}|null;corrected_size_sum:{numerator:string;denominator:string}|null;source_sha256:string[];complete_tape:false;order_book_mutations:0;canonical_sha256:string;policy:string;cancellation_contract?:string|null};
+type TradeAction=[receipt:number,kind:'cancel'|'correction',original:number,previous:number];
+export type TradeTape={schema:string;source_session_id:string|null;symbol:string;generation:number;state:'UNRESOLVED'|'NO_TRADE_INPUT'|'CONSISTENT_RETAINED_WINDOW';origin:string;input_records:number;relevant_records:number;accepted_prefix_records:number;duplicate_records:number;applied_corrections:number;applied_cancels:number;active_count:number;trades:TapeTrade[];error:{code:string;receipt_index:number|null}|null;corrected_size_sum:{numerator:string;denominator:string}|null;source_sha256:string[];complete_tape:false;order_book_mutations:0;canonical_sha256:string;policy:string;cancellation_contract?:string|null;action_lineage?:TradeAction[]};
 const count=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const hash=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const ref=(v:unknown)=>typeof v==='string'&&/^[!-~]{1,64}$/.test(v);
@@ -25,5 +26,33 @@ export function validateTradeTape(raw:unknown,symbol:string,generation:number):T
  }
  if(t.corrected_size_sum){const f=t.corrected_size_sum;if(!/^(0|[1-9]\d{0,80})$/.test(f.numerator)||! /^[1-9]\d{0,80}$/.test(f.denominator)||BigInt(f.numerator)*1000000000000n!==total*BigInt(f.denominator))throw Error('Trade total disagreement')}
  else if(t.state==='CONSISTENT_RETAINED_WINDOW')throw Error('Missing reconciled total');
+ if(t.action_lineage!==undefined)validateActions(t);
  return t;
+}
+
+function validateActions(t:TradeTape){
+ const actions=t.action_lineage!;
+ const fail=()=>{throw Error('Trade action lineage rejected')};
+ if(!Array.isArray(actions)||actions.length!==t.applied_cancels+t.applied_corrections||
+    actions.length>t.accepted_prefix_records)fail();
+ const active=new Map<number,number[]>(),cancelled=new Set<number>();
+ let last=0,cancels=0;
+ for(const action of actions){
+  if(!Array.isArray(action)||action.length!==4)fail();
+  const [receipt,kind,root,previous]=action;
+  if(!count(receipt)||!count(root)||!count(previous)||root<1||root>previous||
+     previous>=receipt||receipt<=last||cancelled.has(root)||!['cancel','correction'].includes(kind))fail();
+  const path=active.get(root)??[root];
+  if(path[path.length-1]!==previous)fail();
+  if(kind==='cancel'){cancels++;cancelled.add(root);active.delete(root)}
+  else{path.push(receipt);active.set(root,path)}
+  last=receipt;
+ }
+ if(cancels!==t.applied_cancels)fail();
+ for(const trade of t.trades){
+  const root=trade.original_receipt,path=active.get(root)??[root];
+  if(cancelled.has(root)||path.length!==trade.lineage_receipts.length||path.some((receipt,i)=>receipt!==trade.lineage_receipts[i]))fail();
+  active.delete(root);
+ }
+ if(active.size)fail();
 }

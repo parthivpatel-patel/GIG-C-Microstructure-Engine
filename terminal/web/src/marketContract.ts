@@ -87,6 +87,11 @@ function validateTradeInputs(inputs:TradeInputReceipt[],tape:ReturnType<typeof v
   previous=receipt;
  }
  const prefix=tape.error?inputs.slice(0,tape.accepted_prefix_records+1):inputs;
+ const accepted=new Set(inputs.slice(0,tape.accepted_prefix_records).map(row=>row[0]));
+ if(tape.action_lineage?.some(([receipt,kind,root,previous])=>
+    receipts.get(receipt)!==kind||receipts.get(root)!=='trade'||
+    !accepted.has(receipt)||!accepted.has(root)||!accepted.has(previous)))
+  throw Error('Trade actions disagree with accepted source inputs');
  const seen=new Set<string>();
  const expected=prefix.filter(row=>{
   if(seen.has(row[3]))return false;
