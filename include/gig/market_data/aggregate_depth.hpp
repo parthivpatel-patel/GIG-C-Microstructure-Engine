@@ -30,6 +30,10 @@ class AggregateDepth {
     Error apply(std::span<const Level>,std::span<const Level>,std::optional<std::uint64_t>,bool);
 public:
     explicit AggregateDepth(std::size_t max_levels=1024,std::pmr::memory_resource* resource=std::pmr::get_default_resource());
+    AggregateDepth(const AggregateDepth&);
+    AggregateDepth(AggregateDepth&&) noexcept;
+    AggregateDepth& operator=(const AggregateDepth&);
+    AggregateDepth& operator=(AggregateDepth&&);
     Error snapshot(std::span<const Level> bids,std::span<const Level> asks,std::optional<std::uint64_t> sequence={}) {return apply(bids,asks,sequence,true);}
     Error update(std::span<const Level> bids,std::span<const Level> asks,std::optional<std::uint64_t> sequence={}) {return apply(bids,asks,sequence,false);}
     std::span<const Level> bids()const noexcept{return bids_;}

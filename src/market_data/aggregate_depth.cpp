@@ -4,6 +4,7 @@
 #include <numeric>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 namespace gig::market_data {
 namespace {
 Result<Metrics> calculate(std::span<const Level>bids,std::span<const Level>asks) {
@@ -26,6 +27,51 @@ Result<Metrics> calculate(std::span<const Level>bids,std::span<const Level>asks)
 }
 AggregateDepth::AggregateDepth(std::size_t limit,std::pmr::memory_resource*r):limit_(limit),resource_(r?r:std::pmr::get_default_resource()),bids_(resource_),asks_(resource_) {
     if(!r||limit==0||limit>4096)throw std::invalid_argument("aggregate.max_levels");
+}
+AggregateDepth::AggregateDepth(const AggregateDepth& source)
+    :limit_(source.limit_),resource_(std::pmr::get_default_resource()),
+     bids_(source.bids_,resource_),asks_(source.asks_,resource_),sequence_(source.sequence_),
+     revision_(source.revision_),initialized_(source.initialized_) {}
+AggregateDepth::AggregateDepth(AggregateDepth&& source) noexcept
+    :limit_(source.limit_),resource_(source.resource_),bids_(std::move(source.bids_)),
+     asks_(std::move(source.asks_)),sequence_(std::exchange(source.sequence_,std::nullopt)),
+     revision_(std::exchange(source.revision_,0)),initialized_(std::exchange(source.initialized_,false)) {
+    source.bids_.clear();
+    source.asks_.clear();
+}
+AggregateDepth& AggregateDepth::operator=(const AggregateDepth& source) {
+    if(this==&source)return *this;
+    // Both sides are prepared in the target allocator before publishing.
+    std::pmr::vector<Level> bids(source.bids_,resource_);
+    std::pmr::vector<Level> asks(source.asks_,resource_);
+    bids_.swap(bids);
+    asks_.swap(asks);
+    limit_=source.limit_;
+    sequence_=source.sequence_;
+    revision_=source.revision_;
+    initialized_=source.initialized_;
+    return *this;
+}
+AggregateDepth& AggregateDepth::operator=(AggregateDepth&& source) {
+    if(this==&source)return *this;
+    if(resource_==source.resource_){
+        bids_.swap(source.bids_);
+        asks_.swap(source.asks_);
+        limit_=source.limit_;
+        sequence_=source.sequence_;
+        revision_=source.revision_;
+        initialized_=source.initialized_;
+    }else{
+        // PMR allocators do not propagate through assignment. Preserve the
+        // destination resource and avoid swapping vectors across resources.
+        *this=static_cast<const AggregateDepth&>(source);
+    }
+    source.bids_.clear();
+    source.asks_.clear();
+    source.sequence_.reset();
+    source.revision_=0;
+    source.initialized_=false;
+    return *this;
 }
 Error AggregateDepth::apply(std::span<const Level> bids,std::span<const Level>asks,std::optional<std::uint64_t> sequence,bool snapshot) {
     if(!snapshot&&!initialized_)return {ErrorCode::recovery_required,"aggregate.snapshot_required"};
