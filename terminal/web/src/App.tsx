@@ -179,6 +179,10 @@ export default function App() {
         setError('Available simulated liquidity must be a whole lot count between zero and the target quantity.');
         return;
     }
+    if(!Number.isInteger(slices)||slices<1||slices>16||slices>Number(quantity)){
+        setError('Choose one to sixteen slices, up to the target lot count.');
+        return;
+    }
     const configured=algorithm!=='TWAP'&&simulationVolumes.trim()!=='';
     const values=configured?simulationVolumes.split(',').map(value=>value.trim()):[];
     const integer=(value:string)=>/^(0|[1-9][0-9]{0,18})$/.test(value);
