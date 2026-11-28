@@ -79,6 +79,13 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
 
 def _section(parsed,graph,relations,binding):
  role=binding['presentation_role'];accounting_role=binding['accounting_role'];result={'presentation_role':role,'accounting_role':accounting_role,'status':'UNAVAILABLE','reason':'PRESENTATION_ROLE_NOT_DESIGNATED','periods':[],'relationships':[]}
+ calculation_role=binding.get('calculation_role',role)
+ if 'calculation_role'in binding:
+  result['calculation_role']=calculation_role
+  calculation_networks=[n for n in graph['effective_relationships']['networks']
+                        if n['kind']=='calculation' and n['role']==calculation_role]
+  if len(calculation_networks)>1:raise XBRLError('accounting_statement_ambiguous_calculation_role')
+  result['calculation_role_status']='SOURCE_ROLE_PRESENT'if calculation_networks else'SOURCE_ROLE_NOT_IN_SELECTED_FILING'
  scoped=binding.get('context_scope')==UNDIMENSIONED_SCOPE
  if scoped:result.update(context_scope=UNDIMENSIONED_SCOPE,excluded_context_fact_count=0)
  if role is None:return result
@@ -119,7 +126,7 @@ def _section(parsed,graph,relations,binding):
  for period in sorted(facts_by_period,key=lambda p:(p[1],p[0]or''),reverse=True):
   rows,points=_rows(order,period,facts_by_period[period],parsed,graph,accounting,ctx_by_sha,document_hashes,scoped);checks=[]
   for cn in graph['effective_relationships']['networks']:
-   if cn['kind']!='calculation'or cn['role']!=role:continue
+   if cn['kind']!='calculation'or cn['role']!=calculation_role:continue
    weighted=not cn['usable'] and cn['issues']==['WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE']
    if weighted:
     try:
@@ -159,9 +166,11 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
   if type(bindings)is not dict or set(bindings)!=set(KINDS):raise XBRLError('accounting_statement_role_binding')
   for binding in bindings.values():
    required={'presentation_role','accounting_role'}
-   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope'}
+   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role'}
        or any(binding[key] is not None and (type(binding[key])is not str or not 1<=len(binding[key])<=512)for key in required)
-       or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE):
+       or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE
+       or 'calculation_role'in binding and (type(binding['calculation_role'])is not str
+            or not 1<=len(binding['calculation_role'])<=512)):
     raise XBRLError('accounting_statement_role_binding')
   presentations=[v['presentation_role']for v in bindings.values()if v['presentation_role']is not None]
   if len(presentations)!=len(set(presentations)):raise XBRLError('accounting_statement_ambiguous_presentation_roles')

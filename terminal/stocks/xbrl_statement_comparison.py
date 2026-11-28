@@ -80,7 +80,7 @@ def _relationship_identity(row):
 def _calculation_index(section,packet):
  contexts=packet['source']['contexts'];parents={}
  for net in packet['dts']['effective_relationships']['networks']:
-  if net['kind']=='calculation'and net['role']==section['presentation_role']:
+  if net['kind']=='calculation'and net['role']==section.get('calculation_role',section['presentation_role']):
    for arc in net['arcs']:parents.setdefault(arc['from'],{arc['from']}).add(arc['to'])
  result={}
  for period in section['periods']:
@@ -191,15 +191,15 @@ def company_statement_vintage_comparison(workspace,symbol,cutoffs,source_inputs,
             'current_status':None if after is None else after['status'],
             'previous_reason':old['reason']if before is None else before['reason'],
             'current_reason':new['reason']if after is None else after['reason'],
-            'previous_role_binding':None if before is None else{k:before[k]for k in ('presentation_role','accounting_role','context_scope') if k in before},
-            'current_role_binding':None if after is None else{k:after[k]for k in ('presentation_role','accounting_role','context_scope') if k in after},
+            'previous_role_binding':None if before is None else{k:before[k]for k in ('presentation_role','accounting_role','context_scope','calculation_role') if k in before},
+            'current_role_binding':None if after is None else{k:after[k]for k in ('presentation_role','accounting_role','context_scope','calculation_role') if k in after},
             'status':'UNAVAILABLE_ADJACENT_VIEW','rows':[]}
    if before is not None and after is not None and before['status']==after['status']=='AVAILABLE':
     section['status']='ANALYZED_SOURCE_ROWS';left=_rows(before);right=_rows(after)
     roles_equal=section['previous_role_binding']==section['current_role_binding']
     left_calcs=_calculation_index(before,old);right_calcs=_calculation_index(after,new)
-    previous_relationships=_calculation_relationships(old,before['presentation_role']) if require_matching_calculations else {}
-    current_relationships=_calculation_relationships(new,after['presentation_role']) if require_matching_calculations else {}
+    previous_relationships=_calculation_relationships(old,before.get('calculation_role',before['presentation_role'])) if require_matching_calculations else {}
+    current_relationships=_calculation_relationships(new,after.get('calculation_role',after['presentation_role'])) if require_matching_calculations else {}
     for key in sorted(left.keys()|right.keys(),key=lambda k:(k[1],k[0]or'',k[2]),reverse=True):
      count+=1
      if count>MAX_ROWS:raise XBRLError('statement_comparison_row_budget')
