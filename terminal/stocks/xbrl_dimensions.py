@@ -290,7 +290,8 @@ def _typed_original_graph(parsed,dts,documents,instance_uri):
   roots=[uri(r['uri'])for r in ds['schema_references']]
   metadata={'schema':'gig.sec.xbrl.dts_set.v1','origin':parsed['origin'],'document_set_sha256':ds['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]}
  if not 1<=len(roots)<=32:raise XBRLError('drs_typed_schema_roots')
- rebuilt=_discover_roots(roots,supplied,metadata,embedded_profile=dts.get('embedded_linkbase_profile'))
+ rebuilt=_discover_roots(roots,supplied,metadata,embedded_profile=dts.get('embedded_linkbase_profile'),
+                         namespace_locations=dts.get('namespace_import_locations'))
  if {d['uri']for d in rebuilt['documents']}!=set(supplied):raise XBRLError('drs_typed_original_document_coverage')
  # Canonical equality distinguishes false/0 and compares all source diagnostics.
  if canonical(rebuilt)!=canonical(dts):raise XBRLError('drs_typed_reconstructed_graph_mismatch')

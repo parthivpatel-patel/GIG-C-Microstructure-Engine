@@ -17,6 +17,22 @@ def uri(value,*,fragment=False):
  if u.scheme not in('http','https')or not u.hostname or u.username or u.password or u.query or u.port is not None or not fragment and u.fragment or any(ord(c)<33 for c in value):raise XBRLError('dts_uri')
  return value
 
+def namespace_imports(values):
+ """Validate an explicit offline resolver for locationless XML Schema imports."""
+ if values is None:return {}
+ if type(values)is not dict or len(values)>16:
+  raise XBRLError('dts_namespace_import_map')
+ bindings={}
+ for namespace,location in values.items():
+  if (type(namespace)is not str or not 1<=len(namespace)<=512 or
+      any(ord(c)<=32 or ord(c)==127 for c in namespace) or not urlsplit(namespace).scheme):
+   raise XBRLError('dts_namespace_import_identity')
+  bindings[namespace]=uri(location)
+ if len(set(bindings.values()))!=len(bindings):
+  raise XBRLError('dts_namespace_import_location_ambiguous')
+ return dict(sorted(bindings.items()))
+
+
 def walk(root):
  pending=[root]
  while pending:
@@ -24,7 +40,7 @@ def walk(root):
   if '{http://www.w3.org/XML/1998/namespace}base'in node.attrs:raise XBRLError('dts_xml_base_unsupported')
   yield node;pending.extend(reversed(node.children))
 
-def discover(raw,instance_uri,expected_instance_sha256,documents,*,origin='HISTORICAL_SYNTHETIC',allow_observed=False,permission_reference=None,embedded_profile=None):
+def discover(raw,instance_uri,expected_instance_sha256,documents,*,origin='HISTORICAL_SYNTHETIC',allow_observed=False,permission_reference=None,embedded_profile=None,namespace_locations=None):
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  if origin not in('HISTORICAL_SYNTHETIC','OBSERVED_OFFICIAL_RESPONSE')or type(allow_observed)is not bool:raise XBRLError('dts_origin')
  if origin!='HISTORICAL_SYNTHETIC'and(not allow_observed or type(permission_reference)is not str or not 1<=len(permission_reference)<=256):raise XBRLError('dts_observed_processing_not_approved')
@@ -43,7 +59,7 @@ def discover(raw,instance_uri,expected_instance_sha256,documents,*,origin='HISTO
    target=uri(urljoin(instance_uri,href));schema_roots.append(target)
    if len(schema_roots)>32:raise XBRLError('dts_schema_root_budget')
  if not schema_roots:raise XBRLError('dts_schema_reference_required')
- return _discover_roots(schema_roots,supplied,{'schema':'gig.sec.xbrl.dts.v1','origin':origin,'instance_sha256':expected_instance_sha256,'permission_reference_sha256':hashlib.sha256(permission_reference.encode()).hexdigest()if type(permission_reference)is str else None},embedded_profile=embedded_profile)
+ return _discover_roots(schema_roots,supplied,{'schema':'gig.sec.xbrl.dts.v1','origin':origin,'instance_sha256':expected_instance_sha256,'permission_reference_sha256':hashlib.sha256(permission_reference.encode()).hexdigest()if type(permission_reference)is str else None},embedded_profile=embedded_profile,namespace_locations=namespace_locations)
 
 def _supplied_documents(documents):
  if type(documents)is not list or len(documents)>16:raise XBRLError('dts_document_budget')
@@ -57,7 +73,8 @@ def _supplied_documents(documents):
   supplied[key]=doc
  return supplied
 
-def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None):
+def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None):
+ imports=namespace_imports(namespace_locations);used_imports=set()
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  embedded_records=[]
  requests=deque((target,0,None,'schema')for target in schema_roots)
@@ -108,14 +125,21 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None):
       raise XBRLError('dts_schema_dependency_structure')
      path=child.attrs.get('schemaLocation');expected=target if include else child.attrs.get('namespace')
      if not include and expected==target:raise XBRLError('dts_import_same_namespace')
+     explicit_namespace=False
      if path is None:
       if include:raise XBRLError('dts_include_location_required')
-      unresolved.append({'namespace':expected,'reason':'IMPORT_LOCATION_NOT_DECLARED'});continue
+      path=imports.get(expected)
+      if path is None:
+       unresolved.append({'namespace':expected,'reason':'IMPORT_LOCATION_NOT_DECLARED'});continue
+      used_imports.add(expected);explicit_namespace=True
      if not path:raise XBRLError('dts_schema_dependency_location')
      if not include and expected is None:
       unresolved.append({'uri':uri(urljoin(key,path)),'reason':'NO_NAMESPACE_IMPORT_UNSUPPORTED'});continue
      if not 1<=len(expected)<=512:raise XBRLError('dts_schema_dependency_namespace')
-     destination=uri(urljoin(key,path));edges.append({'from':key,'to':destination,'kind':'include'if include else'import','namespace':expected});requests.append((destination,depth+1,expected,'schema'))
+     destination=uri(urljoin(key,path))
+     edge={'from':key,'to':destination,'kind':'include'if include else'import','namespace':expected}
+     if explicit_namespace:edge['resolution']='EXPLICIT_NAMESPACE_IMPORT_LOCATION'
+     edges.append(edge);requests.append((destination,depth+1,expected,'schema'))
     if child.name==tag(L,'linkbaseRef'):
      href=child.attrs.get(tag(XL,'href'))
      if child.attrs.get(tag(XL,'type'))!='simple'or type(href)is not str or not href:raise XBRLError('dts_linkbase_reference')
@@ -155,6 +179,9 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None):
     if len(concepts)>2048:raise XBRLError('dts_concept_budget')
   elif node.name==tag(L,'linkbase'):linkbases.append((key,node))
   else:raise XBRLError('dts_document_root')
+ if imports:
+  if used_imports!=set(imports):raise XBRLError('dts_unused_namespace_import_location')
+  metadata={**metadata,'namespace_import_locations':imports}
  networks=[]
  for key,root in linkbases:
   for link in root.children:
@@ -220,7 +247,7 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None):
  if len(canonical(result))>16*1024*1024:raise XBRLError('dts_output_budget')
  result['canonical_sha256']=digest(result);return result
 
-def discover_inline_set(parsed,documents,*,allow_observed=False,permission_references=None,embedded_profile=None):
+def discover_inline_set(parsed,documents,*,allow_observed=False,permission_references=None,embedded_profile=None,namespace_locations=None):
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  """Discover the parsed set's exact supplied reference union;never fabricate XML."""
  if type(parsed)is not dict or parsed.get('schema')!='gig.sec.xbrl.inline_set.v1'or digest({k:v for k,v in parsed.items()if k!='canonical_sha256'})!=parsed.get('canonical_sha256'):raise XBRLError('dts_set_identity')
@@ -234,4 +261,4 @@ def discover_inline_set(parsed,documents,*,allow_observed=False,permission_refer
  roots=[uri(r['uri'])for r in source_set['schema_references']]
  if not 1<=len(roots)<=32:raise XBRLError('dts_schema_reference_required')
  supplied=_supplied_documents(documents)
- return _discover_roots(roots,supplied,{'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]},embedded_profile=embedded_profile)
+ return _discover_roots(roots,supplied,{'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]},embedded_profile=embedded_profile,namespace_locations=namespace_locations)

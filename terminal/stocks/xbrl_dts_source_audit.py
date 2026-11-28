@@ -23,7 +23,7 @@ def _identity(value,limit):
   raise XBRLError('dts_audit_artifact_identity')from None
  if expected!=value.get('canonical_sha256'):raise XBRLError('dts_audit_artifact_identity')
 
-def audit_dts_sources(parsed,dts,instance_raw,documents,*,manifest,concepts,instance_uri,allow_observed=False,embedded_profile=None):
+def audit_dts_sources(parsed,dts,instance_raw,documents,*,manifest,concepts,instance_uri,allow_observed=False,embedded_profile=None,namespace_locations=None):
  """Reparse explicit originals and require exact parsed/DTS identity equality.
 
  No source activation,fetch,storage,replacement or automatic profile selection.
@@ -44,7 +44,7 @@ def audit_dts_sources(parsed,dts,instance_raw,documents,*,manifest,concepts,inst
  if parsed.get('source')!=source or parsed.get('origin')!=source['origin']or dts.get('origin')!=source['origin']:raise XBRLError('dts_audit_origin_scope')
  original=parse_instance(instance_raw,manifest,concepts,allow_observed=allow_observed)
  if original!=parsed:raise XBRLError('dts_audit_original_parsed_mismatch')
- reconstructed=discover(instance_raw,instance_uri,source['source_sha256'],documents,origin=source['origin'],allow_observed=allow_observed,permission_reference=manifest['permission_reference'],embedded_profile=embedded_profile)
+ reconstructed=discover(instance_raw,instance_uri,source['source_sha256'],documents,origin=source['origin'],allow_observed=allow_observed,permission_reference=manifest['permission_reference'],embedded_profile=embedded_profile,namespace_locations=namespace_locations)
  if reconstructed['structural_closure']is not True or reconstructed['unresolved']:raise XBRLError('dts_audit_original_closure_required')
  # Reject unreferenced extras rather than claiming that their presence proves DTS
  # coverage. Every loaded body and every supplied body must be exactly accounted.
@@ -60,7 +60,7 @@ def audit_dts_sources(parsed,dts,instance_raw,documents,*,manifest,concepts,inst
 INLINE_PROFILE='ORIGINAL_INLINE_SET_DTS_SOURCE_AUDIT_V1'
 INLINE_SCHEMA='gig.sec.xbrl.inline_dts_source_audit.v1'
 
-def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,concepts,acquisition_manifest=None,expected_acquisition_manifest_sha256=None,transformation_profile=None,allow_observed=False,embedded_profile=None):
+def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,concepts,acquisition_manifest=None,expected_acquisition_manifest_sha256=None,transformation_profile=None,allow_observed=False,embedded_profile=None,namespace_locations=None):
  """Reconstruct an original inline set/DTS using explicitly supplied originals.
 
  All original processing grants,identities,receipts and parse choices are gated
@@ -111,7 +111,7 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  original=parse_document_set(inline_documents,concepts,allow_observed=allow_observed,transformation_profile=transformation_profile)
  if canonical(original)!=canonical(parsed):raise XBRLError('inline_audit_original_parsed_mismatch')
  references=[supplied[key]['entry']['manifest']['permission_reference']for key in ordered]
- reconstructed=discover_inline_set(original,taxonomy_documents,allow_observed=allow_observed,permission_references=references,embedded_profile=embedded_profile)
+ reconstructed=discover_inline_set(original,taxonomy_documents,allow_observed=allow_observed,permission_references=references,embedded_profile=embedded_profile,namespace_locations=namespace_locations)
  if reconstructed['structural_closure']is not True or reconstructed['unresolved']:raise XBRLError('inline_audit_original_closure_required')
  originals={d['uri']:d['sha256']for d in reconstructed['documents']}
  if set(originals)!=set(taxonomies)or any(originals[u]!=taxonomies[u]['sha256']for u in originals):raise XBRLError('inline_audit_original_document_coverage')
