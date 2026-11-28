@@ -74,7 +74,7 @@ def validate_subscription(row, channels, symbols):
 
 
 class LiveIEX:
-    def __init__(self,workspace,*,connector=None,clock=time.monotonic,wall=time.time,store=None,retry_budget=5,random_source=random.random,stable_seconds=30,shutdown_seconds=3.):
+    def __init__(self,workspace,*,connector=None,clock=time.monotonic,wall=time.time,wall_ns=None,store=None,retry_budget=5,random_source=random.random,stable_seconds=30,shutdown_seconds=3.):
         if type(retry_budget) is not int or not 1<=retry_budget<=5:raise ValueError('live_retry_budget')
         import math
         if type(stable_seconds) not in (int,float) or not math.isfinite(stable_seconds) or not 1<=stable_seconds<=300:raise ValueError('live_stability_budget')
@@ -88,6 +88,7 @@ class LiveIEX:
         self.catalog=workspace.catalog
         self.schedule=SessionSchedule.configured(workspace.environment)
         self.workspace=workspace;self.connector=connector;self.clock=clock;self.wall=wall
+        self.wall_ns=wall_ns if wall_ns is not None else time.time_ns if wall is time.time else lambda:int(self.wall()*10**9)
         self.command_lock=asyncio.Lock();self.failure_context=None
         self.task=None;self.stop_event=asyncio.Event();self.state='DISABLED';self.phase='DISCONNECTED';self.symbols=();self.latest={};self.seen=[];self.receipts=0;self.duplicates=0;self.generation=0;self.failures=0;self.reason=None;self.last_data=None;self.channels=('quotes','trades');self.history=[];self.out_of_order=0;self.evicted=0;self.pending=None;self.socket=None;self.connection_count=0
         self.source_session_id=__import__('uuid').uuid4().hex
@@ -211,7 +212,12 @@ class LiveIEX:
         symbols,channels,generation=self.symbols,self.channels,self.generation
         pending=dict(self.pending) if self.pending else None
         candidate=(self.phase,dict(self.latest),list(self.seen),self.receipts,self.duplicates,self.last_data,list(self.history),self.out_of_order,self.evicted)
-        phase,latest,seen,count,dups,last,history,late_count,evicted=candidate;out=[];received=self.clock();wall_ns=int(self.wall()*10**9)
+        phase,latest,seen,count,dups,last,history,late_count,evicted=candidate;out=[];received=self.clock();wall_ns=self.wall_ns()
+        if type(wall_ns) is not int or not 0<=wall_ns<=2**63-1:
+            raise ProtocolError('invalid_receive_clock')
+        seconds,nanos=divmod(wall_ns,10**9)
+        received_at=(datetime.datetime.fromtimestamp(seconds,datetime.timezone.utc)+
+                     datetime.timedelta(microseconds=nanos//1000)).isoformat()
         rows=unpack(raw)
         anchors=dict(self.backfill_anchors)
         trade_history=dict(self.trade_history);trade_seen=dict(self.trade_seen)
@@ -285,7 +291,7 @@ class LiveIEX:
                 if count>=2**53-2:raise ProtocolError('receipt_exhausted')
                 count+=1;last=received
                 previous=latest.get(ticker+':'+kind);late=bool(previous and ns<int(previous['source_timestamp_ns']));late_count+=int(late)
-                event={'source_session_id':self.source_session_id,'instrument_metadata':self.workspace.market_identity(ticker),'provider':'alpaca','feed':'iex','symbol':ticker,'kind':kind,'timestamp':source_time,'source_timestamp_ns':str(ns),'source_sha256':frame_sha256,'identity_sha256':identity,'receipt_index':count,'generation':generation,'out_of_order':late,'received_at':datetime.datetime.fromtimestamp(self.wall(),datetime.timezone.utc).isoformat(),'exchange_codes':{k:reference(row[k]) for k in ('x','bx','ax') if k in row},'conditions':conditions,'tape_code':reference(row['z']) if 'z' in row else None,'trade_id':reference(row['i']) if t=='t' and 'i' in row else None,'clock_quality':'SOURCE_AHEAD_WITHIN_TOLERANCE' if ns>wall_ns else 'UNSYNCHRONIZED_SOURCE_RECEIVE_CLOCKS','origin':'HISTORICAL_SYNTHETIC' if self.connector else 'OBSERVED_OFFICIAL_RESPONSE','source_age_at_receipt_ns':str(max(0,wall_ns-ns)),'received_monotonic':received,'data':data,'numeric_policy':'MessagePack binary64 uses shortest roundtrip decimal;wire hex retained;not exact exchange ticks','wire_binary64':{k:v.hex() for k,v in row.items() if type(v) is float},'scope':'Single-venue IEX only;not SIP/NBBO/depth;no native book mutation','size_unit':'provider_reported_unverified_no_lot_conversion'}
+                event={'source_session_id':self.source_session_id,'instrument_metadata':self.workspace.market_identity(ticker),'provider':'alpaca','feed':'iex','symbol':ticker,'kind':kind,'timestamp':source_time,'source_timestamp_ns':str(ns),'source_sha256':frame_sha256,'identity_sha256':identity,'receipt_index':count,'generation':generation,'out_of_order':late,'received_at':received_at,'received_at_ns':str(wall_ns),'exchange_codes':{k:reference(row[k]) for k in ('x','bx','ax') if k in row},'conditions':conditions,'tape_code':reference(row['z']) if 'z' in row else None,'trade_id':reference(row['i']) if t=='t' and 'i' in row else None,'clock_quality':'SOURCE_AHEAD_WITHIN_TOLERANCE' if ns>wall_ns else 'UNSYNCHRONIZED_SOURCE_RECEIVE_CLOCKS','origin':'HISTORICAL_SYNTHETIC' if self.connector else 'OBSERVED_OFFICIAL_RESPONSE','source_age_at_receipt_ns':str(max(0,wall_ns-ns)),'received_monotonic':received,'data':data,'numeric_policy':'MessagePack binary64 uses shortest roundtrip decimal;wire hex retained;not exact exchange ticks','wire_binary64':{k:v.hex() for k,v in row.items() if type(v) is float},'scope':'Single-venue IEX only;not SIP/NBBO/depth;no native book mutation','size_unit':'provider_reported_unverified_no_lot_conversion'}
                 if not late:latest[ticker+':'+kind]=event
                 retain_anchor(anchors,event,channel)
                 if channel=='trades':

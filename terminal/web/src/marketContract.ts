@@ -9,6 +9,14 @@ export function validateMarketState(raw:unknown):Feed{
  if(v.last_failure!=null){const f=v.last_failure;if(!object(f)||Object.keys(f).sort().join(',')!=='category,code,phase,provider_code'||!['LOCAL_PROTOCOL_REJECTION','PROVIDER_AUTH_REJECTION','PROVIDER_SUBSCRIPTION_REJECTION','PROVIDER_RUNTIME_REJECTION','PROVIDER_CONNECT_REJECTION'].includes(f.category)||typeof f.phase!=='string'||!(/^[A-Z_]{1,40}$/).test(f.phase)||typeof f.code!=='string'||!(/^[a-z0-9_.-]{1,80}$/).test(f.code)||f.provider_code!==null&&(typeof f.provider_code!=='string'||!(/^-?[0-9]{1,20}$/).test(f.provider_code)))throw Error('Invalid safe provider diagnostic');}
  for(const r of [...v.history,...v.observations]){
   if(!object(r)||typeof r.symbol!=='string'||!count(r.receipt_index)||!count(r.generation)||r.receipt_index<1||r.receipt_index>v.accepted_observations||r.generation>v.generation||typeof r.out_of_order!=='boolean'||typeof r.receive_age_seconds!=='number'||!Number.isFinite(r.receive_age_seconds)||r.receive_age_seconds<0||(!v.symbols.includes(r.symbol)&&r.state!=='UNAVAILABLE')||typeof r.timestamp!=='string'||typeof r.source_timestamp_ns!=='string'||!/^[-]?\d{1,24}$/.test(r.source_timestamp_ns)||!['LIVE','SIMULATED','STALE','UNAVAILABLE'].includes(r.state)||!object(r.data))throw Error('Invalid stock observation contract');
+ if(r.received_at_ns!==undefined){
+  const ns=r.received_at_ns,receipt=r.received_at;
+  if(typeof ns!=='string'||! /^(0|[1-9][0-9]{0,18})$/.test(ns)||BigInt(ns)>9223372036854775807n||
+     typeof receipt!=='string'||!Number.isFinite(Date.parse(receipt))||BigInt(Date.parse(receipt))!==BigInt(ns)/1000000n){
+   throw Error('Invalid stock receive-clock receipt');
+  }
+ }
+
   const fields:{[key:string]:string[]}={quote:['bid','ask','bid_size','ask_size'],trade:['price','size'],bar:['open','high','low','close','volume'],correction:['original_price','corrected_price','original_size','corrected_size'],cancel:['price','size']};
   if(!fields[r.kind]||fields[r.kind].some(k=>typeof r.data[k]!=='string'||!r.data[k].trim()||!Number.isFinite(Number(r.data[k]))||Number(r.data[k])<0))throw Error('Invalid stock numeric observation');
  }
