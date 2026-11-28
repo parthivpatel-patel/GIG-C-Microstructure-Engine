@@ -188,7 +188,7 @@ class KrakenBookAdapter:
         # can update the same price repeatedly before retention and CRC checks.
         self.update_rows_per_side = 2 * depth if book_session_profile == BOOK_LARGE_DEPTH_PROFILE else 100
         self.book_session_profile=book_session_profile;self.book_request_id=book_request_id
-        self._book_generation=0;self._book_acknowledged=False
+        self._book_generation=0;self._book_acknowledged=False;self._book_unsubscribe_id=None
         if origin not in ('HISTORICAL_SYNTHETIC','LIVE_OBSERVED'):raise ProviderError('origin')
         self.origin=origin
         self.apply_native = apply_native
@@ -212,7 +212,22 @@ class KrakenBookAdapter:
         if self.book_session_profile is not None:result['req_id']=self.book_request_id+self._book_generation
         return result
 
+    def book_unsubscription_request(self,request_id=0):
+        """Construct the Kraken v2 request and retire book publication immediately."""
+        if self.book_session_profile is None or not self._book_acknowledged or self._book_unsubscribe_id is not None:
+            raise ProviderError('book_unsubscription_not_active')
+        if (type(request_id)is not int or not 0<=request_id<=UINT64_MAX
+                or request_id==self.book_subscription_request()['req_id']):
+            raise ProviderError('book_unsubscription_request_id')
+        request={'method':'unsubscribe','params':{'channel':'book','symbol':[self.symbol],'depth':self.depth},
+                 'req_id':request_id}
+        self._book_unsubscribe_id=request_id
+        self._book_acknowledged=False
+        self.state,self.reason='UNSUBSCRIBING','book_unsubscription_requested'
+        return request
+
     def connect(self):
+        self._book_unsubscribe_id=None
         if self.book_session_profile is not None:
             generation=self._book_generation+1
             if self.book_request_id+generation>UINT64_MAX:raise ProviderError('book_request_id_exhausted')
@@ -223,6 +238,7 @@ class KrakenBookAdapter:
         self.trades.clear(); self.trade_ids.clear()
 
     def disconnected(self):
+        self._book_unsubscribe_id=None
         self._book_acknowledged=False
         self.state, self.reason = 'DISCONNECTED', 'transport_closed'
         self.bids, self.asks = {}, {}
@@ -272,6 +288,8 @@ class KrakenBookAdapter:
     def _feed(self, raw: str, now_ns: int, *, payload=None, source_sha256=None) -> dict:
         if payload is None:
             payload = _decode_frame(raw, self.frame_limit)
+        if payload.get('method')=='unsubscribe':
+            return self._book_unsubscription_ack(payload,now_ns)
         if payload.get('method') == 'subscribe':
             if payload.get('success') is not True:
                 raise ProviderError('subscription_rejected')
@@ -373,6 +391,35 @@ class KrakenBookAdapter:
         self.backoff_attempt = 0
         self.snapshots, self.updates = next_snapshots, next_updates
         return receipt
+
+    def _book_unsubscription_ack(self,payload,now_ns):
+        # https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/book#unsubscribe
+        if self._book_unsubscribe_id is None or self.state!='UNSUBSCRIBING':
+            raise ProviderError('book_unsubscription_not_pending')
+        if set(payload)-{'method','result','success','req_id','time_in','time_out','error'} or type(payload.get('success'))is not bool:
+            raise ProviderError('book_unsubscription_ack_fields')
+        request=bounded_integer(payload.get('req_id'),UINT64_MAX,'book_unsubscription_request_id')
+        if request!=self._book_unsubscribe_id:raise ProviderError('book_unsubscription_request_id')
+        times={name:timestamp_ns(payload[name])for name in ('time_in','time_out')if name in payload}
+        if len(times)==2 and int(times['time_out'])<int(times['time_in']):raise ProviderError('book_ack_time_order')
+        if not payload['success']:
+            error=payload.get('error')
+            if ('result'in payload or type(error)is not str or not 1<=len(error)<=512
+                    or any(ord(char)<32 for char in error)):
+                raise ProviderError('book_unsubscription_ack_fields')
+            raise ProviderError('book_unsubscription_rejected')
+        result=payload.get('result')
+        if ('error'in payload or type(result)is not dict or set(result)!={'channel','symbol','depth'}
+                or result['channel']!='book' or result['symbol']!=self.symbol
+                or bounded_integer(result['depth'],1000,'book_unsubscription_depth')!=self.depth):
+            raise ProviderError('book_unsubscription_ack_identity')
+        self._book_unsubscribe_id=None
+        self.bids={};self.asks={}
+        self.last_digest=None;self.last_book_receive_ns=None;self.last_receive_ns=now_ns
+        self.state,self.reason='UNSUBSCRIBED','book_unsubscription_acknowledged'
+        return {'kind':'acknowledgment','method':'unsubscribe','channel':'book','request_id':str(request),
+                'book_session_profile':self.book_session_profile,'depth':self.depth,
+                'local_generation':str(self._book_generation),'source_times_ns':times,'source_sequence':None}
 
     def _book_ack(self,payload,result,now_ns):
         # Official response fields plus a deliberately restricted local negotiation.

@@ -85,6 +85,13 @@ class KrakenSessionCoordinator:
    if self._reconnect_required:raise ProviderError('coordinator_reconnect_required')
    return [self._book.book_subscription_request(),self._public.subscription_request()]
   except (ProviderError,MemoryError):self._fence('request_rejected');raise
+ def book_unsubscription_request(self,token):
+  self._current(token)
+  if self._reconnect_required or not self._eligible:raise ProviderError('coordinator_book_not_subscribed')
+  book=copy.deepcopy(self._book)
+  request=book.book_unsubscription_request()
+  self._book=book;self._eligible=False;self._reason='joint_book_unsubscription_pending'
+  return request
  def trade_unsubscription_request(self,token):
   self._current(token)
   try:
@@ -149,10 +156,15 @@ class KrakenSessionCoordinator:
     if payload.get('channel')=='trade':receipt=accept_public()
     elif payload.get('channel')in('book','heartbeat'):
      if public.phase in('UNSUBSCRIBE_PENDING','UNSUBSCRIBED'):raise ProviderError('coordinator_joint_trade_closed')
-     receipt=accept_book()
+     if book._book_unsubscribe_id is not None and payload.get('channel')=='book':
+      # Wire frames queued before the acknowledgment cannot update retired depth.
+      receipt={'kind':'retired_book_frame','source_sequence':None}
+     else:receipt=accept_book()
     elif payload.get('method')in('subscribe','unsubscribe'):
      req=bounded_integer(payload.get('req_id'),UINT64_MAX,'coordinator_ack_request_id')
-     if req==book.book_subscription_request()['req_id']:
+     if payload['method']=='unsubscribe' and book._book_unsubscribe_id is not None and req==book._book_unsubscribe_id:
+      receipt=accept_book()
+     elif req==book.book_subscription_request()['req_id']:
       if payload['method']!='subscribe':raise ProviderError('coordinator_book_unsubscribe_unsupported')
       receipt=accept_book()
      elif req==public.current_request_id(payload['method']):receipt=accept_public()
@@ -167,7 +179,7 @@ class KrakenSessionCoordinator:
    else:
     if 'native_event'in receipt:raise ProviderError('coordinator_native_receipt_binding')
     native,image=self._native,self._native_image;image_sha256=self._native_image_sha256
-   reconnect=self._reconnect_required or public.reconnect_required or public.phase=='UNSUBSCRIBED'
+   reconnect=self._reconnect_required or public.reconnect_required or public.phase=='UNSUBSCRIBED' or book.state=='UNSUBSCRIBED'
    eligible=(not reconnect and public.system=='online'and public.phase=='ACTIVE'and
      (not public.snapshot or public.snapshot_seen)and book._book_acknowledged and book.state=='LIVE'and image is not None)
    result=self._make_receipt(receipt,source,token,now_ns,public,book,image,image_sha256,event,eligible,reconnect,len(body))
