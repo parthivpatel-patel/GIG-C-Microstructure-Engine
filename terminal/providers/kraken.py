@@ -517,7 +517,7 @@ def transport_subscriptions(symbol, subscriptions=None, *, book_profile=None):
     return result
 
 
-async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='BTC/USD', subscriptions=None, book_profile=None) -> AsyncIterator[str]:
+async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='BTC/USD', subscriptions=None, book_profile=None, book_close_commands=None) -> AsyncIterator[str]:
     """Explicit future opt-in transport; NEVER invoked by synthetic/default startup.
 
     Requires reviewed current protocol and legal evidence. Retains no market payload.
@@ -535,6 +535,12 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
             open_timeout=10, close_timeout=3, ping_interval=20, ping_timeout=10) as ws:
         for request in requests:await ws.send(json.dumps(request))
         while not stop.is_set():
+            if book_close_commands is not None and not book_close_commands.empty():
+                command=book_close_commands.get_nowait()
+                expected={'method':'unsubscribe','req_id':0,'params':{
+                    'channel':'book','symbol':[symbol],'depth':requests[0]['params']['depth']}}
+                if command!=expected:raise ProviderError('transport_book_unsubscription_scope')
+                await asyncio.wait_for(ws.send(json.dumps(command)),timeout=1)
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=1)
             except asyncio.TimeoutError:
