@@ -9,6 +9,7 @@ from fractions import Fraction
 
 LIMIT=128
 BITS=1024
+MAX_QUOTE_AGE_NS=10_000_000_000
 
 def unit(text,maximum):
     if type(text) is not str or len(text)>20 or not text.isascii() or not text.isdecimal() or text.startswith('0'):
@@ -67,7 +68,7 @@ class ResearchWindow:
             if receipt.get('historical_snapshot'):return
             prior=self.quotes[-1] if self.quotes else None
             midpoint=self.mid(prior)
-            if prior is None or now-prior['time']>10_000_000_000:midpoint=None
+            if prior is None or now-prior['time']>MAX_QUOTE_AGE_NS:midpoint=None
             candidates=[]
             for t in batch:
                 p,q=unit(t['price_ticks'],2**63-1),unit(t['quantity'],2**64-1)
@@ -130,10 +131,38 @@ class ResearchWindow:
                 sign=1 if t['side']=='buy' else -1
                 total=bounded(total+bounded(2*sign*(t['price']-t['prior_midpoint'])*t['quantity']));qty+=t['quantity']
             return bounded(total/qty)
+        valid_quote_time=0
+        spread_integral=bid_depth_integral=ask_depth_integral=0
+        if complete_quotes and elapsed>0:
+            for index,quote in enumerate(selected):
+                begin=max(start,quote['time'])
+                next_time=selected[index+1]['time'] if index+1<len(selected) else now
+                end=min(now,next_time,quote['time']+MAX_QUOTE_AGE_NS)
+                best=self.top(quote)
+                if end<=begin or best is None:
+                    continue
+                duration=end-begin
+                valid_quote_time+=duration
+                spread_integral+=(best[1]-best[0])*duration
+                bid_depth_integral+=sum(quote['bids'].values())*duration
+                ask_depth_integral+=sum(quote['asks'].values())*duration
+        two_sided_interval=complete_quotes and elapsed>0 and valid_quote_time==elapsed
         bd=sum(latest['bids'].values()) if latest else 0;ad=sum(latest['asks'].values()) if latest else 0
         metrics={
           'spread':field(lambda:top[1]-top[0] if top else None),
           'relative_spread':field(lambda:Fraction(2*(top[1]-top[0]),top[0]+top[1]) if top else None),
+          'fresh_two_sided_quote_coverage':field(
+              lambda:Fraction(valid_quote_time,elapsed) if complete_quotes and elapsed>0 else None,
+              'incomplete_or_empty_quote_interval'),
+          'time_weighted_spread':field(
+              lambda:Fraction(spread_integral,elapsed) if two_sided_interval else None,
+              'incomplete_fresh_two_sided_quote_interval'),
+          'time_weighted_bid_depth':field(
+              lambda:Fraction(bid_depth_integral,elapsed) if two_sided_interval else None,
+              'incomplete_fresh_two_sided_quote_interval'),
+          'time_weighted_ask_depth':field(
+              lambda:Fraction(ask_depth_integral,elapsed) if two_sided_interval else None,
+              'incomplete_fresh_two_sided_quote_interval'),
           'depth_imbalance':field(lambda:Fraction(bd-ad,bd+ad) if bd+ad else None),
           'weighted_midprice':field(lambda:Fraction(top[1]*top[2]+top[0]*top[3],top[2]+top[3]) if top else None),
           'microprice':field(lambda:Fraction(top[1]*top[2]+top[0]*top[3],top[2]+top[3]) if top else None),
@@ -161,6 +190,7 @@ class ResearchWindow:
                 'ofi':'best-price Cont-style displayed-size changes;not identified orders',
                 'liquidity_dynamics':'quantity changes only at prices present in consecutive subscribed views;boundary changes excluded',
                 'variance':'sum of squared simple midpoint returns at event arrivals;not annualized or regular-sampled',
+                'time_weighting':'Exact receive-time residence of fresh two-sided quotes, maximum age 10s. Depth uses displayed levels only. Averages require coverage across the entire effective interval.',
                 'weighted_midprice':'same top-quantity formula as microprice;not an independent signal',
                 'trade_sign':'provider-reported side;aggressor semantics confirmed only by explicit configuration',
                 'effective_spread':'quantity weighted, strictly prior captured valid quote,max age10s;no future quote',
