@@ -2,7 +2,8 @@
 class MarketProjection:
  def __init__(self):self.sequence=0;self.key=None;self.receipt=0
  def project(self,snapshot):
-  key=(snapshot['generation'],tuple(snapshot['symbols']),tuple(snapshot['channels']))
+  key=(snapshot.get('source_session_id'),snapshot['generation'],tuple(snapshot['symbols']),
+       tuple(snapshot['channels']),snapshot.get('readiness',{}).get('retained_observation_scope_current'))
   full=self.key!=key;sequence=self.sequence+1
   result=dict(snapshot)
   result['history']=snapshot['history'] if full else [r for r in snapshot['history'] if r['receipt_index']>self.receipt]

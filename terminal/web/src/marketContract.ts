@@ -3,7 +3,7 @@ import type {Feed, Observation, TradeInputReceipt} from './LiveMarket';
 function object(v:unknown){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function count(v:unknown){return typeof v==='number'&&Number.isSafeInteger(v)&&v>=0}
 /** Validate both push and mutation replies before charts receive their required fields. */
-export function validateMarketState(raw:unknown):Feed{
+export function validateMarketState(raw:unknown,admitDerivations=true):Feed{
  const v=raw as Feed;
  if(!object(v)||v.schema!=='gig.alpaca.live.v1'||typeof v.state!=='string'||typeof v.phase!=='string'||!count(v.generation)||!count(v.accepted_observations)||!count(v.connection_count)||!object(v.metrics)||!object(v.readiness)||typeof v.readiness.ready!=='boolean'||!Array.isArray(v.symbols)||v.symbols.length>4||v.symbols.some(s=>typeof s!=='string'||!/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?$/.test(s))||new Set(v.symbols).size!==v.symbols.length||!Array.isArray(v.history)||v.history.length>256||!Array.isArray(v.observations)||v.observations.length>20)throw Error('Invalid bounded stock state contract');
  if(v.last_failure!=null){const f=v.last_failure;if(!object(f)||Object.keys(f).sort().join(',')!=='category,code,phase,provider_code'||!['LOCAL_PROTOCOL_REJECTION','PROVIDER_AUTH_REJECTION','PROVIDER_SUBSCRIPTION_REJECTION','PROVIDER_RUNTIME_REJECTION','PROVIDER_CONNECT_REJECTION'].includes(f.category)||typeof f.phase!=='string'||!(/^[A-Z_]{1,40}$/).test(f.phase)||typeof f.code!=='string'||!(/^[a-z0-9_.-]{1,80}$/).test(f.code)||f.provider_code!==null&&(typeof f.provider_code!=='string'||!(/^-?[0-9]{1,20}$/).test(f.provider_code)))throw Error('Invalid safe provider diagnostic');}
@@ -20,6 +20,7 @@ export function validateMarketState(raw:unknown):Feed{
   const fields:{[key:string]:string[]}={quote:['bid','ask','bid_size','ask_size'],trade:['price','size'],bar:['open','high','low','close','volume'],correction:['original_price','corrected_price','original_size','corrected_size'],cancel:['price','size']};
   if(!fields[r.kind]||fields[r.kind].some(k=>typeof r.data[k]!=='string'||!r.data[k].trim()||!Number.isFinite(Number(r.data[k]))||Number(r.data[k])<0))throw Error('Invalid stock numeric observation');
  }
+ if(!admitDerivations)return v;
  if(v.native_quote_analytics!==undefined){
   if(!object(v.native_quote_analytics))throw Error('Invalid native quote analytics');
   for(const [symbol,analysis] of Object.entries(v.native_quote_analytics)){
