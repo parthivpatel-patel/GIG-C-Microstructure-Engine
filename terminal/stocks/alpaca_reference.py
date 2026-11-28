@@ -78,7 +78,11 @@ class AssetReference:
             ready = False
         catalog=w.catalog
         active=catalog.source.get('authority')=='ALPACA_ACCOUNT_ASSET_REFERENCE'
-        return {'schema':'gig.alpaca.asset-reference.v1','status':'PERMISSION_SCOPE_CHANGED' if self.status=='ACCEPTED' and not active else self.status,'ready':ready,
+        status=self.status
+        if status=='ACCEPTED' and not active:
+            status=('PERMISSION_SCOPE_CHANGED' if w._catalog.source.get('authority')=='ALPACA_ACCOUNT_ASSET_REFERENCE'
+                    else 'SUPERSEDED')
+        return {'schema':'gig.alpaca.asset-reference.v1','status':status,'ready':ready,
             'automatic_enabled':self.enabled(),'last_error':self.last_error,
             'accepted_count':len(catalog.rows) if active else 0,
             'observed_provider_count':len(catalog.rows) if active and catalog.source.get('classification') == 'OBSERVED_OFFICIAL_RESPONSE' else 0,

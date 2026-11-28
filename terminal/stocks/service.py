@@ -25,6 +25,12 @@ class StockWorkspace:
         from .market_catalog import MarketCatalog
         self._catalog=MarketCatalog.configured(self.environment)
         self._configured_catalog=self._catalog
+        self._configured_catalog_path=(self.environment.get('GIG_MARKET_CATALOG_FILE')
+                                       if self._catalog.source['authority']=='OWNER_SUPPLIED_NOT_INDEPENDENTLY_QUALIFIED'
+                                       else None)
+        self._catalog_fallback=MarketCatalog() if self._configured_catalog_path else self._catalog
+        if self._configured_catalog_path:
+            self._catalog_fallback.reason='configured_catalog_requires_original_approval_and_path'
         self._catalog_grant=None
         from .directory import DirectoryService
         self.directory=DirectoryService(self)
@@ -41,12 +47,19 @@ class StockWorkspace:
         self.xbrl_collections={};self.filing_ingestors={};self._managed_sec_filings={}
     @property
     def catalog(self):
+        configured=self._configured_catalog
+        if self._configured_catalog_path and (
+                self.environment.get('GIG_MARKET_CATALOG_USE_APPROVED')!='1'
+                or self.environment.get('GIG_MARKET_CATALOG_FILE')!=self._configured_catalog_path):
+            configured=self._catalog_fallback
+        if self._catalog is self._configured_catalog:
+            return configured
         if self._catalog_grant is None:
             return self._catalog
         kind,grant=self._catalog_grant
         allowed=(self._current_market_grant('alpaca',grant) if kind=='alpaca'
                  else self.directory._permission_reference()==grant)
-        return self._catalog if allowed else self._configured_catalog
+        return self._catalog if allowed else configured
 
     @catalog.setter
     def catalog(self,value):
