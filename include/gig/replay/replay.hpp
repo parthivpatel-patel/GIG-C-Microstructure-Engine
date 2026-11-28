@@ -62,9 +62,10 @@ struct ReplayStateImage {
 };
 class ReplayEngine {
     using OrderKey=ReplayOrderKey;
+    using Cursors=BoundedList<StreamCursor,8>;
     OrderBook book_;
     ReplayConfig config_;
-    BoundedList<StreamCursor,8> cursors_;
+    Cursors cursors_;
     std::pmr::memory_resource* resource_;
     struct JournalRecord {
         MarketEvent event; JournalDisposition disposition; std::optional<std::size_t> restart_index;
@@ -82,6 +83,8 @@ class ReplayEngine {
     Error reserve_record() noexcept;
     Error reserve_restart() noexcept;
     Error source_check(const StreamStart&,const Metadata&,bool allow_new_scope=false) const noexcept;
+    Error reset_cursors(const RestartPlan&,BookSession,std::size_t,const StreamCursor&,Cursors&) const noexcept;
+    Error snapshot_cursors(const MarketEvent&,const Snapshot&,BookSession,std::size_t,Cursors&) const noexcept;
     const InstrumentRules* instrument_rules(const Metadata&) const noexcept;
     Error stop(Error) noexcept;
 public:

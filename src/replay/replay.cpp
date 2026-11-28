@@ -162,6 +162,56 @@ ReplayBatchResult ReplayEngine::run(std::span<const MarketEvent> events) noexcep
     for (std::size_t i=0;i<events.size();++i) if (const auto e=apply(events[i])) return {i,e,i};
     return {events.size(),{},std::nullopt};
 }
+Error ReplayEngine::reset_cursors(const RestartPlan& starts,BookSession next_session,
+        std::size_t found,const StreamCursor& advanced,Cursors& next) const noexcept {
+    if (const auto e=plan_check(starts,next_session,book_.rules().venue)) return e;
+    if (starts.count!=cursors_.count) return {ErrorCode::missing_metadata,"reset.all_streams"};
+    if (advanced.next_subevent!=0) return {ErrorCode::session_boundary,"reset.mid_message"};
+    next=cursors_;
+    for (std::size_t i=0;i<cursors_.count;++i) {
+        const auto& old=*cursors_.items[i];
+        if (i!=found && old.next_subevent!=0) return {ErrorCode::session_boundary,"reset.pending_message"};
+        bool seen=false;
+        for (std::size_t j=0;j<starts.count;++j) if (starts.items[j]->scope.stream==old.start.scope.stream) {
+            const auto& s=*starts.items[j];
+            if (s.venue!=old.start.venue || s.dataset!=old.start.dataset || s.dataset_version!=old.start.dataset_version ||
+                s.rank!=old.start.rank || s.scope.unit!=old.start.scope.unit) return {ErrorCode::identity_mismatch,"reset.source"};
+            next.items[i]=cursor_start(s);seen=true;break;
+        }
+        if (!seen) return {ErrorCode::missing_metadata,"reset.all_streams"};
+    }
+    return {};
+}
+Error ReplayEngine::snapshot_cursors(const MarketEvent& event,const Snapshot& snapshot,
+        BookSession session,std::size_t found,Cursors& next) const noexcept {
+    if (snapshot.boundaries.count!=cursors_.count) return {ErrorCode::missing_metadata,"recovery.all_stream_boundaries"};
+    next=cursors_;
+    for (std::size_t i=0;i<cursors_.count;++i) {
+        const auto& old=*cursors_.items[i];bool seen=false;
+        for (std::size_t j=0;j<snapshot.boundaries.count;++j) {
+            const auto& b=*snapshot.boundaries.items[j];if (b.scope.stream!=old.start.scope.stream) continue;
+            if (b.scope.session!=session.session || b.scope.epoch!=session.epoch || b.scope.unit!=old.start.scope.unit)
+                return {ErrorCode::session_boundary,"recovery.boundary_scope",j};
+            const bool same=b.scope==old.start.scope;
+            if ((!same && b.scope.epoch<=old.start.scope.epoch) || (same && old.last_sequence &&
+                (b.sequence<*old.last_sequence || (b.sequence==*old.last_sequence && b.last_subevent<old.last_subevent))))
+                return {ErrorCode::sequence_regression,"recovery.boundary",j};
+            if (same && !old.last_sequence && b.sequence<old.expected &&
+                (b.sequence.value()==UINT64_MAX || b.sequence.value()+1<old.expected.value() || b.last_subevent+1!=b.subevent_count))
+                return {ErrorCode::sequence_regression,"recovery.initial_boundary",j};
+            if (same && old.last_sequence && b.sequence==*old.last_sequence && b.subevent_count!=old.last_message_count)
+                return {ErrorCode::inconsistent_metadata,"recovery.message_count",j};
+            if (i==found && same && old.last_sequence && b.sequence==*old.last_sequence && b.last_subevent==old.last_subevent)
+                return {ErrorCode::sequence_duplicate,"recovery.source_boundary",j};
+            if (i==found && (b.sequence!=*event.metadata.sequence.data || b.last_subevent!=event.metadata.subevent_index || b.subevent_count!=event.metadata.subevent_count))
+                return {ErrorCode::inconsistent_metadata,"recovery.source_boundary",j};
+            auto restored=old;restored.start.scope=b.scope;restored.exhausted=false;
+            consume(restored,b.sequence,b.last_subevent,b.subevent_count);next.items[i]=restored;seen=true;break;
+        }
+        if (!seen) return {ErrorCode::missing_metadata,"recovery.all_stream_boundaries",i};
+    }
+    return {};
+}
 Error ReplayEngine::reset(const MarketEvent& event,const RestartPlan& starts) noexcept {
     if (needs_recovery()) return {ErrorCode::recovery_required,"replay.reset"};
     if (const auto e=validate(event,book_.rules())) return e;
@@ -173,22 +223,8 @@ Error ReplayEngine::reset(const MarketEvent& event,const RestartPlan& starts) no
     if (const auto e=order_check(event.metadata,advanced.data->start.rank)) return stop(e);
     if (starts.count==0 || starts.count>8 || !starts.items[0]) return {ErrorCode::missing_metadata,"reset.starts"};
     const BookSession next_session{starts.items[0]->scope.session,reset->next_epoch};
-    if (const auto e=plan_check(starts,next_session,book_.rules().venue)) return e;
-    if (starts.count!=cursors_.count) return {ErrorCode::missing_metadata,"reset.all_streams"};
-    if (advanced.data->next_subevent!=0) return {ErrorCode::session_boundary,"reset.mid_message"};
-    auto next=cursors_;
-    for (std::size_t i=0;i<cursors_.count;++i) {
-        const auto& old=*cursors_.items[i];
-        if (i!=*found && old.next_subevent!=0) return {ErrorCode::session_boundary,"reset.pending_message"};
-        bool seen=false;
-        for (std::size_t j=0;j<starts.count;++j) if (starts.items[j]->scope.stream==old.start.scope.stream) {
-            const auto& s=*starts.items[j];
-            if (s.venue!=old.start.venue || s.dataset!=old.start.dataset || s.dataset_version!=old.start.dataset_version ||
-                s.rank!=old.start.rank || s.scope.unit!=old.start.scope.unit) return {ErrorCode::identity_mismatch,"reset.source"};
-            next.items[i]=cursor_start(s);seen=true;break;
-        }
-        if (!seen) return {ErrorCode::missing_metadata,"reset.all_streams"};
-    }
+    Cursors next;
+    if (const auto e=reset_cursors(starts,next_session,*found,*advanced.data,next)) return e;
     if (const auto e=reserve_record()) return e;
     if (const auto e=reserve_restart()) return e;
     if (const auto e=book_.apply(event,next_session)) return e;
@@ -207,33 +243,9 @@ Error ReplayEngine::recover(const MarketEvent& event) noexcept {
     if (!found) return {ErrorCode::identity_mismatch,"recovery.stream"};
     if (const auto e=source_check(cursors_.items[*found]->start,event.metadata,true)) return e;
     if (const auto e=order_check(event.metadata,cursors_.items[*found]->start.rank)) return e;
-    if (snapshot->boundaries.count!=cursors_.count) return {ErrorCode::missing_metadata,"recovery.all_stream_boundaries"};
     const BookSession session{event.metadata.scope.data->session,event.metadata.scope.data->epoch};
-    auto next=cursors_;
-    for (std::size_t i=0;i<cursors_.count;++i) {
-        const auto& old=*cursors_.items[i];bool seen=false;
-        for (std::size_t j=0;j<snapshot->boundaries.count;++j) {
-            const auto& b=*snapshot->boundaries.items[j];if (b.scope.stream!=old.start.scope.stream) continue;
-            if (b.scope.session!=session.session || b.scope.epoch!=session.epoch || b.scope.unit!=old.start.scope.unit)
-                return {ErrorCode::session_boundary,"recovery.boundary_scope",j};
-            const bool same=b.scope==old.start.scope;
-            if ((!same && b.scope.epoch<=old.start.scope.epoch) || (same && old.last_sequence &&
-                (b.sequence<*old.last_sequence || (b.sequence==*old.last_sequence && b.last_subevent<old.last_subevent))))
-                return {ErrorCode::sequence_regression,"recovery.boundary",j};
-            if (same && !old.last_sequence && b.sequence<old.expected &&
-                (b.sequence.value()==UINT64_MAX || b.sequence.value()+1<old.expected.value() || b.last_subevent+1!=b.subevent_count))
-                return {ErrorCode::sequence_regression,"recovery.initial_boundary",j};
-            if (same && old.last_sequence && b.sequence==*old.last_sequence && b.subevent_count!=old.last_message_count)
-                return {ErrorCode::inconsistent_metadata,"recovery.message_count",j};
-            if (i==*found && same && old.last_sequence && b.sequence==*old.last_sequence && b.last_subevent==old.last_subevent)
-                return {ErrorCode::sequence_duplicate,"recovery.source_boundary",j};
-            if (i==*found && (b.sequence!=*event.metadata.sequence.data || b.last_subevent!=event.metadata.subevent_index || b.subevent_count!=event.metadata.subevent_count))
-                return {ErrorCode::inconsistent_metadata,"recovery.source_boundary",j};
-            auto restored=old;restored.start.scope=b.scope;restored.exhausted=false;
-            consume(restored,b.sequence,b.last_subevent,b.subevent_count);next.items[i]=restored;seen=true;break;
-        }
-        if (!seen) return {ErrorCode::missing_metadata,"recovery.all_stream_boundaries",i};
-    }
+    Cursors next;
+    if (const auto e=snapshot_cursors(event,*snapshot,session,*found,next)) return e;
     if (const auto e=reserve_record()) return e;
     if (const auto e=book_.recover(event,session)) return e;
     journal_.push_back({event,JournalDisposition::recovery,std::nullopt});cursors_=next;
@@ -322,25 +334,57 @@ Result<ReplayEngine> ReplayEngine::restore(const ReplayStateImage& image,const I
             if ((entry.disposition==JournalDisposition::book_event || entry.disposition==JournalDisposition::filtered_instrument) &&
                 (std::holds_alternative<BookReset>(entry.event.payload) || std::holds_alternative<Snapshot>(entry.event.payload)))
                 return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.journal_disposition");
+            // Reconstruct the accepted metadata cursors independently of the
+            // restored order book. This applies the same source and ordering
+            // contracts as live append without mutating or rebuilding the book.
+            const auto found=out.stream_index(entry.event.metadata.scope.data->stream);
+            if (!found) return Result<ReplayEngine>::failure(ErrorCode::identity_mismatch,"checkpoint.journal_stream");
+            const auto& current=*out.cursors_.items[*found];
+            const auto rank=current.start.rank;
+            const auto fail=[](Error error) {
+                return Result<ReplayEngine>::failure(error.code,error.field,error.index);
+            };
+            Cursors next=out.cursors_;
             std::optional<std::size_t> index;
-            if (entry.disposition==JournalDisposition::reset) {
-                const auto* reset=std::get_if<BookReset>(&entry.event.payload);
-                if (!reset || !entry.restart || entry.restart->count!=config.streams.count) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.reset");
-                if (const auto e=valid_list(*entry.restart,"checkpoint.restart_plan")) return Result<ReplayEngine>::failure(e.code,e.field);
-                const BookSession next{entry.restart->items[0]->scope.session,reset->next_epoch};
-                if (const auto e=plan_check(*entry.restart,next,rules.venue)) return Result<ReplayEngine>::failure(e.code,e.field);
-                index=out.restart_plans_.size();out.restart_plans_.push_back(*entry.restart);
-            } else if (entry.restart) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.restart");
+            const auto& metadata=entry.event.metadata;
             if (entry.disposition==JournalDisposition::recovery) {
+                if (entry.restart) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.restart");
                 const auto* snapshot=std::get_if<Snapshot>(&entry.event.payload);
                 if (!snapshot || snapshot->kind!=SnapshotKind::order_level || snapshot->coverage!=SnapshotCoverage::complete)
                     return Result<ReplayEngine>::failure(ErrorCode::unsupported,"checkpoint.recovery");
+                if (const auto e=out.source_check(current.start,metadata,true)) return fail(e);
+                if (const auto e=out.order_check(metadata,rank)) return fail(e);
+                const BookSession session{metadata.scope.data->session,metadata.scope.data->epoch};
+                if (const auto e=out.snapshot_cursors(entry.event,*snapshot,session,*found,next)) return fail(e);
+                out.continuity_error_.reset();
+            } else {
+                if (out.needs_recovery()) return Result<ReplayEngine>::failure(ErrorCode::recovery_required,"checkpoint.initial_snapshot");
+                const auto advanced=out.advance(current,metadata);
+                if (!advanced) return fail(advanced.error);
+                if (const auto e=out.order_check(metadata,rank)) return fail(e);
+                if (entry.disposition==JournalDisposition::reset) {
+                    const auto* reset=std::get_if<BookReset>(&entry.event.payload);
+                    if (!reset || !entry.restart || entry.restart->count!=out.cursors_.count)
+                        return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.reset");
+                    if (const auto e=valid_list(*entry.restart,"checkpoint.restart_plan")) return fail(e);
+                    const BookSession session{entry.restart->items[0]->scope.session,reset->next_epoch};
+                    if (const auto e=out.reset_cursors(*entry.restart,session,*found,*advanced.data,next)) return fail(e);
+                    index=out.restart_plans_.size();
+                    out.restart_plans_.push_back(*entry.restart);
+                } else {
+                    if (entry.restart) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.restart");
+                    next.items[*found]=*advanced.data;
+                }
             }
+            out.cursors_=next;
+            out.order_commit(metadata,rank);
             out.journal_.push_back({entry.event,entry.disposition,index});
         }
         if (image.book.revision!=mutations || image.book.last_metadata!=last_book || (image.journal.empty() && config.initial_state==InitialBookState::requires_snapshot))
             return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.book_boundary");
-        out.book_=std::move(*book.data);out.cursors_=image.cursors;out.last_ordinal_=image.last_ordinal;out.last_key_=image.last_key;out.continuity_error_.reset();
+        if (out.cursors_!=image.cursors || out.last_ordinal_!=image.last_ordinal || out.last_key_!=image.last_key)
+            return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.journal_boundary");
+        out.book_=std::move(*book.data);
         const auto actual=out.canonical();if (!actual) return Result<ReplayEngine>::failure(actual.error.code,actual.error.field);
         if (std::string_view(*actual.data)!=expected) return Result<ReplayEngine>::failure(ErrorCode::identity_mismatch,"checkpoint.canonical");
         return result;
