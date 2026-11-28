@@ -11,7 +11,14 @@ PHASES={'DISCONNECTED','CONNECTED_PENDING','AUTH_PENDING','AUTH_SENT','SUBSCRIBE
 
 def validate(value):
     fields={'schema','source_session_id','symbols','channels','generation','accepted_receipt','failures','retry_budget','connection_count','active','phase'}
-    if type(value)is not dict or set(value)!=fields or value['schema']!='gig.iex.control.v1':raise ValueError('live_checkpoint_schema')
+    if type(value)is not dict or value.get('schema') not in ('gig.iex.control.v1','gig.iex.control.v2'):
+        raise ValueError('live_checkpoint_schema')
+    if value['schema']=='gig.iex.control.v2':
+        fields.add('acquisition_scope_sha256')
+        scope=value.get('acquisition_scope_sha256')
+        if type(scope)is not str or not re.fullmatch('[a-f0-9]{64}',scope):
+            raise ValueError('live_checkpoint_acquisition_scope')
+    if set(value)!=fields:raise ValueError('live_checkpoint_schema')
     if type(value['source_session_id'])is not str or not re.fullmatch('[a-f0-9]{32}',value['source_session_id']):raise ValueError('live_checkpoint_capture')
     symbols=value['symbols'];channels=value['channels']
     if type(symbols)is not list or len(symbols)>4 or any(type(s)is not str or not re.fullmatch(r'[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?',s)for s in symbols) or symbols!=sorted(set(symbols)):raise ValueError('live_checkpoint_symbols')

@@ -1,7 +1,7 @@
 """Bounded IEX MessagePack stream,official alpaca-py protocol profile.
 No network on construction/import. Explicit owner gates and lifecycle required.
 """
-import asyncio,datetime,hashlib,json,math,time,random
+import asyncio,datetime,hashlib,hmac,json,math,time,random
 from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
@@ -109,13 +109,24 @@ class LiveIEX:
         self.backfill_anchors={}
         self.trade_history={};self.trade_seen={}
         self._observation_grant=None
+        self._durable_source_scope=None
         self._socket_permission=None
         if self.store and workspace.environment.get('GIG_ALPACA_RECOVER_CONTROL')=='1':self.restore_control()
     def control(self,*,symbols=None,channels=None,generation=None,receipt=None,phase=None,pending=None):
         pending=self.pending if pending is None else pending
         selected=tuple(self.symbols if symbols is None else symbols);chosen=tuple(self.channels if channels is None else channels)
         if pending:selected,chosen=pending['symbols'],pending['channels']
-        return {'schema':'gig.iex.control.v1','source_session_id':self.source_session_id,'symbols':sorted(selected),'channels':sorted(chosen or ('quotes','trades')),'generation':self.generation if generation is None else generation,'accepted_receipt':self.receipts if receipt is None else receipt,'failures':self.failures,'retry_budget':self.retry_budget,'connection_count':self.connection_count,'active':bool(selected) and not self.stop_event.is_set(),'phase':self.phase if phase is None else phase}
+        value={'schema':'gig.iex.control.v1','source_session_id':self.source_session_id,'symbols':sorted(selected),'channels':sorted(chosen or ('quotes','trades')),'generation':self.generation if generation is None else generation,'accepted_receipt':self.receipts if receipt is None else receipt,'failures':self.failures,'retry_budget':self.retry_budget,'connection_count':self.connection_count,'active':bool(selected) and not self.stop_event.is_set(),'phase':self.phase if phase is None else phase}
+        if self._durable_source_scope is not None:
+            value.update(schema='gig.iex.control.v2',acquisition_scope_sha256=self._durable_source_scope)
+        return value
+
+    def _retained_source_scope(self,keys):
+        if self.connector is not None or self.store is None or self.store.policy_hash is None:
+            return None
+        value=json.dumps(['gig.iex.control.v2',keys['APCA-API-KEY-ID'],self.permission_reference(),
+                          self.store.policy_hash],separators=(',',':')).encode()
+        return hmac.new(keys['APCA-API-SECRET-KEY'].encode(),value,'sha256').hexdigest()
     def retention_current(self):
         if not self.store:return False
         if not self._managed_retention:return True
@@ -138,6 +149,7 @@ class LiveIEX:
         # No socket,task,credential serialization,observed-data replay or automatic start.
         keys=self.require()
         grant=self.workspace._market_grant('alpaca',keys)
+        durable_scope=self._retained_source_scope(keys)
         if self.task and not self.task.done() or self.history or self.receipts:raise ValueError('live_recovery_requires_idle_worker')
         if self.restored_control is not None:
             if self.generation!=self.restored_control['generation']:raise ValueError('live_recovery_already_consumed')
@@ -147,9 +159,12 @@ class LiveIEX:
         endpoints={}
         def retain_endpoint(control,value):
             event=value['event']
-            if (event['origin']=='OBSERVED_OFFICIAL_RESPONSE' and
-                value['retention_policy']['permission_reference_sha256']!=self.store.policy_hash):
-                return
+            if event['origin']=='OBSERVED_OFFICIAL_RESPONSE':
+                retained_scope=control.get('acquisition_scope_sha256')
+                if (durable_scope is None or retained_scope is None
+                        or not hmac.compare_digest(durable_scope,retained_scope)
+                        or value['retention_policy']['permission_reference_sha256']!=self.store.policy_hash):
+                    return
             symbol,kind=event.get('symbol'),event.get('kind')
             if (type(symbol) is not str or symbol not in control['symbols'] or
                 type(kind) is not str or KINDS.get(kind) not in control['channels'] or
@@ -169,10 +184,16 @@ class LiveIEX:
         # The saved capture stays historical. A new local namespace plus a higher
         # connection generation fences acknowledgments and observations on restart.
         receipt={'status':'RESTORED_INTENT_ONLY','checkpoint_sha256':envelope['checkpoint_sha256'],'previous_source_session_id':old['source_session_id'],'previous_accepted_receipt':old['accepted_receipt'],'observation_boundary':{'capture':envelope['capture'],'receipt':envelope['receipt'],'tail_sha256':envelope['observation_tail']},'generation':old['generation'],'was_active':old['active'],'requires_fresh_observation':True,'hot_l3_restored':False}
+        if self.connector is None:
+            retained_scope=old.get('acquisition_scope_sha256')
+            receipt['source_binding_status']=('EXACT_ACQUISITION_SCOPE' if durable_scope is not None
+                and retained_scope is not None and hmac.compare_digest(durable_scope,retained_scope)
+                else 'INTENT_ONLY_SOURCE_SCOPE_UNAVAILABLE')
         candidate=(tuple(old['symbols']),tuple(old['channels']),old['generation'],old['failures'],old['connection_count'],receipt);returned=dict(receipt)
         self.symbols,self.channels,self.generation,self.failures,self.connection_count,self.restored_control=candidate
         self.restored_backfill_endpoints=endpoints
         self._observation_grant=grant
+        self._durable_source_scope=durable_scope
         self.pending=None;self.phase='DISCONNECTED';self.state='RECOVERY_REQUIRED';self.reason='restored_intent_requires_explicit_start'
         return returned
     def symbol_limit(self):
@@ -207,6 +228,7 @@ class LiveIEX:
             self.history=[];self.trade_history={};self.trade_seen={};self.seen=[];self.latest={}
             self.backfill_anchors={};self.restored_backfill_endpoints={};self._native_quotes={}
         self._observation_grant=grant
+        self._durable_source_scope=self._retained_source_scope(keys)
 
     def _socket_scope_current(self,keys):
         return self._socket_permission==(self.permission_reference(),keys)
