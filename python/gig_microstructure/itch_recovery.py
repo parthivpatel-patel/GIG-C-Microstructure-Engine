@@ -5,7 +5,7 @@ A digest inside the checkpoint is not authentication. Automatic schema/code or
 capture-generation migration is intentionally unsupported.
 """
 import hashlib,re
-from dataclasses import dataclass,replace
+from dataclasses import asdict,dataclass,replace
 from . import _native,_checked
 
 MAX_BYTES=32*1024*1024
@@ -24,6 +24,42 @@ class ItchAdmission:
         if type(self.generation)is not int or not 0<=self.generation<=2**64-1:raise ValueError('itch_generation')
 
 SOURCE_CONTAINERS=('binary_file','single_gzip','gzip_members')
+
+@dataclass(frozen=True)
+class ObservedItchContextAdmission:
+    source: str
+    session: str
+    provider: str
+    dataset: str
+    acquisition: str
+    permission_reference: str
+    redistribution_reference: str
+    initial_state_reference: str
+    source_sha256: str
+    session_date: str = None
+    first_frame: int = 0
+    first_ordinal: int = 0
+    known_gaps: bool = True
+    initial_claim: int = 0
+    profile: int = 0
+    complete_input: bool = False
+
+
+def inspect_observed_binary_source(source, admission):
+    """Read a private raw BinaryFile capture through the context-only native adapter."""
+    if type(admission) is not ObservedItchContextAdmission:
+        raise ValueError('itch_observed_admission_required')
+    if type(source) is not bytes or not 0 < len(source) <= MAX_BYTES:
+        raise ValueError('itch_observed_byte_budget')
+    metadata = asdict(admission)
+    for key in ('first_frame', 'first_ordinal', 'initial_claim', 'profile'):
+        value = metadata[key]
+        if type(value) is not int or not 0 <= value <= 2**64-1:
+            raise ValueError('itch_observed_integer_scope')
+        metadata[key] = str(value)
+    if not hasattr(_native, 'inspect_observed_itch_binary'):
+        raise ValueError('itch_observed_context_sdk_unavailable')
+    return _checked(_native.inspect_observed_itch_binary(source, metadata))
 
 
 @dataclass(frozen=True)

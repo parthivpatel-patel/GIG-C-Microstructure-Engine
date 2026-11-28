@@ -3,6 +3,7 @@
 #include "gig/itch/durable_checkpoint.hpp"
 #include "gig/itch/source_recovery.hpp"
 #include "gig/itch/completion_capsule.hpp"
+#include "gig/itch/input_adapter.hpp"
 #include "gig/memory/tracked_resource.hpp"
 namespace gig::python {
 namespace {
@@ -16,6 +17,117 @@ itch::Sha256Digest digest(py::handle h){auto s=text(h,64);if(s.size()!=64)bad(Er
  for(std::size_t n=0;n<32;++n){auto a=nibble(s[n*2]),b=nibble(s[n*2+1]);if(a<0||b<0)bad(ErrorCode::malformed,"itch.digest");out[n]=static_cast<std::byte>(a*16+b);}return out;
 }
 itch::SourceIdentity capture_id(py::handle h){auto v=itch::SourceIdentity::make(text(h,128));if(!v)bad(ErrorCode::malformed,"itch.capture_identity");return *v.data;}
+
+py::dict inspect_observed_binary(py::handle payload,py::handle metadata) {
+ const auto raw=blob(payload,32U*1024U*1024U);
+ const auto manifest=object(metadata,{"source","session","provider","dataset","acquisition",
+    "permission_reference","redistribution_reference","initial_state_reference","session_date",
+    "source_sha256","first_frame","first_ordinal","known_gaps","initial_claim","profile","complete_input"});
+ auto* copied=PyDict_Copy(manifest.ptr());
+ if(!copied)throw py::error_already_set();
+ auto sealed_manifest=py::reinterpret_steal<py::dict>(copied);
+ const auto hash=digest(manifest["source_sha256"]);
+ const auto source=capture_id(manifest["source"]);
+ const auto start=read<std::uint64_t>(manifest["first_frame"]);
+ const auto ordinal=read<std::uint64_t>(manifest["first_ordinal"]);
+ const auto claim=read<unsigned>(manifest["initial_claim"]);
+ const auto profile=read<unsigned>(manifest["profile"]);
+ const auto complete=read<bool>(manifest["complete_input"]);
+ if(claim>static_cast<unsigned>(itch::InitialClaim::incomplete)||
+    profile>static_cast<unsigned>(itch::DecodeProfile::retained_2023_auctions_v4))
+  bad(ErrorCode::unsupported,"itch.observed_profile");
+ if(raw.empty()||start>UINT64_MAX-std::max(std::size_t{2},raw.size()))
+  bad(ErrorCode::invalid_range,"itch.observed_boundary");
+ std::optional<itch::Text<10>> date;
+ if(!manifest["session_date"].is_none()){
+  const auto s=text(manifest["session_date"],10);
+  if(s.size()!=10)bad(ErrorCode::malformed,"itch.observed_session_date");
+  date.emplace();
+  std::copy(s.begin(),s.end(),date->bytes.begin());
+ }
+ itch::ContextPolicy policy;
+ policy.first_location={itch::ByteOffset{start},itch::ByteOffset{start+2},itch::RecordOrdinal{ordinal}};
+ policy.decode_profile=static_cast<itch::DecodeProfile>(profile);
+ itch::DatasetContract dataset{capture_id(manifest["provider"]),capture_id(manifest["dataset"]),
+    capture_id(manifest["acquisition"]),capture_id(manifest["permission_reference"]),
+    capture_id(manifest["redistribution_reference"]),capture_id(manifest["initial_state_reference"]),date,
+    itch::ByteOffset{start},itch::ByteOffset{start+raw.size()},read<bool>(manifest["known_gaps"])};
+ itch::InputAdapterConfig config{dataset,
+    {source,capture_id(manifest["session"]),{itch::Origin::observed,source,hash,{}},itch::Initialization::unknown},
+    policy,{65535,65535,100000,raw.size()},static_cast<itch::InitialClaim>(claim),std::nullopt};
+ struct Observation {itch::Location location;itch::Header header;std::uint8_t type{};};
+ std::array<Observation,64> recent{};
+ itch::AdapterSummary summary;
+ itch::ContextSummary context;
+ {
+  py::gil_scoped_release release;
+  if(itch::sha256(raw)!=hash)bad(ErrorCode::identity_mismatch,"itch.observed_input_digest");
+  TrackedResource memory(std::pmr::get_default_resource(),8U*1024U*1024U);
+  auto adapter=take(itch::BinarySourceAdapter::create(config,&memory));
+  auto tail=raw;
+  std::size_t accepted=0;
+  while(!tail.empty()){
+   const auto step=adapter.feed(tail);
+   if(step.normalized){
+    const auto& record=step.normalized->source;
+    recent[accepted++%recent.size()]={record.location,record.header,record.type};
+   }
+   if(step.error||step.consumed==0)break;
+   tail=tail.subspan(step.consumed);
+  }
+  summary=adapter.finish(complete?itch::EndKind::source_eof:itch::EndKind::bounded_prefix);
+  context=adapter.context().summary();
+ }
+ py::dict out;
+ out["schema"]="gig.itch.observed_context.v1";
+ out["source"]=std::move(sealed_manifest);
+ out["capture_bytes"]=write(raw.size());
+ out["accepted_records"]=write(summary.accepted);
+ out["framed_records"]=write(summary.records);
+ out["consumed_bytes"]=write(summary.bytes);
+ const auto prefix_hash=itch::hex_digest(summary.input_sha256);
+ out["consumed_sha256"]=py::str(prefix_hash.data(),prefix_hash.size());
+ out["input_complete"]=summary.input_complete;
+ out["session_complete"]=summary.session_complete;
+ out["initialization_incomplete"]=context.initialization_incomplete;
+ out["full_l3_complete"]=false;
+ out["native_replay_eligible"]=false;
+ out["directories"]=write(context.directories);
+ out["lifetime_orders"]=write(context.lifetime_orders);
+ out["matches"]=write(context.matches);
+ if(summary.error){
+  const auto& frame=summary.error.framing;
+  const auto& semantic=summary.error.context;
+  py::dict error;
+  error["adapter_code"]=write(static_cast<unsigned>(summary.error.code));
+  error["field"]=py::str(summary.error.field);
+  error["framing_code"]=write(static_cast<unsigned>(frame.code));
+  const auto& source_error=frame?frame:semantic.source_error;
+  const auto field=source_error?source_error.field:semantic.field;
+  error["detail"]=field.empty()?py::str(""):py::str(field);
+  error["context_code"]=write(static_cast<unsigned>(semantic.code));
+  error["decode_code"]=write(static_cast<unsigned>(semantic.source_error.code));
+  error["offset"]=write(summary.error.code==itch::AdapterCode::context
+     ?semantic.location.frame_offset.value():frame?frame.offset.value():start+summary.bytes);
+  out["error"]=std::move(error);
+ }else out["error"]=py::none();
+ py::list rows;
+ const auto begin=summary.accepted>recent.size()?summary.accepted-recent.size():0;
+ for(auto index=begin;index<summary.accepted;++index){
+  const auto& record=recent[index%recent.size()];
+  const auto type=static_cast<char>(record.type);
+  py::dict row;
+  row["message_type"]=py::str(&type,1);
+  row["frame_offset"]=write(record.location.frame_offset.value());
+  row["ordinal"]=write(record.location.ordinal.value());
+  row["stock_locate"]=write(record.header.stock_locate.value());
+  row["tracking_number"]=write(record.header.tracking_number.value());
+  row["source_timestamp_ns"]=write(record.header.timestamp.value());
+  rows.append(std::move(row));
+ }
+ out["recent_records"]=std::move(rows);
+ return out;
+}
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
 itch::SyntheticReconstructor bound_source_owner(std::span<const std::byte> checkpoint,
     const itch::DurableAdmission& admission,std::span<const std::byte> source,
@@ -175,6 +287,9 @@ public:
 };
 }
 void bind_itch_recovery(py::module_&m){
+ m.def("inspect_observed_itch_binary",[](py::handle payload,py::handle metadata){
+  return api([&](){return inspect_observed_binary(payload,metadata);});
+ });
  py::class_<ItchRecovery>(m,"_ItchRecovery").def("describe",&ItchRecovery::describe).def("book",&ItchRecovery::book).def("recent_executions",&ItchRecovery::recent_executions).def("rebind",&ItchRecovery::rebind).def("status",&ItchRecovery::status).def("completion",&ItchRecovery::completion).def("canonical",&ItchRecovery::canonical).def("checkpoint",&ItchRecovery::checkpoint).def("process",&ItchRecovery::process);
  m.def("restore_itch_checkpoint",[](py::handle bytes,py::handle artifact,py::handle contract,py::handle code,py::handle capture,py::handle generation,py::handle budget){return api([&](){auto n=read<std::size_t>(budget);if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};return py::cast(std::make_unique<ItchRecovery>(blob(bytes,itch::durable_max_bytes),a,n));});});
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
