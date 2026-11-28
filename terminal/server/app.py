@@ -29,6 +29,8 @@ from .request_proofs import RequestProofs, bootstrap_context, authorize_mutation
 import gig_microstructure as gig
 
 MAX_BODY = 4096
+SEC_BODY_LIMITS = {'/api/v2/sec-filings/acquire': 24*1024,
+                   '/api/v2/sec-filings/analyze': 8*1024}
 MAX_CLIENTS = 8
 SEND_TIMEOUT = 2.0
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,21 +79,26 @@ def error(code, message, status=400):
     return JSONResponse({'schema_version': '1', 'error': {'code': code, 'message': message}}, status_code=status)
 
 
+def body_limit(request):
+    return SEC_BODY_LIMITS.get(request.url.path,MAX_BODY)
+
+
 async def bounded_json(request):
     if request.headers.get('content-type', '').split(';')[0] != 'application/json':
         raise ControlError('CONTENT_TYPE', 'application/json required')
     data = bytearray()
+    limit=body_limit(request)
     try:
         async with asyncio.timeout(5):
             async for chunk in request.stream():
-                if len(data) + len(chunk) > MAX_BODY:
-                    raise ControlError('BODY_LIMIT', 'request exceeds 4096 bytes')
+                if len(data) + len(chunk) > limit:
+                    raise ControlError('BODY_LIMIT', f'request exceeds {limit} bytes')
                 data.extend(chunk)
     except asyncio.TimeoutError:
         raise ControlError('BODY_TIMEOUT', 'request body deadline exceeded') from None
     from terminal.verification.artifacts import decode,EvidenceError
     try:
-        return decode(data)
+        return decode(data,numeric_policy='exact-integer') if request.url.path in SEC_BODY_LIMITS else decode(data)
     except EvidenceError as exc:
         message='JSON object required' if exc.code=='expected_json_object' else 'invalid JSON document'
         raise ControlError('INVALID_JSON',message)from None
@@ -249,12 +256,12 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                 return error('ORIGIN_DENIED', 'exact configured Origin or valid endpoint-bound same-origin proof required', 403)
             request.state.authorized_browser_origin = authorized_origin
         if request.method == 'POST':
-            try:
-                declared = int(request.headers.get('content-length', '0'))
-            except ValueError:
+            length=request.headers.getlist('content-length')
+            if len(length)>1 or length and not re.fullmatch('[0-9]{1,10}',length[0]):
                 return error('BODY_LIMIT', 'invalid content length', 413)
-            if declared < 0 or declared > MAX_BODY:
-                return error('BODY_LIMIT', 'request exceeds 4096 bytes', 413)
+            limit=body_limit(request)
+            if length and int(length[0])>limit:
+                return error('BODY_LIMIT', f'request exceeds {limit} bytes', 413)
             now = time.monotonic()
             last_actions[:] = [x for x in last_actions if now - x < 1.0]
             if len(last_actions) >= 30:
