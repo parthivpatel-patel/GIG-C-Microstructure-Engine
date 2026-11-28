@@ -15,7 +15,7 @@ export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=100
  }
  return await decoded(await fetch('/api/v1'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal}),controller.signal) as T;
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}}
-export async function getState():Promise<TerminalState>{return validateState(await request('/state'))}
+export async function getState(signal?:AbortSignal):Promise<TerminalState>{return validateState(await request('/state',undefined,10000,signal))}
 /** Cache-only v2 reads; caller cannot provide an arbitrary host or mutation. */
 export async function readCompanyV2(symbol:string,filings=false,offset=0,form?:string):Promise<unknown>{
  if(!/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?$/.test(symbol))throw Error('Invalid company identity');

@@ -87,16 +87,44 @@ export default function App() {
         localStorage.setItem('gig.atlas.theme', theme);
     }
     catch { } }, [theme]);
-    const lastKey = useRef(''), clock = useRef(0), visualPausedRef = useRef(false);
-    const accept = useCallback((incoming: TerminalState) => { setState(incoming); const key = `${incoming.mode}:${incoming.provider}:${incoming.instrument}:${String(incoming.provenance.session_segment ?? '')}:${incoming.position}:${String(incoming.revision ?? '')}`; if (key !== lastKey.current) {
-        lastKey.current = key;
-        setHistory(old => { const last = old.at(-1); const reset = !last || last.mode !== incoming.mode || last.provider !== incoming.provider || last.instrument !== incoming.instrument || last.provenance.session_segment !== incoming.provenance.session_segment || incoming.position < last.position; return !reset && visualPausedRef.current ? old : [...(reset ? [] : old), incoming].slice(-96); });
-    } clock.current = Date.now(); }, []);
+    const lastKey=useRef(''),clock=useRef(0),visualPausedRef=useRef(false);
+    const publication=useRef(0),pendingSnapshot=useRef<AbortController|null>(null);
+    const scope=(next:TerminalState)=>JSON.stringify([
+        next.mode,next.origin,next.provider,next.instrument,next.feed_type,
+        next.provenance.session_segment??null,next.provenance.dataset??null,
+        next.provenance.recording_sha256??null,
+    ]);
+    const accept=useCallback((incoming:TerminalState)=>{
+        publication.current++;
+        setState(incoming);
+        const boundary=scope(incoming);
+        const key=JSON.stringify([boundary,incoming.position,incoming.revision]);
+        if(key!==lastKey.current){
+            lastKey.current=key;
+            setHistory(old=>{
+                const last=old.at(-1);
+                const reset=!last||scope(last)!==boundary||incoming.position<last.position;
+                return !reset&&visualPausedRef.current?old:[...(reset?[]:old),incoming].slice(-96);
+            });
+        }
+        clock.current=Date.now();
+    },[]);
+    const refreshSnapshot=useCallback(async()=>{
+        pendingSnapshot.current?.abort();
+        const controller=new AbortController(),baseline=publication.current;
+        pendingSnapshot.current=controller;
+        try{
+            const snapshot=await getState(controller.signal);
+            if(!controller.signal.aborted&&baseline===publication.current)accept(snapshot);
+        }catch(error){
+            if(!controller.signal.aborted&&baseline===publication.current)throw error;
+        }finally{
+            if(pendingSnapshot.current===controller)pendingSnapshot.current=null;
+        }
+    },[accept]);
     useEffect(() => {
         let closed = false, socket: WebSocket | undefined, retry: ReturnType<typeof setTimeout> | undefined, attempt = 0;
-        const refresh = () => getState().then(s => { if (!closed)
-            accept(s); }).catch(e => { if (!closed)
-            setError(String(e.message)); });
+        const refresh = () => refreshSnapshot().catch(e => { if (!closed) setError(String(e.message)); });
         void refresh();
         const failed = (name: string) => (e: Error) => { if (!closed)
             setBootstrapErrors(old => Array.from(new Set([...old, name + ': ' + e.message])).slice(-3)); };
@@ -140,11 +168,11 @@ export default function App() {
             void refresh();
         } }, 5000);
         return () => { closed = true; if (retry)
-            clearTimeout(retry); clearInterval(poll); socket?.close(); };
-    }, [accept]);
+            clearTimeout(retry); clearInterval(poll); pendingSnapshot.current?.abort(); socket?.close(); };
+    }, [refreshSnapshot,accept]);
     const control = async (action: string, value?: unknown) => { setBusy(true); setError(''); try {
         await request('/control', { action, ...(value === undefined ? {} : { value }) });
-        accept(await getState());
+        await refreshSnapshot();
     }
     catch (e) {
         setError((e as Error).message);
@@ -160,7 +188,7 @@ export default function App() {
         setSessions(result.sessions);
         if (action === 'save_l2_fixture')
             setSelectedSession('authored-l2-v2');
-        accept(await getState());
+        await refreshSnapshot();
     }
     catch (e) {
         setError((e as Error).message);
@@ -200,7 +228,7 @@ export default function App() {
     setBusy(true); setError(''); try {
         setSimulation(await request('/simulate', { algorithm, quantity, slices, side:simulationSide,
             ...(simulationLiquidity ? {available_liquidity:simulationLiquidity} : {}), ...(volume_profile?{volume_profile}:{}) }));
-        accept(await getState());
+        await refreshSnapshot();
     }
     catch (e) {
         setError((e as Error).message);
