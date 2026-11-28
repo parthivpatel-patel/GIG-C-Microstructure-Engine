@@ -52,6 +52,7 @@ class KrakenSessionCoordinator:
   self.symbol=symbol;self.origin=origin;self.native_capacity=native_capacity;self.native_budget=native_budget
   self._generation=0;self._token=None;self._last_clock=None;self._native=None;self._native_image=None;self._native_image_sha256=None
   self._native_source=None;self._last_receipt_sha256=None;self._eligible=False;self._reconnect_required=False;self._reason='not_connected'
+  self._joint_close=False
  def _fence(self,reason):
   self._eligible=False;self._reconnect_required=True;self._reason=reason
   self._public.invalidate();self._book._book_acknowledged=False
@@ -74,11 +75,13 @@ class KrakenSessionCoordinator:
   self._book=book;self._public=public;self._generation=generation;self._token=token
   self._last_clock=None;self._native=None;self._native_image=None;self._native_image_sha256=None;self._native_source=None
   self._last_receipt_sha256=None;self._eligible=False;self._reconnect_required=False;self._reason='awaiting_status_and_subscriptions'
+  self._joint_close=False
   return token
  def disconnected(self):
   self._book.disconnected();self._public.disconnected();self._token=None
   self._native=None;self._native_image=None;self._native_image_sha256=None;self._native_source=None;self._eligible=False
   self._reconnect_required=True;self._reason='transport_closed'
+  self._joint_close=False
  def subscription_requests(self,token):
   self._current(token)
   try:
@@ -100,6 +103,15 @@ class KrakenSessionCoordinator:
   except (ProviderError,MemoryError):self._fence('request_rejected');raise
   self._public=public;self._eligible=False;self._reason='joint_trade_unsubscription_pending'
   return request
+ def joint_unsubscription_requests(self,token):
+  self._current(token)
+  if self._reconnect_required or not self._eligible or self._joint_close:
+   raise ProviderError('coordinator_joint_unsubscription_not_active')
+  book=copy.deepcopy(self._book);public=copy.deepcopy(self._public)
+  requests=[book.book_unsubscription_request(),public.unsubscription_request()]
+  self._book,self._public=book,public
+  self._joint_close=True;self._eligible=False;self._reason='joint_unsubscription_pending'
+  return requests
  def _native_candidate(self,event):
   try:
    if self._native_image is None:native=gig._native.AggregateDepth(self.native_capacity,self.native_budget)
@@ -153,7 +165,10 @@ class KrakenSessionCoordinator:
     receipt=accept_public()
    else:
     if public.system!='online'or public.connection_id is None or public.reconnect_required:raise ProviderError('coordinator_online_status_required')
-    if payload.get('channel')=='trade':receipt=accept_public()
+    if self._joint_close and payload.get('channel')in('book','trade','heartbeat'):
+     # Already queued frames are receipts only after both publications retire.
+     receipt={'kind':'retired_subscription_frame','source_sequence':None}
+    elif payload.get('channel')=='trade':receipt=accept_public()
     elif payload.get('channel')in('book','heartbeat'):
      if public.phase in('UNSUBSCRIBE_PENDING','UNSUBSCRIBED'):raise ProviderError('coordinator_joint_trade_closed')
      if book._book_unsubscribe_id is not None and payload.get('channel')=='book':
@@ -179,7 +194,9 @@ class KrakenSessionCoordinator:
    else:
     if 'native_event'in receipt:raise ProviderError('coordinator_native_receipt_binding')
     native,image=self._native,self._native_image;image_sha256=self._native_image_sha256
-   reconnect=self._reconnect_required or public.reconnect_required or public.phase=='UNSUBSCRIBED' or book.state=='UNSUBSCRIBED'
+   book_closed=book.state=='UNSUBSCRIBED';trade_closed=public.phase=='UNSUBSCRIBED'
+   closed=(book_closed and trade_closed) if self._joint_close else (book_closed or trade_closed)
+   reconnect=self._reconnect_required or public.reconnect_required or closed
    eligible=(not reconnect and public.system=='online'and public.phase=='ACTIVE'and
      (not public.snapshot or public.snapshot_seen)and book._book_acknowledged and book.state=='LIVE'and image is not None)
    result=self._make_receipt(receipt,source,token,now_ns,public,book,image,image_sha256,event,eligible,reconnect,len(body))
@@ -192,7 +209,7 @@ class KrakenSessionCoordinator:
   if reconnect:
    self._book._book_acknowledged=False;self._book.state='GAP_DETECTED';self._book.reason='coordinated_session_fenced'
    self._reason='explicit_reconnect_required'
-  else:self._reason='joint_session_eligible'if eligible else'awaiting_joint_snapshots_and_acknowledgments'
+  else:self._reason='joint_session_eligible'if eligible else'joint_unsubscription_pending'if self._joint_close else'awaiting_joint_snapshots_and_acknowledgments'
   return result
  def view(self,now_ns):
   try:self._clock(now_ns)

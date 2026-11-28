@@ -549,8 +549,17 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
                 command=book_close_commands.get_nowait()
                 expected={'method':'unsubscribe','req_id':0,'params':{
                     'channel':'book','symbol':[symbol],'depth':requests[0]['params']['depth']}}
-                if command!=expected:raise ProviderError('transport_book_unsubscription_scope')
-                await asyncio.wait_for(ws.send(json.dumps(command)),timeout=1)
+                if type(command) is tuple:
+                    trade_request_id=requests[1].get('req_id')
+                    if type(trade_request_id)is not int or trade_request_id>=UINT64_MAX:
+                        raise ProviderError('transport_joint_unsubscription_scope')
+                    trade={'method':'unsubscribe','req_id':trade_request_id+1,
+                           'params':{'channel':'trade','symbol':[symbol]}}
+                    if command!=(expected,trade):raise ProviderError('transport_joint_unsubscription_scope')
+                    for item in command:await asyncio.wait_for(ws.send(json.dumps(item)),timeout=1)
+                else:
+                    if command!=expected:raise ProviderError('transport_book_unsubscription_scope')
+                    await asyncio.wait_for(ws.send(json.dumps(command)),timeout=1)
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=1)
             except asyncio.TimeoutError:

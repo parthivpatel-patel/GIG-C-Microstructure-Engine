@@ -51,7 +51,9 @@ class FeedSupervisor:
         self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
         self._book_close_commands=None
         self._book_close_ack=None
+        self._close_pending_channels=set()
         self.last_book_unsubscription=None
+        self.last_trade_unsubscription=None
 
     def _configured_joint_depth(self, profile):
         token = self.environment.get('GIG_LIVE_KRAKEN_BOOK_DEPTH')
@@ -140,33 +142,44 @@ class FeedSupervisor:
     async def close(self):
         async with self.command_lock:await self._close()
 
-    async def _unsubscribe_book_before_close(self):
+    async def _unsubscribe_before_close(self):
         if (self._book_close_commands is None or self.coordinator is None or self.capture_token is None
                 or self.task is None or self.task.done() or self.state!='LIVE_VERIFIED'
                 or self.capture and self.capture.state in ('RECORDING','FINALIZING')):
             return
         try:
             self._require_active_permission()
-            command=self.coordinator.book_unsubscription_request(self.capture_token)
+            joint=self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_JOINT_UNSUBSCRIBE')=='1'
+            if not joint and self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_UNSUBSCRIBE')!='1':
+                return
+            command=(tuple(self.coordinator.joint_unsubscription_requests(self.capture_token)) if joint
+                     else self.coordinator.book_unsubscription_request(self.capture_token))
         except ProviderError:
             return
         acknowledged=asyncio.get_running_loop().create_future()
         self._book_close_ack=acknowledged
+        pending={'book','trade'} if joint else {'book'}
+        self._close_pending_channels=set(pending)
         self._book_close_commands.put_nowait(command)
-        self.state,self.reason='DISCONNECTING','book_unsubscription_pending'
+        self.state,self.reason='DISCONNECTING','joint_unsubscription_pending' if joint else 'book_unsubscription_pending'
         self.received_at_ns=self.exchange_ns=None
         self.joint_sources={}
         try:
             await asyncio.wait_for(acknowledged,timeout=1.25)
-            self.last_book_unsubscription='ACKNOWLEDGED'
         except TimeoutError:
-            self.last_book_unsubscription='CLOSED_WITHOUT_ACK'
+            pass
         finally:
+            self.last_book_unsubscription=('CLOSED_WITHOUT_ACK' if 'book'in self._close_pending_channels else 'ACKNOWLEDGED')
+            if joint:
+                self.last_trade_unsubscription=('CLOSED_WITHOUT_ACK' if 'trade'in self._close_pending_channels else 'ACKNOWLEDGED')
+            else:
+                self.last_trade_unsubscription=None
+            self._close_pending_channels.clear()
             self._book_close_ack=None
 
     async def _close(self):
         try:
-            await self._unsubscribe_book_before_close()
+            await self._unsubscribe_before_close()
         finally:
             old=self.cancel()
         epoch=self.epoch
@@ -249,7 +262,9 @@ class FeedSupervisor:
                     options['subscriptions']=self.coordinator.subscription_requests(token)
                     if self.subscribed_depth in LARGE_DEPTHS:
                         options['book_profile'] = BOOK_LARGE_DEPTH_PROFILE
-                    if self.observed_transport and self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_UNSUBSCRIBE')=='1':
+                    if self.observed_transport and (
+                            self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_UNSUBSCRIBE')=='1' or
+                            self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_JOINT_UNSUBSCRIBE')=='1'):
                         commands=asyncio.Queue(maxsize=1)
                         options['book_close_commands']=commands
                 self._book_close_commands=commands
@@ -272,8 +287,10 @@ class FeedSupervisor:
                             observed=receipt['source_receipt']
                             kind=observed['kind']
                             if self._book_close_ack is not None:
-                                if kind=='acknowledgment' and observed.get('method')=='unsubscribe' and observed.get('channel')=='book':
-                                    if not self._book_close_ack.done():self._book_close_ack.set_result(True)
+                                if kind=='acknowledgment' and observed.get('method')=='unsubscribe':
+                                    self._close_pending_channels.discard(observed.get('channel'))
+                                if not self._close_pending_channels or joint['reconnect_required']:
+                                    if not self._book_close_ack.done():self._book_close_ack.set_result(not self._close_pending_channels)
                                     return
                                 raw=await asyncio.wait_for(anext(stream),timeout=2)
                                 continue
@@ -430,6 +447,7 @@ class FeedSupervisor:
                 'sequence_complete':False,'capture_complete':False,'stale':not trusted,'data_age_ns':age,
                 'reconnections':self.reconnects,'messages':self.messages,'failures':self.failures,'consecutive_failures':self.consecutive_failures,'retry_budget':self.retry_budget,'retry_reset_after_stable_seconds':30,'retired_worker_pending':bool(self.retired and not self.retired.done()),
                 **({'book_unsubscription':self.last_book_unsubscription} if self.last_book_unsubscription else {}),
+                **({'trade_unsubscription':self.last_trade_unsubscription} if self.last_trade_unsubscription else {}),
                 'depth':self.depth,'native_depth_counts':{s:len(native[s]) if native else 0 for s in ('bids','asks')},'last_kind':self.kind,'pending_receive':self.pending,
                 'snapshots':self.adapter.snapshots if self.adapter else 0,
                 'updates':self.adapter.updates if self.adapter else 0,
