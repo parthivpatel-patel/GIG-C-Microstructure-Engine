@@ -44,9 +44,10 @@ function transformDate(text:string,name:string,legacy:boolean):string{
    if(yyyy==='0000')rejected();
    return yyyy+'-'+mm;
   }
-  const day=Number(components.get('d')),lastDay=[31,29,31,30,31,30,31,31,30,31,30,31][month-1];
-  if(day<1||day>lastDay)rejected();
-  return '--'+mm+'-'+String(day).padStart(2,'0');
+  const dayOfMonth=Number(components.get('d'));
+  const lastDay=[31,29,31,30,31,30,31,31,30,31,30,31][month-1];
+  if(dayOfMonth<1||dayOfMonth>lastDay)rejected();
+  return '--'+mm+'-'+String(dayOfMonth).padStart(2,'0');
  }
  let numericYear:number,numericMonth:number,numericDay:number;
  if(name===monthFirst||name===dayFirst){
