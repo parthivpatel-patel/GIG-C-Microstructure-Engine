@@ -1,4 +1,6 @@
 """Bounded authored event recording; observed recording is deliberately unavailable."""
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -42,6 +44,40 @@ def sync_directory(path):
         os.close(descriptor)
 
 
+class DirectoryPublicationUncertain(OSError):
+    """The published directory is visible but the parent sync was not acknowledged."""
+
+
+def publish_directory(staged, target):
+    """Publish one complete sibling directory without replacing any destination."""
+    from gig_microstructure.itch_capsule_store import _parent
+
+    if staged.parent!=target.parent:raise ValueError('recording_stage_parent')
+    descriptor,leaf=_parent(target)
+    try:
+        libc=ctypes.CDLL(None,use_errno=True)
+        rename=getattr(libc,'renameat2',None)
+        flags=1  # Linux RENAME_NOREPLACE
+        if rename is None:
+            rename=getattr(libc,'renameatx_np',None)
+            flags=4  # Darwin RENAME_EXCL
+        if rename is None:raise OSError('recording_create_only_rename_unavailable')
+        rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        rename.restype=ctypes.c_int
+        if rename(descriptor,os.fsencode(staged.name),descriptor,os.fsencode(leaf),flags)!=0:
+            code=ctypes.get_errno()
+            if code in (errno.EEXIST,errno.ENOTEMPTY):raise ValueError('recording_exists')
+            if code in (errno.ENOSYS,errno.EINVAL,errno.EOPNOTSUPP):
+                raise OSError('recording_create_only_rename_unavailable')
+            raise OSError(code,'recording_publish_rename_failed')
+        try:
+            os.fsync(descriptor)
+        except OSError:
+            raise DirectoryPublicationUncertain('recording_publication_uncertain') from None
+    finally:
+        os.close(descriptor)
+
+
 def save_authored(directory, identity, events, *, origin, enabled=False):
     # No observed data enters the encoder, filesystem or retention mechanism.
     if enabled is not True:
@@ -80,17 +116,8 @@ def save_authored(directory, identity, events, *, origin, enabled=False):
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-        # Single-owner gateway performs this operation; not a hostile shared-FS sandbox.
-        if target.exists():
-            raise ValueError('recording_exists')
         sync_directory(staged)
-        staged.rename(target)
-        try:
-            sync_directory(root)
-        except OSError:
-            # Rename may be visible although its durability is unacknowledged.
-            # Never remove the valid target or blindly retry/overwrite it.
-            raise OSError('recording_publication_uncertain') from None
+        publish_directory(staged,target)
         return manifest
     except BaseException:
         shutil.rmtree(staged, ignore_errors=True)

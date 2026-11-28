@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import time
 from .providers.kraken import Permission,ProviderError,decode
-from .recording import canonical,root_path,safe_id,sync_directory
+from .recording import canonical,root_path,safe_id,sync_directory,publish_directory,DirectoryPublicationUncertain
 from .verification.artifacts import read_bytes_at,decode as decode_object
 
 MAX_RECORDS=512
@@ -66,7 +66,8 @@ class L2Writer:
             with os.fdopen(fd,'wb') as stream:
                 stream.write(canonical({'schema':'gig.l2.pending.v1','created_unix_seconds':self.created,'retention_seconds':self.retention}))
                 stream.flush();os.fsync(stream.fileno())
-            sync_directory(self.stage)  # Durable deadline precedes any raw-source write.
+            sync_directory(self.stage)
+            sync_directory(root)  # Durable stage name and deadline precede raw-source writes.
             fd=os.open(self.stage/'events.jsonl',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             self.stream=os.fdopen(fd,'wb')
         except BaseException:shutil.rmtree(self.stage,ignore_errors=True);raise
@@ -103,11 +104,16 @@ class L2Writer:
             self.stream.close()
             fd=os.open(self.stage/'manifest.json',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             with os.fdopen(fd,'wb') as stream:stream.write(canonical(manifest));stream.flush();os.fsync(stream.fileno())
-            if self.target.exists():raise ValueError('recording_exists')
             (self.stage/'pending.json').unlink()
             sync_directory(self.stage)
-            self.stage.rename(self.target);self._published=True;self.closed=True
-            sync_directory(self.target.parent)
+            try:
+                publish_directory(self.stage,self.target)
+            except DirectoryPublicationUncertain:
+                self._published=True
+                self.closed=True
+                raise
+            self._published=True
+            self.closed=True
             return manifest
         except BaseException:self.abort();raise
     def _validate_finish(self,manifest):
