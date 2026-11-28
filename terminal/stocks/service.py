@@ -1,5 +1,5 @@
 """Server-owned fixed-destination read-only data access. Disabled without review gates."""
-import asyncio,datetime,hashlib,json,os,re,time
+import asyncio,datetime,hashlib,hmac,json,os,re,secrets,time
 from collections import OrderedDict
 from decimal import Decimal
 import httpx
@@ -33,6 +33,8 @@ class StockWorkspace:
         self.clock=clock;self.last_request=-100.;self.cooldown_until=0.;self.cooldowns={};self.cache=OrderedDict();self.lock=asyncio.Lock();self.last_error=None;self.load_lock=asyncio.Lock();self.load_task=None;self.load_state={};self.errors={}
         from .alpaca_reference import AssetReference
         self.asset_reference=AssetReference(self)
+        self._market_grant_key=secrets.token_bytes(32)
+        self._market_cache_grants={}
         self.market_history_cache=OrderedDict();self.market_history_pending=0
         self.xbrl_collections={};self.filing_ingestors={};self._managed_sec_filings={}
     def create_sec_filing_ingestor(self,symbol,*,transport=None,enabled=False,allow_observed=False,permission_reference=None,taxonomy_urls=(),receipt_clock=None,sleep=None,random_source=None):
@@ -199,12 +201,27 @@ class StockWorkspace:
         required=('ENABLED','PROTOCOL_REVIEWED','PRIVATE_DISPLAY_APPROVED','CLOUD_PROCESSING_APPROVED','NO_COST_CONFIRMED')
         if any(e.get('GIG_ALPACA_'+k)!='1' for k in required):raise AccessError('alpaca_disabled_pending_entitlement_protocol_and_usage_review')
         ref=e.get('GIG_ALPACA_PERMISSION_REFERENCE','')
-        if not ref or len(ref)>256 or any(ord(c)<32 for c in ref):raise AccessError('alpaca_permission_reference')
+        if type(ref) is not str or not 1<=len(ref)<=256 or any(ord(c)<32 or ord(c)==127 for c in ref):raise AccessError('alpaca_permission_reference')
         try:result=credentials(e)
         except ValueError as exc:raise AccessError(str(exc)) from None
         if provider=='options':
             if any(e.get('GIG_ALPACA_OPTIONS_'+k)!='1' for k in ('ENABLED','PROTOCOL_REVIEWED','INDICATIVE_APPROVED')):raise AccessError('indicative_options_explicit_review_required;no_paid_OPRA_fallback')
         return result
+    def _market_grant(self,provider,headers=None):
+        if headers is None:
+            headers=self.permission(provider)
+        payload=json.dumps([provider,self.environment.get('GIG_ALPACA_PERMISSION_REFERENCE'),headers],
+                           sort_keys=True,separators=(',',':')).encode()
+        return hmac.digest(self._market_grant_key,payload,'sha256')
+
+    def _current_market_grant(self,provider,grant):
+        if grant is None:
+            return False
+        try:
+            return hmac.compare_digest(self._market_grant(provider),grant)
+        except AccessError:
+            return False
+
     def configuration(self):
         result={}
         for provider in ('sec','alpaca','options'):
@@ -253,7 +270,9 @@ class StockWorkspace:
         except TimeoutError:self.load_state['status']='TIME_LIMIT;accepted_sections_preserved'
         except asyncio.CancelledError:raise
         except Exception:self.load_state['status']='FAILED;sanitized_provider_failure'
-    async def fetch(self,provider,url,headers):
+    async def fetch(self,provider,url,headers,*,market_grant=None):
+        if market_grant is not None and not self._current_market_grant(provider,market_grant):
+            raise AccessError('market_source_permission_changed')
         shape='object'
         if provider!='sec':
             from .alpaca_transport import validate_url
@@ -279,6 +298,8 @@ class StockWorkspace:
                         if len(data)+len(chunk)>cap:raise AccessError('upstream_body_budget')
                         data.extend(chunk)
                     data=bytes(data)
+        if market_grant is not None and not self._current_market_grant(provider,market_grant):
+            raise AccessError('market_source_permission_changed')
         if type(data) is not bytes or len(data)>cap:raise AccessError('upstream_body_budget')
         def pairs(items):
             result={}
@@ -299,6 +320,18 @@ class StockWorkspace:
                 out['capabilities'][k]=p!='sec' or company['cik'] is not None
             except AccessError:pass
         for provider in ('sec','alpaca','options'):out['configuration'][provider]['last_error']=self.errors.get((ticker,provider))
+        if self.fetcher is None:
+            visible='sec' in cached
+            for provider,key in (('alpaca','prices'),('options','options_market')):
+                if provider not in cached:
+                    continue
+                grant=self._market_cache_grants.get((ticker,provider))
+                if self._current_market_grant(provider,grant):
+                    visible=True
+                else:
+                    out[key]={'status':'UNAVAILABLE','reason':'market_source_permission_changed'}
+            if not visible:
+                out['classification']='UNAVAILABLE'
         for key in ('fundamentals','prices','options_market'):
             item=out[key]
             if 'received_at' in item:
@@ -316,6 +349,7 @@ class StockWorkspace:
         company=self.resolve(ticker)
         if provider not in ('sec','alpaca','options'):raise AccessError('unsupported_provider')
         headers=self.permission(provider)
+        market_grant=self._market_grant(provider,headers) if provider!='sec' and self.fetcher is None else None
         if provider=='sec' and company['cik'] is None:raise AccessError('sec_issuer_identity_unavailable;market_discovery_is_not_SEC_mapping')
         if provider=='sec' and allow_cached and ticker in self.sec_accepted and 'sec' in self.cache.get(ticker,{}):
             age=self.clock()-self.sec_accepted[ticker]
@@ -348,7 +382,7 @@ class StockWorkspace:
                     elif provider=='options':
                         from .option_feed import snapshots
                         url=f'https://data.alpaca.markets/v1beta1/options/snapshots/{ticker}?feed=indicative&limit=100';urls.append(url)
-                        data,digest=await self.fetch(provider,url,headers);hashes.append(digest);result=snapshots(data,ticker);source_records.append({'component':'option_snapshots','url':url,'sha256':digest,'received_at':datetime.datetime.now(datetime.timezone.utc).isoformat()})
+                        data,digest=await self.fetch(provider,url,headers,market_grant=market_grant);hashes.append(digest);result=snapshots(data,ticker);source_records.append({'component':'option_snapshots','url':url,'sha256':digest,'received_at':datetime.datetime.now(datetime.timezone.utc).isoformat()})
                     else:
                         if not start or not end:raise AccessError('bounded_price_dates_required')
                         sec.date(start);sec.date(end)
@@ -362,7 +396,7 @@ class StockWorkspace:
                         for index,(kind,url,parse) in enumerate(requests):
                             if index:await asyncio.sleep(1.01)
                             try:
-                                data,digest=await self.fetch(provider,url,headers);parsed=parse(data,ticker)
+                                data,digest=await self.fetch(provider,url,headers,market_grant=market_grant);parsed=parse(data,ticker)
                                 if kind=='bars':
                                     from terminal.providers.kraken import timestamp_ns
                                     lower=int(timestamp_ns(start+'T00:00:00Z'));upper=int(timestamp_ns(exclusive_end+'T00:00:00Z'))
@@ -382,7 +416,9 @@ class StockWorkspace:
                             result['price_change']={'absolute':{'numerator':str(change.numerator),'denominator':str(change.denominator)},'relative':{'numerator':str(relative.numerator),'denominator':str(relative.denominator)},'scope':'first-to-last returned close,not necessarily prior-session change'}
                         if 'quotes' in result:
                             result['native_analytics']=analyze(result['quotes'])
-                            history=list(previous.get('alpaca',{}).get('quote_history',[]))
+                            previous_grant=self._market_cache_grants.get((ticker,'alpaca'))
+                            reuse=market_grant is None or previous_grant is not None and hmac.compare_digest(previous_grant,market_grant)
+                            history=list(previous.get('alpaca',{}).get('quote_history',[])) if reuse else []
                             quote=result['quotes']
                             if not history or quote!=history[-1]:history.append(quote)
                             result['quote_history']=history[-32:]
@@ -395,6 +431,8 @@ class StockWorkspace:
                         history=normalize(ticker,timeframe,[{'bars':result['bars'],'sha256':receipt['sha256']}],HistorySource('alpaca','iex',result['scope'],'raw',self.origin,'fixture_only' if self.fetcher is not None else 'operator_review_not_independent_verification',receipt['received_at']),has_more=result.get('next_page_available',False))
                         result['history_integrity']={k:history[k] for k in ('schema','state','record_count','page_count','has_more','complete_history','source_sha256','session','canonical_sha256')}
                         result['history_integrity']['gap_candidate_count']=len(history['gap_candidates'])
+                    if market_grant is not None and not self._current_market_grant(provider,market_grant):
+                        raise AccessError('market_source_permission_changed')
                     encoded=json.dumps(result,separators=(',',':'))
                     if len(encoded)>2*1024*1024:raise AccessError('normalized_response_budget')
             except asyncio.CancelledError:
@@ -410,7 +448,11 @@ class StockWorkspace:
                 raise AccessError(self.last_error) from None
             self.last_error=None;self.errors.pop((ticker,provider),None)
             self.cache[ticker]={**previous,provider:result};self.cache.move_to_end(ticker)
+            if market_grant is not None:
+                self._market_cache_grants[(ticker,provider)]=market_grant
             if provider=='sec':
                 self.sec_accepted[ticker]=self.clock();self.sec_refresh_state[ticker]={'status':'SUCCEEDED','next_refresh_seconds':60}
             while len(self.cache)>8:self.cache.popitem(last=False)
+            self._market_cache_grants={key:grant for key,grant in self._market_cache_grants.items()
+                                       if key[1] in self.cache.get(key[0],{})}
             return self.view(ticker)
