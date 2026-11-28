@@ -54,6 +54,14 @@ PYBIND11_MODULE(_native,m){
     m.def("event_canonical",[](py::handle value,py::handle rules){return api([&]()->py::object{auto e=read<MarketEvent>(body(value,"gig.event"));require(validate(e,read<InstrumentRules>(rules)));std::pmr::string c;detail::CanonicalWriter w(c);w.raw("gig.event.v1;");detail::canonical_event(w,e);return py::str(c.data(),c.size());});});
     m.def("book_analytics",[](py::handle value,py::handle depth){return api([&](){auto s=snapshot_read(value);return book_metrics_wire(take(analytics::calculate(s,read<std::size_t>(depth))));});});
     m.def("flow_analytics",[](py::handle quotes,py::handle trades,py::handle config,py::handle asof){return api([&](){auto q=read<std::vector<analytics::FlowQuote>>(quotes);auto t=read<std::vector<analytics::FlowTrade>>(trades);return flow_metrics_wire(take(analytics::calculate_flow(q,t,read<analytics::FlowConfig>(config),read<EventTimestamp>(asof))));});});
+    m.def("flow_analytics_with_sources",[](py::handle quotes,py::handle trades,py::handle config,py::handle asof){
+        return api([&](){
+            auto q=read<std::vector<analytics::FlowQuote>>(quotes);
+            auto t=read<std::vector<analytics::FlowTrade>>(trades);
+            return sourced_flow_metrics_wire(take(analytics::calculate_flow_with_sources(
+                q,t,read<analytics::FlowConfig>(config),read<EventTimestamp>(asof))));
+        });
+    });
     m.def("twap",[](py::handle c){return api([&](){return schedule_wire(take(execution::twap(read<execution::PlanConfig>(c))));});});
     m.def("vwap",[](py::handle c,py::handle w,py::handle artifact,py::handle available,py::handle kind){return api([&](){auto weights=read<std::vector<std::uint64_t>>(w);return schedule_wire(take(execution::vwap(read<execution::PlanConfig>(c),weights,read<Identity>(artifact),read<SimulationTime>(available),read<execution::VolumeProfile>(kind))));});});
     m.def("pov",[](py::handle c,py::handle v,py::handle n,py::handle d){return api([&](){auto volume=read<std::vector<execution::VolumePoint>>(v);return schedule_wire(take(execution::pov(read<execution::PlanConfig>(c),volume,read<std::uint64_t>(n),read<std::uint64_t>(d))));});});

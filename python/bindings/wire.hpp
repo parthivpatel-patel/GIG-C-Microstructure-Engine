@@ -124,6 +124,7 @@ RECORD(analytics::FlowQuote,F(source),F(timestamp),F(utc_clock),F(bid),F(ask))
 RECORD(analytics::FlowTrade,F(source),F(timestamp),F(utc_clock),F(price),F(quantity))
 RECORD(analytics::FlowConfig,F(utc_clock),F(window),F(quote_lag),F(horizon),F(max_quote_age),F(sampling_interval),F(continuity_complete),F(complete_top_updates))
 RECORD(analytics::SignedTrade,F(source),F(sign),F(effective_spread),F(realized_spread),F(price_impact))
+RECORD(analytics::FlowTradeSources,F(trade_prefix),F(signing_quote_prefix),F(contemporaneous_quote_prefix),F(horizon_quote_prefix),F(tick_previous_trade_prefix),F(tick_change_prefix))
 RECORD(analytics::FlowSummary,F(ofi),F(trade_intensity),F(quote_intensity),F(window_return),F(realized_variance),F(realized_volatility))
 RECORD(simulation::SimOrder,F(id),F(side),F(limit),F(quantity),F(tif),F(post_only))
 RECORD(simulation::Latency,F(base),F(jitter))
@@ -154,6 +155,7 @@ py::object snapshot_wire(const ReplaySnapshot&);
 ReplaySnapshot snapshot_read(py::handle);
 py::object book_metrics_wire(const analytics::BookMetrics&);
 py::object flow_metrics_wire(const analytics::FlowMetrics&);
+py::object sourced_flow_metrics_wire(const analytics::FlowMetrics&);
 py::object schedule_wire(const execution::Schedule&);
 execution::Schedule schedule_read(py::handle);
 py::object costs_wire(const execution::CostReport&);

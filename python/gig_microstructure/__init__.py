@@ -272,6 +272,10 @@ def book_analytics(snapshot, depth='1'):
 def flow_analytics(quotes, trades, config, as_of):
     return ResearchDocument(_checked(_native.flow_analytics(quotes, trades, config, as_of)))
 
+def flow_analytics_with_sources(quotes, trades, config, as_of):
+    """Return native flow analytics and the exact quote and tick input prefixes."""
+    return ResearchDocument(_checked(_native.flow_analytics_with_sources(quotes, trades, config, as_of)))
+
 class AggregateDepth:
     """Bounded absolute price-level state with exact aggregate metrics.
 

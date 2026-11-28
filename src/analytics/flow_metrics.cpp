@@ -72,7 +72,10 @@ Result<FlowQuote> quote_observation(const ReplaySnapshot& s,EventTimestamp time,
     auto m=calculate(s,1);if(!m)return Result<FlowQuote>::failure(m.error.code,m.error.field);
     return Result<FlowQuote>::success({m.data->source(),time,clock,s.book.bids.empty()?std::nullopt:std::optional<DepthLevel>(s.book.bids.front()),s.book.asks.empty()?std::nullopt:std::optional<DepthLevel>(s.book.asks.front())});
 }
-Result<FlowMetrics> calculate_flow(std::span<const FlowQuote> quotes,std::span<const FlowTrade> trades,FlowConfig config,EventTimestamp asof,std::pmr::memory_resource* resource) noexcept {
+namespace {
+Result<FlowMetrics> calculate_flow_impl(std::span<const FlowQuote> quotes,std::span<const FlowTrade> trades,
+                                       FlowConfig config,EventTimestamp asof,
+                                       std::pmr::memory_resource* resource,bool retain_sources) noexcept {
     if(!resource)return Result<FlowMetrics>::failure(ErrorCode::invalid_range,"flow.resource");
     if(auto e=validate_inputs(quotes,trades,config,asof))return Result<FlowMetrics>::failure(e.code,e.field,e.index);
     try {
@@ -85,12 +88,16 @@ Result<FlowMetrics> calculate_flow(std::span<const FlowQuote> quotes,std::span<c
         std::size_t quote_count=0,trade_count=0;
         for(const auto& q:quotes)if(q.timestamp.value()>start)++quote_count;
         for(const auto& t:trades)if(t.timestamp.value()>start)++trade_count;
+        std::optional<FlowSources> sources;
+        if(retain_sources){sources.emplace(resource);sources->trades.reserve(trade_count);}
         if(config.continuity_complete) {
             summary.trade_intensity=Metric::known(Fraction::ratio(exact::checked_mul(static_cast<Wide>(trade_count),1000000000),config.window.value()));
             summary.quote_intensity=Metric::known(Fraction::ratio(exact::checked_mul(static_cast<Wide>(quote_count),1000000000),config.window.value()));
             // A complete interval still needs a fresh two-sided opening quote.
             // Otherwise zero would be indistinguishable from missing flow context.
-            const auto first=midpoint(quote_at(quotes,start,age));
+            const auto* opening=quote_at(quotes,start,age);
+            const auto first=midpoint(opening);
+            if(sources && first)sources->window_open_quote_prefix=opening->source.journal_prefix;
             Wide ofi=0;
             bool valid=config.complete_top_updates && first.has_value();
             const FlowQuote* previous=nullptr;
@@ -105,7 +112,9 @@ Result<FlowMetrics> calculate_flow(std::span<const FlowQuote> quotes,std::span<c
                     }
                 }previous=&q;
             }
-            const auto last=midpoint(quote_at(quotes,end,age));
+            const auto* closing=quote_at(quotes,end,age);
+            const auto last=midpoint(closing);
+            if(sources && last)sources->window_close_quote_prefix=closing->source.journal_prefix;
             if(valid && last)summary.ofi=Metric::known(Fraction::whole(ofi));
             if(first && last && first->numerator()>0 && last->numerator()>0) summary.window_return=safe_metric([&]{return *last/ *first-Fraction(1);});
             else if(first && last)summary.window_return=unavailable(first->numerator()==0?Unavailable::zero_denominator:Unavailable::nonpositive_reference);
@@ -126,37 +135,65 @@ Result<FlowMetrics> calculate_flow(std::span<const FlowQuote> quotes,std::span<c
                 if(std::isfinite(value))summary.realized_volatility=value;
             }
         }
-        int tick_sign=0;std::optional<std::int64_t> previous_trade;
+        int tick_sign=0;
+        const FlowTrade* previous_trade=nullptr;
+        std::optional<std::size_t> tick_previous_trade_prefix,tick_change_prefix;
         signed_trades.reserve(trade_count);
         for(const auto& t:trades) {
-            if(previous_trade && t.price.value()!=*previous_trade)tick_sign=t.price.value()>*previous_trade?1:-1;
-            previous_trade=t.price.value();
+            if(previous_trade && t.price!=previous_trade->price){
+                tick_sign=t.price>previous_trade->price?1:-1;
+                tick_previous_trade_prefix=previous_trade->source.journal_prefix;
+                tick_change_prefix=t.source.journal_prefix;
+            }
+            previous_trade=&t;
             if(t.timestamp.value()<=start)continue;
             SignedTrade result{t.source,TradeSign::unknown,unavailable(absent),unavailable(absent),unavailable(absent)};
+            FlowTradeSources attribution;
+            attribution.trade_prefix=t.source.journal_prefix;
             if(config.continuity_complete) {
-                const auto lagged=midpoint(quote_at(quotes,static_cast<Wide>(t.timestamp.value())-config.quote_lag.value(),age,t.source.journal_prefix));
+                const auto* signing=quote_at(quotes,static_cast<Wide>(t.timestamp.value())-config.quote_lag.value(),age,t.source.journal_prefix);
+                const auto lagged=midpoint(signing);
                 int sign=0;
                 if(lagged) {
+                    attribution.signing_quote_prefix=signing->source.journal_prefix;
                     const auto price_twice=exact::checked_mul(static_cast<Wide>(t.price.value()),lagged->denominator());
                     sign=price_twice>lagged->numerator()?1:(price_twice<lagged->numerator()?-1:tick_sign);
+                    if(price_twice==lagged->numerator() && sign){
+                        attribution.tick_previous_trade_prefix=tick_previous_trade_prefix;
+                        attribution.tick_change_prefix=tick_change_prefix;
+                    }
                 }
                 if(sign) {
                     result.sign=sign>0?TradeSign::buy:TradeSign::sell;
-                    auto now=midpoint(quote_at(quotes,t.timestamp.value(),age,t.source.journal_prefix));
+                    const auto* current=quote_at(quotes,t.timestamp.value(),age,t.source.journal_prefix);
+                    const auto now=midpoint(current);
+                    if(now)attribution.contemporaneous_quote_prefix=current->source.journal_prefix;
                     if(now)result.effective_spread=safe_metric([&]{return Fraction(2*sign)*(Fraction(t.price.value())-*now);});
                     const Wide horizon=static_cast<Wide>(t.timestamp.value())+config.horizon.value();
                     if(horizon>end) {result.realized_spread=unavailable(Unavailable::horizon_pending);result.price_impact=unavailable(Unavailable::horizon_pending);}
                     else {
-                        const auto future=midpoint(quote_at(quotes,horizon,age,config.horizon.value()==0?std::optional<std::size_t>(t.source.journal_prefix):std::nullopt));
+                        const auto* future_quote=quote_at(quotes,horizon,age,config.horizon.value()==0?std::optional<std::size_t>(t.source.journal_prefix):std::nullopt);
+                        const auto future=midpoint(future_quote);
+                        if(future)attribution.horizon_quote_prefix=future_quote->source.journal_prefix;
                         if(future)result.realized_spread=safe_metric([&]{return Fraction(2*sign)*(Fraction(t.price.value())-*future);});
                         if(now && future)result.price_impact=safe_metric([&]{return Fraction(2*sign)*(*future-*now);});
                     }
                 }else {result.effective_spread=unavailable(Unavailable::unknown_direction);result.realized_spread=unavailable(Unavailable::unknown_direction);result.price_impact=unavailable(Unavailable::unknown_direction);}
             }
+            if(sources)sources->trades.push_back(attribution);
             signed_trades.push_back(result);
         }
-        return Result<FlowMetrics>::success(FlowMetrics(config,asof,summary,std::move(signed_trades),std::move(parents)));
+        return Result<FlowMetrics>::success(FlowMetrics(config,asof,summary,std::move(signed_trades),std::move(parents),std::move(sources)));
     }catch(const std::bad_alloc&){return Result<FlowMetrics>::failure(ErrorCode::resource_exhausted,"flow.output");}
      catch(const exact::ArithmeticFailure& e){return Result<FlowMetrics>::failure(e.code,"flow.exact_capacity");}
+}
+} // namespace
+Result<FlowMetrics> calculate_flow(std::span<const FlowQuote> quotes,std::span<const FlowTrade> trades,
+                                  FlowConfig config,EventTimestamp asof,std::pmr::memory_resource* resource) noexcept {
+    return calculate_flow_impl(quotes,trades,config,asof,resource,false);
+}
+Result<FlowMetrics> calculate_flow_with_sources(std::span<const FlowQuote> quotes,std::span<const FlowTrade> trades,
+                                               FlowConfig config,EventTimestamp asof,std::pmr::memory_resource* resource) noexcept {
+    return calculate_flow_impl(quotes,trades,config,asof,resource,true);
 }
 } // namespace gig::analytics

@@ -46,7 +46,7 @@ def _simulation_volumes(profile,algorithm,slices):
     return {name:profile[name] for name in fields}
 
 
-def authored_quote_flow(position):
+def authored_quote_flow(position, source_references=False):
     if type(position)is not int or not 2<=position<=len(EVENTS):
         raise ControlError('NATIVE_FLOW_POSITION','At least two admitted authored observations are required')
     replay=gig.Replay(rules(),replay_config(),limits={'max_orders':'128','max_levels':'32','max_snapshot_depth':'20'},
@@ -61,15 +61,24 @@ def authored_quote_flow(position):
     config={'utc_clock':clock,'window':str(window),'quote_lag':'0','horizon':'0',
             'max_quote_age':str(interval),'sampling_interval':str(interval),
             'continuity_complete':True,'complete_top_updates':True}
-    result=gig.flow_analytics(quotes,[],config,str((position-1)*interval)).to_dict()['data']['result']
+    as_of=str((position-1)*interval)
+    sources=None
+    if source_references:
+        native=gig.flow_analytics_with_sources(quotes,[],config,as_of).to_dict()['data']
+        sources=native['sources']
+        result=native['flow']['data']['result']
+    else:
+        result=gig.flow_analytics(quotes,[],config,as_of).to_dict()['data']['result']
     summary=result['summary']
-    return {'schema':'gig.terminal.authored_quote_flow.v1','origin':'HISTORICAL_SYNTHETIC',
+    report={'schema':'gig.terminal.authored_quote_flow.v1','origin':'HISTORICAL_SYNTHETIC',
             'dataset':'terminal-authored-v2','fixture_sha256':FIXTURE_SHA256,'position':position,
             'clock':'AUTHORED_LOGICAL_50MS','as_of_elapsed_ns':result['as_of'],'window_ns':str(window),
             'quote_scope':'One exact top-of-book observation per committed authored event.',
             'metrics':{key:summary[key]for key in ('ofi','quote_intensity','window_return','realized_variance')},
             'parents':result['parents'],
             'trade_observations_used':False,'provider_requested':False}
+    if sources is not None:report['source_references']=sources
+    return report
 
 
 class NativeSession:

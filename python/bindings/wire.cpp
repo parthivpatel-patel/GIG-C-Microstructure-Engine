@@ -13,6 +13,17 @@ py::object book_metrics_wire(const analytics::BookMetrics& m){
     py::dict d;d["kind"]="book";d["result"]=write(BookResult{m.source(),m.depth(),values});return envelope("gig.metric_result",d);
 }
 py::object flow_metrics_wire(const analytics::FlowMetrics& f){py::dict result;result["config"]=write(f.config());result["as_of"]=write(f.as_of());result["summary"]=write(f.summary());result["trades"]=write(f.trades());result["parents"]=write(f.parents());py::dict d;d["kind"]="flow";d["result"]=result;return envelope("gig.metric_result",d);}
+py::object sourced_flow_metrics_wire(const analytics::FlowMetrics& flow){
+    if(!flow.sources())bad(ErrorCode::missing_metadata,"flow.source_references");
+    const auto& sources=*flow.sources();
+    py::dict data,refs;
+    refs["window_open_quote_prefix"]=write(sources.window_open_quote_prefix);
+    refs["window_close_quote_prefix"]=write(sources.window_close_quote_prefix);
+    refs["trades"]=write(sources.trades);
+    data["flow"]=flow_metrics_wire(flow);
+    data["sources"]=std::move(refs);
+    return envelope("gig.flow_with_sources",std::move(data));
+}
 py::object schedule_wire(const execution::Schedule& s){py::dict d;d["config"]=write(s.config());d["algorithm"]=write(s.algorithm());d["oracle"]=write(s.oracle());d["profile"]=write(s.profile());d["profile_available_at"]=write(s.profile_available_at());d["children"]=write(s.children());d["weights"]=write(s.weights());d["volumes"]=write(s.volumes());d["participation_numerator"]=write(s.participation_numerator());d["participation_denominator"]=write(s.participation_denominator());return envelope("gig.execution_schedule",d);}
 execution::Schedule schedule_read(py::handle h){auto s=read<ScheduleWire>(body(h,"gig.execution_schedule"));return {s.config,s.algorithm,s.oracle,s.profile,std::pmr::vector<execution::ChildSlice>(s.children.begin(),s.children.end()),std::pmr::vector<std::uint64_t>(s.weights.begin(),s.weights.end()),std::pmr::vector<execution::VolumePoint>(s.volumes.begin(),s.volumes.end()),s.participation_numerator,s.participation_denominator,s.profile_available_at};}
 py::object costs_wire(const execution::CostReport& c){py::dict result;result["config"]=write(c.config());result["summary"]=write(c.summary());result["parents"]=write(c.parents());py::dict d;d["kind"]="cost";d["result"]=result;return envelope("gig.metric_result",d);}
