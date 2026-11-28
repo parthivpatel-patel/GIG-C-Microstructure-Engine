@@ -109,8 +109,9 @@ class StockWorkspace:
         if coordinator.lock.locked():raise IngestError('sec_ingest_busy')
 
         def current_scope():
+            current=self.sec_checkpoint_store()
             if (self.authorized_sec_filing_ingestor(symbol) is not coordinator
-                    or self.sec_checkpoint_store().root!=store.root):
+                    or current.root!=store.root or current.directory_identity!=store.directory_identity):
                 raise IngestError('sec_ingest_checkpoint_permission_changed')
 
         async with coordinator.lock:
@@ -138,8 +139,8 @@ class StockWorkspace:
             if not candidate.plans:raise IngestError('sec_ingest_checkpoint_empty')
             if self.visible_xbrl_collection(symbol) is not None:
                 raise IngestError('sec_ingest_restore_requires_empty_workspace')
+            self.admit_xbrl_collection(symbol,candidate.collection)
             coordinator.install_restored(candidate)
-            self.install_sec_filing_result(symbol)
             return {'schema':'gig.sec.filing_checkpoint.receipt.v1','action':'RESTORED',
                     'issuer_cik':coordinator.cik,'revision_sha256':revision,
                     'collection_sha256':receipt['collection_sha256'],

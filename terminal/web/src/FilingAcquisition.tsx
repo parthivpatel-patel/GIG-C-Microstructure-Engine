@@ -35,7 +35,7 @@ function admittedSchedule(raw:unknown,cik:string,start:string,end:string):Schedu
  return {rows,truncated:value.truncated};
 }
 
-export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
+export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:string|null;onInstalled?:(collection:string)=>void}){
  const [ready,setReady]=useState(false),[start,setStart]=useState(''),[end,setEnd]=useState('');
  const [schedule,setSchedule]=useState<Schedule|null>(null),[accession,setAccession]=useState('');
  const [amends,setAmends]=useState(''),[manifest,setManifest]=useState<File|null>(null);
@@ -76,6 +76,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
        action==='restore-checkpoint'&&result.revision_sha256!==revision)throw Error('Invalid checkpoint receipt');
     if(!signal.aborted){
      setRevision(result.revision_sha256);
+     if(expected==='RESTORED')onInstalled?.(result.collection_sha256);
      setReceipt(expected==='SAVED'?'Private filing checkpoint saved.':'Private filing checkpoint restored into the company cache.');
     }
    }else if(action==='discover'){
@@ -105,6 +106,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
     if(result?.schema!=='gig.sec.filing_ingestion.v1'||result.status!=='ACCEPTED'||result.issuer_cik!==issuer||
        result.accession!==accession||result.installed!==true||!hashPattern.test(result.collection_sha256))throw Error('Invalid filing receipt');
     setReceipt('Filing '+accession+' admitted to the company cache. Collection '+result.collection_sha256);
+    onInstalled?.(result.collection_sha256);
    }
   }catch{
    if(!signal.aborted)setError('SEC filing operation unavailable. Check the date range, exact accession, source receipts and processing permission.');
