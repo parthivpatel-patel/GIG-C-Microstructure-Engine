@@ -1,5 +1,5 @@
 import {validateTradeTape} from './tradeTape.ts';
-import type {Feed} from './LiveMarket';
+import type {Feed, Observation, TradeInputReceipt} from './LiveMarket';
 function object(v:unknown){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function count(v:unknown){return typeof v==='number'&&Number.isSafeInteger(v)&&v>=0}
 /** Validate both push and mutation replies before charts receive their required fields. */
@@ -41,8 +41,63 @@ export function validateMarketState(raw:unknown):Feed{
    }
   }
  }
- if(v.trade_reconciliation!==undefined){if(!object(v.trade_reconciliation)||Object.keys(v.trade_reconciliation).length!==v.symbols.length||Object.keys(v.trade_reconciliation).some(s=>!v.symbols.includes(s)))throw Error('Trade derivation scope rejected');for(const s of v.symbols){const t=validateTradeTape(v.trade_reconciliation[s],s,v.generation);if(t.source_session_id!==null&&t.source_session_id!==v.source_session_id)throw Error('Trade/source capture disagreement');if(t.input_records!==v.history.length)throw Error('Trade/source window disagreement');const scoped=v.history.filter(r=>r.symbol===s&&r.generation===v.generation),ids=new Set(scoped.map(r=>r.receipt_index));if(t.relevant_records>scoped.length||t.trades.some(r=>!ids.has(r.original_receipt)||r.lineage_receipts.some(n=>!ids.has(n))))throw Error('Trade/source lineage disagreement')}}
+ const trades=v.trade_reconciliation;
+ const inputs=v.trade_reconciliation_inputs;
+ if(inputs!==undefined&&(!trades||!object(inputs)||Object.keys(inputs).length!==v.symbols.length||
+    Object.keys(inputs).some(symbol=>!v.symbols.includes(symbol))))throw Error('Trade input scope rejected');
+ if(trades!==undefined){
+  if(!object(trades)||Object.keys(trades).length!==v.symbols.length||Object.keys(trades).some(symbol=>!v.symbols.includes(symbol)))
+   throw Error('Trade derivation scope rejected');
+  const displayed=new Map(v.history.map(row=>[row.receipt_index,row]));
+  for(const symbol of v.symbols){
+   const tape=validateTradeTape(trades[symbol],symbol,v.generation);
+   if(tape.source_session_id!==null&&tape.source_session_id!==v.source_session_id)throw Error('Trade/source capture disagreement');
+   if(inputs!==undefined){
+    validateTradeInputs(inputs[symbol],tape,v,displayed);
+    continue;
+   }
+   if(tape.input_records!==v.history.length)throw Error('Trade/source window disagreement');
+   const scoped=v.history.filter(row=>row.symbol===symbol&&row.generation===v.generation);
+   const ids=new Set(scoped.map(row=>row.receipt_index));
+   if(tape.relevant_records>scoped.length||tape.trades.some(row=>!ids.has(row.original_receipt)||row.lineage_receipts.some(receipt=>!ids.has(receipt))))
+    throw Error('Trade/source lineage disagreement');
+  }
+ }
  return v;
+}
+
+function validateTradeInputs(inputs:TradeInputReceipt[],tape:ReturnType<typeof validateTradeTape>,feed:Feed,displayed:Map<number,Observation>){
+ if(!Array.isArray(inputs)||inputs.length!==tape.input_records||(inputs.length>0&&tape.source_session_id!==feed.source_session_id))
+  throw Error('Trade/source input count disagreement');
+ const receipts=new Map<number,TradeInputReceipt[1]>();
+ let previous=0;
+ for(const row of inputs){
+  if(!Array.isArray(row)||row.length!==4)throw Error('Invalid trade source receipt');
+  const [receipt,kind,source,identity]=row;
+  if(!count(receipt)||receipt<=previous||receipt>feed.accepted_observations||!['trade','correction','cancel'].includes(kind)||
+     typeof source!=='string'||! /^[a-f0-9]{64}$/.test(source)||typeof identity!=='string'||! /^[a-f0-9]{64}$/.test(identity))
+   throw Error('Invalid trade source receipt');
+  const observation=displayed.get(receipt);
+  if(observation&&(observation.symbol!==tape.symbol||observation.generation!==tape.generation||
+      observation.source_session_id!==tape.source_session_id||observation.kind!==kind||
+      observation.source_sha256!==source||observation.identity_sha256!==identity))
+   throw Error('Trade input disagrees with displayed source');
+  receipts.set(receipt,kind);
+  previous=receipt;
+ }
+ const prefix=tape.error?inputs.slice(0,tape.accepted_prefix_records+1):inputs;
+ const seen=new Set<string>();
+ const expected=prefix.filter(row=>{
+  if(seen.has(row[3]))return false;
+  seen.add(row[3]);
+  return true;
+ }).map(row=>row[2]);
+ if((!tape.error&&expected.length!==tape.source_sha256.length)||
+    (tape.error&&expected.length-tape.source_sha256.length>1)||
+    tape.source_sha256.some((hash,i)=>hash!==expected[i])||
+    (tape.error?.receipt_index!=null&&tape.error.receipt_index!==prefix[prefix.length-1]?.[0])||
+    tape.trades.some(row=>row.lineage_receipts.some((receipt,i)=>receipts.get(receipt)!==(i?'correction':'trade'))))
+  throw Error('Trade/source lineage disagreement');
 }
 
 export type MarketDirectory={results:{symbol:string}[];catalog_count:number;matches:number;returned?:number;source:{authority:string;as_of?:string|null}};
