@@ -25,6 +25,9 @@ EFFECTIVE_ROLE_CALCULATIONS='SOURCE_BOUND_EFFECTIVE_ROLE_EXPLICIT_CALCULATIONS_V
 EFFECTIVE_ROLE_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v4'
 EFFECTIVE_DEFAULT_CALCULATIONS='SOURCE_BOUND_EFFECTIVE_ROLE_DEFAULT_CALCULATIONS_V5'
 EFFECTIVE_DEFAULT_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v5'
+EFFECTIVE_PARTICIPANT_CALCULATIONS='SOURCE_BOUND_CALCULATION_PARTICIPANT_DIMENSIONS_V6'
+EFFECTIVE_PARTICIPANT_SCHEMA='gig.sec.xbrl.dimensional_calculation_report.v6'
+CALCULATION_PARTICIPANT_SCOPE='ORIGINAL_DTS_CALCULATION_PARTICIPANT_DIMENSIONS_V1'
 MAX_OUTPUT=4*1024*1024;MAX_BINDINGS=128
 QNAME=re.compile(r'\{[^{}]{1,512}\}[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 
@@ -73,12 +76,13 @@ def _global_defaults(dts,docmap):
   if default not in members:raise XBRLError('dimcalc_default_outside_domain')
  return defaults,sources
 
-def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-nearest',dimensional_profile=INHERITED_PROFILE,numeric_profile=None,weight_profile=None,original_documents=None,instance_uri=None,allow_observed=False,effective_defaults=False):
+def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-nearest',dimensional_profile=INHERITED_PROFILE,numeric_profile=None,weight_profile=None,original_documents=None,instance_uri=None,allow_observed=False,effective_defaults=False,participant_scope=False):
  if weight_profile not in (None,WEIGHTED_PROFILE):raise XBRLError('dimcalc_weight_profile_unsupported')
  weighted=weight_profile==WEIGHTED_PROFILE
  if numeric_profile not in (None,BOUNDS_PROFILE):raise XBRLError('dimcalc_numeric_profile_unsupported')
  effective_roles=dimensional_profile==OPEN_CROSS_ROLE_PROFILE
- if type(effective_defaults)is not bool or effective_defaults and not effective_roles:
+ if (type(effective_defaults)is not bool or type(participant_scope)is not bool
+     or effective_defaults and not effective_roles or participant_scope and not effective_defaults):
   raise XBRLError('dimcalc_effective_defaults_profile_required')
  if dimensional_profile not in (INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE):raise XBRLError('dimcalc_profile_unsupported')
  if type(rounding_mode)is not str or rounding_mode not in ROUNDING_MODES:raise XBRLError('dimcalc_rounding_mode')
@@ -119,10 +123,29 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
    if (None if s['accepted_at']is None else sec.acceptance_ns(s['accepted_at']))!=(None if source['accepted_at']is None else sec.acceptance_ns(source['accepted_at'])):raise XBRLError('dimcalc_inline_identity')
    uris.add(uri);expected.append({'uri':uri,'source_sha256':s['source_sha256']})
   if expected!=dts.get('original_inline_documents'):raise XBRLError('dimcalc_inline_identity')
+ rels=dts.get('effective_relationships');_identity(rels,'sha256','dimcalc_relationship_identity')
+ if rels.get('profile')!=REL_PROFILE or type(rels.get('networks'))is not list or len(rels['networks'])>64:raise XBRLError('dimcalc_relationship_profile')
+ nets=[n for n in rels['networks']if n.get('kind')=='calculation'and(role is None or n.get('role')==role)]
+ if len(nets)!=1:raise XBRLError('dimcalc_calculation_role_ambiguous')
+ net=nets[0]
+ issues=net.get('issues')
+ if type(issues)is not list or net.get('usable')is not (not issues) or any(issue!='WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE' or not weighted for issue in issues)or net.get('arcrole')!=SUM or net.get('link_qname')!=tag(L,'calculationLink')or net.get('arc_qname')!=tag(L,'calculationArc')or type(net.get('arcs'))is not list or not 1<=len(net['arcs'])<=4096:raise XBRLError('dimcalc_calculation_network_scope')
+ parents={};participants=set();pairs=set()
+ for a in net['arcs']:
+  if (a['from'],a['to'])in pairs or not weighted and a.get('weight')not in({'numerator':'1','denominator':'1'},{'numerator':'-1','denominator':'1'}):raise XBRLError('dimcalc_calculation_arc_scope')
+  if type(a.get('provenance'))is not list or not a['provenance']or any(type(p)is not dict or p.get('source_uri')not in docmap or docmap[p['source_uri']]!=p.get('source_sha256')for p in a['provenance']):raise XBRLError('dimcalc_calculation_arc_lineage')
+  _declaration(dts,a['from'],tag(X,'item'));_declaration(dts,a['to'],tag(X,'item'))
+  if weighted:_original_decimal_weight(a,dts['concepts'])
+  pairs.add((a['from'],a['to']));parents.setdefault(a['from'],[]).append(a);participants.update((a['from'],a['to']))
+ if any(len(a)>128 for a in parents.values()):raise XBRLError('dimcalc_term_budget')
  if effective_roles:
-  derived=corroborate(bound,dts,profile=dimensional_profile,documents=original_documents,
-                      allow_observed=allow_observed,instance_uri=instance_uri)
-  drs=derived['dts_corroboration']['dimensional_validation']
+  if participant_scope:
+   from .xbrl_mixed_cross_role import calculation_dimension_proof
+   drs=calculation_dimension_proof(bound,dts,original_documents,allow_observed,instance_uri,participants)
+  else:
+   derived=corroborate(bound,dts,profile=dimensional_profile,documents=original_documents,
+                       allow_observed=allow_observed,instance_uri=instance_uri)
+   drs=derived['dts_corroboration']['dimensional_validation']
   arcs=drs['effective_relationships']
   defaults,default_sources={},{}
   for index,arc in enumerate(arcs):
@@ -147,26 +170,13 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
   definition_documents={a['source_uri']for a in definition[0]['arcs']}
  records={r['source_fact_id']:r for r in drs['facts']}
  if len(records)!=len(drs['facts']):raise XBRLError('dimcalc_drs_duplicate_fact')
- rels=dts.get('effective_relationships');_identity(rels,'sha256','dimcalc_relationship_identity')
- if rels.get('profile')!=REL_PROFILE or type(rels.get('networks'))is not list or len(rels['networks'])>64:raise XBRLError('dimcalc_relationship_profile')
- nets=[n for n in rels['networks']if n.get('kind')=='calculation'and(role is None or n.get('role')==role)]
- if len(nets)!=1:raise XBRLError('dimcalc_calculation_role_ambiguous')
- net=nets[0]
- issues=net.get('issues')
- if type(issues)is not list or net.get('usable')is not (not issues) or any(issue!='WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE' or not weighted for issue in issues)or net.get('arcrole')!=SUM or net.get('link_qname')!=tag(L,'calculationLink')or net.get('arc_qname')!=tag(L,'calculationArc')or type(net.get('arcs'))is not list or not 1<=len(net['arcs'])<=4096:raise XBRLError('dimcalc_calculation_network_scope')
- parents={};participants=set();pairs=set()
- for a in net['arcs']:
-  if (a['from'],a['to'])in pairs or not weighted and a.get('weight')not in({'numerator':'1','denominator':'1'},{'numerator':'-1','denominator':'1'}):raise XBRLError('dimcalc_calculation_arc_scope')
-  if type(a.get('provenance'))is not list or not a['provenance']or any(type(p)is not dict or p.get('source_uri')not in docmap or docmap[p['source_uri']]!=p.get('source_sha256')for p in a['provenance']):raise XBRLError('dimcalc_calculation_arc_lineage')
-  _declaration(dts,a['from'],tag(X,'item'));_declaration(dts,a['to'],tag(X,'item'))
-  if weighted:_original_decimal_weight(a,dts['concepts'])
-  pairs.add((a['from'],a['to']));parents.setdefault(a['from'],[]).append(a);participants.update((a['from'],a['to']))
- if any(len(a)>128 for a in parents.values()):raise XBRLError('dimcalc_term_budget')
  contexts=parsed.get('contexts');units=parsed.get('units');facts=parsed.get('facts')
  if type(contexts)is not dict or len(contexts)>512 or type(units)is not dict or len(units)>128 or type(facts)is not list or len(facts)>4096 or parsed.get('unsupported_nodes'):raise XBRLError('dimcalc_original_scope')
  source_placements=set()
- for context in contexts.values():
+ participant_contexts={fact['context_ref']for fact in facts if fact['concept']in participants} if participant_scope else None
+ for key,context in contexts.items():
   _context(context,issuer)
+  if participant_contexts is not None and key not in participant_contexts:continue
   seen_axes=set()
   for dim in context['dimensions']:
    if type(dim)is not dict or set(dim)!={'dimension','member','kind','context_element'}or dim['kind']!='explicit'or dim['context_element']not in('segment','scenario')or type(dim['dimension'])is not str or not QNAME.fullmatch(dim['dimension'])or type(dim['member'])is not str or not QNAME.fullmatch(dim['member'])or dim['dimension']in seen_axes:raise XBRLError('dimcalc_explicit_context_scope')
@@ -183,9 +193,11 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
   if fact['concept']not in participants:continue
   r=records.get(fact['source_fact_id'])
   expected_status='VALIDATED_RESTRICTED_ALTERNATIVE_CROSS_ROLE_CONTEXT' if effective_roles else 'VALIDATED_RESTRICTED_EXPLICIT_CONTEXT'
-  if r is None or r['status']!=expected_status:raise XBRLError('dimcalc_participant_drs_proof_required')
+  if r is None or (r['status']!=expected_status and
+      not (participant_scope and r['status']=='NO_APPLICABLE_HYPERCUBE_IN_SELECTED_SOURCE')):
+   raise XBRLError('dimcalc_participant_drs_proof_required')
   if unit is None:raise XBRLError('dimcalc_participant_unit_required')
-  placements.add(r['context_element'])
+  if r['context_element'] is not None:placements.add(r['context_element'])
   if len(placements)>1:raise XBRLError('dimcalc_mixed_context_placement')
   reported={}
   for dimension in context['dimensions']:
@@ -229,6 +241,10 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
  if effective_defaults:
   result.update(schema=EFFECTIVE_DEFAULT_SCHEMA,profile=EFFECTIVE_DEFAULT_CALCULATIONS)
   result['limitations'][0]='Original-source effective explicit roles with global defaults;typed dimensions and mixed context placement are outside this profile'
+ if participant_scope:
+  result.update(schema=EFFECTIVE_PARTICIPANT_SCHEMA,profile=EFFECTIVE_PARTICIPANT_CALCULATIONS,
+                participant_scope=CALCULATION_PARTICIPANT_SCOPE)
+  result['limitations'][0]='Exact calculation relationship participants only, including undimensioned items with no applicable hypercube in the supplied DTS;no concept aliases or inferred values'
  for parent,arcs in sorted(parents.items()):
   for (concept,key),rows in sorted(groups.items()):
    if concept!=parent:continue

@@ -29,7 +29,7 @@ MAX_OUTPUT=8*1024*1024;MAX_ASSIGNMENTS=64;MAX_FACT_ASSIGNMENTS=16
 MAX_DOMAIN_STATES=32768;MAX_PRIMARY_STATES=32768
 
 
-def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False):
+def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False,calculation_concepts=None):
  """Evaluate the supported conjunction without changing any reported source fact."""
  if type(arcs)is not list or not 1<=len(arcs)<=4096:raise XBRLError('drs_mixed_cross_arc_budget')
  by={};seen=set();defaults={};parents={}
@@ -242,7 +242,9 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
 
  records=[];size=0
  for fact in parsed['facts']:
-  if fact['admission']not in('ADMITTED_PROFILE','CONFLICTED_EXACT_VALUES'):continue
+  if calculation_concepts is None:
+   if fact['admission']not in('ADMITTED_PROFILE','CONFLICTED_EXACT_VALUES'):continue
+  elif fact['concept'] not in calculation_concepts:continue
   candidates=[];placements=set()
   for role in sorted(roles):
    concept=fact['concept']
@@ -254,7 +256,19 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
    if not allow_negative_only and not any(a['kind']=='all'for a in selected):raise XBRLError('drs_mixed_cross_positive_assignment_required')
    placements.update(a['context_element']for a in selected)
    candidates.append((role,selected,inherited))
-  if not candidates:raise XBRLError('drs_alternative_no_applicable_base')
+  if not candidates:
+   if calculation_concepts is None:raise XBRLError('drs_alternative_no_applicable_base')
+   context=parsed['contexts'][fact['context_ref']]
+   if context['dimensions'] or context['opaque_segment']:
+    raise XBRLError('drs_calculation_unbound_reported_aspects_unsupported')
+   record={'source_fact_id':fact['source_fact_id'],'context_element':None,
+           'global_defaults':dict(sorted(defaults.items())),
+           'status':'NO_APPLICABLE_HYPERCUBE_IN_SELECTED_SOURCE','used_defaults':dict(sorted(defaults.items())),
+           'alternatives':[]}
+   size+=len(canonical(record))
+   if size>MAX_OUTPUT:raise XBRLError('drs_mixed_cross_output_budget')
+   records.append(record)
+   continue
   if not separate_context_elements and len(placements)!=1:raise XBRLError('drs_mixed_cross_mixed_context_assignments_unsupported')
   placement=next(iter(placements)) if len(placements)==1 else 'multiple'
   context=parsed['contexts'][fact['context_ref']]
@@ -299,6 +313,21 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
   if size>MAX_OUTPUT:raise XBRLError('drs_mixed_cross_output_budget')
   records.append(record)
  return records
+
+
+def calculation_dimension_proof(parsed,dts,documents,allow_observed,instance_uri,concepts):
+ """Validate original dimensional networks and only their calculation participants."""
+ supplied=_originals(parsed,dts,documents,allow_observed,instance_uri)
+ schema_sources=_schema_sources(supplied,dts['documents'])
+ schemas=_validate_schema_sources(schema_sources,dts['documents'])
+ relationships,role_references=_read(parsed,dts,supplied,effective=True,negative=True)
+ _endpoint_sources(relationships,dts['concepts'],schemas)
+ effective,resolution=_effective(relationships,negative=True)
+ facts=_records(parsed,dts['concepts'],effective,alternative=True,cross_primary=True,
+                open_cubes=True,calculation_concepts=concepts)
+ return {'profile':'ORIGINAL_DTS_CALCULATION_PARTICIPANT_DIMENSIONS_V1','facts':facts,
+         'calculation_concepts':sorted(concepts),'relationships':relationships,'role_references':role_references,
+         'schema_sources':schema_sources,'effective_relationships':effective,'resolution':resolution}
 
 
 def _typed_member_index(parsed,proof):

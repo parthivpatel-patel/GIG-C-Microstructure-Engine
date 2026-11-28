@@ -8,8 +8,8 @@ type SourceDocument={uri:string;sha256:string};
 type DefaultSource={member:string;role:string;arc_index:number;source_uri:string;source_sha256:string};
 type Binding={aspect_sha256?:string;source_context_sha256s?:string[];parent:string;aspects:{issuer_cik:string;context_sha256?:string;unit_sha256:string;period:{kind:string;start:string|null;end:string};dimensions:Axis[];effective_dimension_values?:Axis[];unit:{numerator:string[];denominator:string[];semantic_sha256:string}};data_points:Record<string,Point>;missing_concepts:string[];calculation:Check;relationship_provenance:unknown[]};
 type PacketSchema='gig.backend.company_calculations.v1'|'gig.backend.company_weighted_calculations.v1'|
- 'gig.backend.company_dimensional_calculations.v1'|'gig.backend.company_dimensional_calculations.v2'|'gig.backend.company_dimensional_calculations.v3'|'gig.backend.company_dimensional_calculations.v4';
-export type CalculationPacket={schema:PacketSchema;weight_profile?:string;dimensional_profile?:string;numeric_profile?:string|null;instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;form_family:string;role:string|null;rounding_mode:string;collection_sha256:string;status:string;reason:string|null;read_only:true;provider_requested:false;complete_statements:false;lineage:null|{issuer_cik:string;collection_sha256:string;as_of:string;cutoff_ns:string;status:string;complete_history:false;sources:{source:{accession:string;source_sha256:string;accepted_at:string;issuer_cik:string;form:string;filed:string;amends_accession:string|null};parsed_sha256:string}[];sha256:string};report:null|{schema:string;weight_profile?:string;dimensional_profile?:string;numeric_profile?:string;definition_role?:string|null;definition_roles?:string[];drs_proof_sha256?:string;definition_sha256?:string;global_default_dimensions?:Record<string,string>;default_provenance?:Record<string,DefaultSource|DefaultSource[]>;definition_documents?:SourceDocument[];profile:string;sha256:string;role:string;rounding_mode:string;status:string;parsed_sha256:string;dts_sha256:string;relationships_sha256:string;source_filing:{accession:string;issuer_cik:string;source_sha256:string;accepted_at:string};bindings:Binding[];fact_provenance:Record<string,{concept:string;context_ref:string;unit_ref:string;declaration_documents:SourceDocument[];aspect_sha256?:string;source_context_sha256?:string;source_unit_sha256?:string;reported_dimensions?:(Axis&{context_element?:string;kind?:string})[];drs_validation?:unknown;implicit_default_dimensions?:Record<string,string>;numeric_type_provenance?:{base_type:string;derivation_path:string[];documents:SourceDocument[]}}>;selected_reported_value:null};sha256:string};
+ 'gig.backend.company_dimensional_calculations.v1'|'gig.backend.company_dimensional_calculations.v2'|'gig.backend.company_dimensional_calculations.v3'|'gig.backend.company_dimensional_calculations.v4'|'gig.backend.company_dimensional_calculations.v5';
+export type CalculationPacket={schema:PacketSchema;weight_profile?:string;dimensional_profile?:string;numeric_profile?:string|null;instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;form_family:string;role:string|null;rounding_mode:string;collection_sha256:string;status:string;reason:string|null;read_only:true;provider_requested:false;complete_statements:false;lineage:null|{issuer_cik:string;collection_sha256:string;as_of:string;cutoff_ns:string;status:string;complete_history:false;sources:{source:{accession:string;source_sha256:string;accepted_at:string;issuer_cik:string;form:string;filed:string;amends_accession:string|null};parsed_sha256:string}[];sha256:string};report:null|{schema:string;participant_scope?:string;weight_profile?:string;dimensional_profile?:string;numeric_profile?:string;definition_role?:string|null;definition_roles?:string[];drs_proof_sha256?:string;definition_sha256?:string;global_default_dimensions?:Record<string,string>;default_provenance?:Record<string,DefaultSource|DefaultSource[]>;definition_documents?:SourceDocument[];profile:string;sha256:string;role:string;rounding_mode:string;status:string;parsed_sha256:string;dts_sha256:string;relationships_sha256:string;source_filing:{accession:string;issuer_cik:string;source_sha256:string;accepted_at:string};bindings:Binding[];fact_provenance:Record<string,{concept:string;context_ref:string;unit_ref:string;declaration_documents:SourceDocument[];aspect_sha256?:string;source_context_sha256?:string;source_unit_sha256?:string;reported_dimensions?:(Axis&{context_element?:string;kind?:string})[];drs_validation?:unknown;implicit_default_dimensions?:Record<string,string>;numeric_type_provenance?:{base_type:string;derivation_path:string[];documents:SourceDocument[]}}>;selected_reported_value:null};sha256:string};
 function fail():never{throw Error('Invalid source-bound calculation report')}const hash=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);const ids=(a:unknown):a is string[]=>Array.isArray(a)&&a.length<=8&&new Set(a).size===a.length&&a.every(hash);
 const DIMENSIONS='INHERITED_POSITIVE_EXPLICIT_HYPERCUBES_V3';
 const EFFECTIVE_ROLE_DIMENSIONS='ORIGINAL_DTS_OPEN_EXPLICIT_V17';
@@ -76,7 +76,8 @@ export async function verifyCalculationPacket(raw:unknown,symbol:string,cik:stri
  const pending:[unknown,number][]=[[raw,0]];let nodes=0;while(pending.length){const [v,d]=pending.pop()!;if(++nodes>40000||d>32)fail();if(typeof v==='string'&&v.length>16384)fail();if(v&&typeof v==='object')for(const x of Object.values(v))pending.push([x,d+1])}
  const p=raw as CalculationPacket;
  const decimalDimensional=p?.schema==='gig.backend.company_dimensional_calculations.v2';
- const effectiveDefaults=p?.schema==='gig.backend.company_dimensional_calculations.v4';
+ const participantScope=p?.schema==='gig.backend.company_dimensional_calculations.v5';
+ const effectiveDefaults=participantScope||p?.schema==='gig.backend.company_dimensional_calculations.v4';
  const effectiveRoles=effectiveDefaults||p?.schema==='gig.backend.company_dimensional_calculations.v3';
  const dimensional=effectiveRoles||decimalDimensional||p?.schema==='gig.backend.company_dimensional_calculations.v1';
  const reweighted=decimalDimensional||effectiveRoles&&p.weight_profile===DECIMAL_WEIGHTS||p?.schema==='gig.backend.company_weighted_calculations.v1';
@@ -90,9 +91,10 @@ export async function verifyCalculationPacket(raw:unknown,symbol:string,cik:stri
  if(dimensional){
   if(r.dimensional_profile!==(effectiveRoles?EFFECTIVE_ROLE_DIMENSIONS:DIMENSIONS)||r.numeric_profile!==(bounded?BOUNDS:undefined)||
      r.weight_profile!==((decimalDimensional||effectiveRoles)&&reweighted?DECIMAL_WEIGHTS:undefined)||
-     r.schema!==(effectiveDefaults?'gig.sec.xbrl.dimensional_calculation_report.v5':effectiveRoles?'gig.sec.xbrl.dimensional_calculation_report.v4':decimalDimensional?'gig.sec.xbrl.dimensional_calculation_report.v3':
+     r.participant_scope!==(participantScope?'ORIGINAL_DTS_CALCULATION_PARTICIPANT_DIMENSIONS_V1':undefined)||
+     r.schema!==(participantScope?'gig.sec.xbrl.dimensional_calculation_report.v6':effectiveDefaults?'gig.sec.xbrl.dimensional_calculation_report.v5':effectiveRoles?'gig.sec.xbrl.dimensional_calculation_report.v4':decimalDimensional?'gig.sec.xbrl.dimensional_calculation_report.v3':
                  bounded?'gig.sec.xbrl.dimensional_calculation_report.v2':'gig.sec.xbrl.dimensional_calculation_report.v1')||
-     r.profile!==(effectiveDefaults?'SOURCE_BOUND_EFFECTIVE_ROLE_DEFAULT_CALCULATIONS_V5':effectiveRoles?'SOURCE_BOUND_EFFECTIVE_ROLE_EXPLICIT_CALCULATIONS_V4':decimalDimensional?'POSITIVE_EXPLICIT_DIMENSIONAL_DECIMAL_WEIGHT_CALCULATIONS_V3':
+     r.profile!==(participantScope?'SOURCE_BOUND_CALCULATION_PARTICIPANT_DIMENSIONS_V6':effectiveDefaults?'SOURCE_BOUND_EFFECTIVE_ROLE_DEFAULT_CALCULATIONS_V5':effectiveRoles?'SOURCE_BOUND_EFFECTIVE_ROLE_EXPLICIT_CALCULATIONS_V4':decimalDimensional?'POSITIVE_EXPLICIT_DIMENSIONAL_DECIMAL_WEIGHT_CALCULATIONS_V3':
                   bounded?'POSITIVE_EXPLICIT_DIMENSIONAL_BOUND_NUMERIC_CALCULATIONS_V2':'POSITIVE_EXPLICIT_DIMENSIONAL_CALCULATIONS_V1'))fail();
  }else if(r.schema!==(reweighted?'gig.sec.xbrl.calculation_report.v2':'gig.sec.xbrl.calculation_report.v1')||
           r.profile!==(reweighted?DECIMAL_WEIGHTS:'SOURCE_BOUND_CALCULATIONS_V1'))fail();
@@ -138,18 +140,22 @@ export async function verifyCalculationPacket(raw:unknown,symbol:string,cik:stri
     if(sourceAxes.size!==reported.size||[...sourceAxes].some(([axis,member])=>reported.get(axis)!==member)||
        Object.keys(implicit).length!==expectedImplicit.length||expectedImplicit.some(([axis,member])=>implicit[axis]!==member))fail();
     if(effectiveRoles){
-     const proof=f.drs_validation as {source_fact_id:string;context_element:string;status:string;global_defaults:Record<string,string>;used_defaults:Record<string,string>;
+     const proof=f.drs_validation as {source_fact_id:string;context_element:string|null;status:string;global_defaults:Record<string,string>;used_defaults:Record<string,string>;
       alternatives:{role:string;valid:boolean;failure_reasons:string[];assignments:{kind:string;context_element:string;hypercube_valid:boolean}[]}[]};
-     if(!proof||proof.source_fact_id!==id||proof.status!=='VALIDATED_RESTRICTED_ALTERNATIVE_CROSS_ROLE_CONTEXT'||
-        !['segment','scenario'].includes(proof.context_element)||!proof.global_defaults||!proof.used_defaults||
+     if(!proof||proof.source_fact_id!==id||!proof.global_defaults||!proof.used_defaults||
         Array.isArray(proof.global_defaults)||Array.isArray(proof.used_defaults)||
         Object.keys(proof.global_defaults).length!==Object.keys(defaults).length||
         Object.entries(defaults).some(([axis,member])=>proof.global_defaults[axis]!==member)||
         Object.keys(proof.used_defaults).length!==expectedImplicit.length||
         expectedImplicit.some(([axis,member])=>proof.used_defaults[axis]!==member)||
-        !Array.isArray(proof.alternatives)||!proof.alternatives.length||proof.alternatives.length>8||
-        !proof.alternatives.some(row=>row.valid===true)||new Set(proof.alternatives.map(row=>row.role)).size!==proof.alternatives.length||
-        f.reported_dimensions.some(dim=>dim.kind!=='explicit'||dim.context_element!==proof.context_element))fail();
+        !Array.isArray(proof.alternatives)||proof.alternatives.length>8||
+        new Set(proof.alternatives.map(row=>row.role)).size!==proof.alternatives.length)fail();
+     if(proof.status==='NO_APPLICABLE_HYPERCUBE_IN_SELECTED_SOURCE'){
+      if(!participantScope||proof.context_element!==null||proof.alternatives.length||f.reported_dimensions.length)fail();
+     }else if(proof.status!=='VALIDATED_RESTRICTED_ALTERNATIVE_CROSS_ROLE_CONTEXT'||
+       proof.context_element===null||!['segment','scenario'].includes(proof.context_element)||
+       !proof.alternatives.some(row=>row.valid===true)||
+       f.reported_dimensions.some(dim=>dim.kind!=='explicit'||dim.context_element!==proof.context_element))fail();
      for(const row of proof.alternatives){
       if(!r.definition_roles?.includes(row.role)||typeof row.valid!=='boolean'||!Array.isArray(row.failure_reasons)||
          !Array.isArray(row.assignments)||!row.assignments.length||row.assignments.length>16||

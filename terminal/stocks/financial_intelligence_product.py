@@ -67,9 +67,9 @@ def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=Non
   from .xbrl_calculation_report import WEIGHTED_PROFILE
   from .xbrl_dimensions import OPEN_CROSS_ROLE_PROFILE
   from .xbrl_dts import discover,discover_inline_set
-  if calculation_profile not in ('exact','decimal-weights','effective-explicit','effective-defaults'):
+  if calculation_profile not in ('exact','decimal-weights','effective-explicit','effective-defaults','effective-participants'):
    raise XBRLError('financial_intelligence_calculation_profile')
-  effective=calculation_profile in ('effective-explicit','effective-defaults')
+  effective=calculation_profile in ('effective-explicit','effective-defaults','effective-participants')
   graphs={};originals={}
   for accession,entry in recipes.items():
    parsed=collection._filings[accession]
@@ -88,7 +88,8 @@ def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=Non
       expected_collection_sha256=expected_collection_sha256,
       dimensional_profile=OPEN_CROSS_ROLE_PROFILE if effective else None,
       weight_profile=WEIGHTED_PROFILE if calculation_profile=='decimal-weights' else None,
-      dts_originals=originals if effective else None,effective_defaults=calculation_profile=='effective-defaults')
+      dts_originals=originals if effective else None,effective_defaults=calculation_profile in ('effective-defaults','effective-participants'),
+      participant_scope=calculation_profile=='effective-participants')
  if action=='inline':
   return company_inline_audit(workspace,symbol,as_of,recipes,form=form,
                              expected_collection_sha256=expected_collection_sha256)

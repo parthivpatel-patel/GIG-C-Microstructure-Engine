@@ -153,6 +153,7 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
     <option value="decimal-weights">Original decimal weights</option>
     <option value="effective-explicit">Effective explicit dimensions without defaults</option>
     <option value="effective-defaults">Effective explicit dimensions with source-backed defaults</option>
+    <option value="effective-participants">Exact calculation participants with applicable dimensions</option>
    </select></label>
    <button disabled={pending!==null}>Analyze calculation relationships</button>
   </form>

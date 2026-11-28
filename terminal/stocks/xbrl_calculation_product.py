@@ -6,7 +6,7 @@ from .xbrl_calculation_report import bind_calculation_report,WEIGHTED_PROFILE
 from .xbrl_instance import digest,canonical,XBRLError
 MAX_OUTPUT=256*1024
 
-def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,form='10-K',rounding_mode='round-to-nearest',expected_collection_sha256=None,dimensional_profile=None,numeric_profile=None,weight_profile=None,dts_originals=None,effective_defaults=False):
+def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,form='10-K',rounding_mode='round-to-nearest',expected_collection_sha256=None,dimensional_profile=None,numeric_profile=None,weight_profile=None,dts_originals=None,effective_defaults=False,participant_scope=False):
  from .xbrl_dimensions import INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE
  from .xbrl_types import BOUNDS_PROFILE
  if weight_profile not in(None,WEIGHTED_PROFILE):
@@ -16,7 +16,8 @@ def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,f
  if numeric_profile is not None and dimensional_profile is None:
   raise XBRLError('calculation_product_numeric_scope')
  effective_roles=dimensional_profile==OPEN_CROSS_ROLE_PROFILE
- if type(effective_defaults)is not bool or effective_defaults and not effective_roles:
+ if (type(effective_defaults)is not bool or type(participant_scope)is not bool
+     or effective_defaults and not effective_roles or participant_scope and not effective_defaults):
   raise XBRLError('calculation_product_effective_default_scope')
  if effective_roles and (type(dts_originals)is not dict or len(dts_originals)>32):
   raise XBRLError('calculation_product_original_document_mapping')
@@ -34,7 +35,9 @@ def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,f
   result.update(schema=('gig.backend.company_dimensional_calculations.v2' if dimensional_profile is not None
                        else 'gig.backend.company_weighted_calculations.v1'),weight_profile=weight_profile)
  if effective_roles:
-  result['schema']='gig.backend.company_dimensional_calculations.v4' if effective_defaults else 'gig.backend.company_dimensional_calculations.v3'
+  result['schema']=('gig.backend.company_dimensional_calculations.v5' if participant_scope else
+                    'gig.backend.company_dimensional_calculations.v4' if effective_defaults else
+                    'gig.backend.company_dimensional_calculations.v3')
  source=view['source_filing']
  if view['status']=='AMBIGUOUS':result['reason']='AMBIGUOUS_LATEST_FILING'
  elif source is not None and collection is not None:
@@ -57,7 +60,7 @@ def company_calculation_contract(workspace,symbol,as_of,dts_graphs,*,role=None,f
      original={'original_documents':original['documents'],'instance_uri':original['instance_uri'],
                'allow_observed':collection.allow_observed}
     report=bind_dimensional_calculation_report(parsed,dts,role=role,rounding_mode=rounding_mode,
-        dimensional_profile=dimensional_profile,numeric_profile=numeric_profile,weight_profile=weight_profile,effective_defaults=effective_defaults,**original)
+        dimensional_profile=dimensional_profile,numeric_profile=numeric_profile,weight_profile=weight_profile,effective_defaults=effective_defaults,participant_scope=participant_scope,**original)
    result.update(status=report['status'],reason=report['reason'],role=report['role'],report=report)
  result['sha256']=digest(result)
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('calculation_product_output_budget')
