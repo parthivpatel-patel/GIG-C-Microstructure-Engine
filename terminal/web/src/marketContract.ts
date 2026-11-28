@@ -33,7 +33,7 @@ export function validateMarketState(raw:unknown):Feed{
       analysis.origin!==quote.origin)throw Error('Native analytics quote receipt disagreement');
    if(analysis.status==='AVAILABLE'){
     if(analysis.engine!=='native_C++20_AggregateDepth'||analysis.level!=='L1_SINGLE_VENUE_ONLY'||!object(analysis.metrics)||
-       Object.keys(analysis.metrics).sort().join(',')!=='depth_imbalance,microprice,midpoint,spread'||
+       Object.keys(analysis.metrics).sort().join(',')!=='ask_depth,bid_depth,depth_imbalance,microprice,midpoint,spread'||
        Object.values(analysis.metrics).some(f=>f!==null&&(!object(f)||typeof f.numerator!=='string'||
        !/^-?(0|[1-9][0-9]{0,38})$/.test(f.numerator)||typeof f.denominator!=='string'||!/^[1-9][0-9]{0,38}$/.test(f.denominator))))throw Error('Invalid exact native quote metrics');
    }else if(analysis.status!=='UNAVAILABLE'||typeof analysis.reason!=='string'||analysis.reason.length>160){

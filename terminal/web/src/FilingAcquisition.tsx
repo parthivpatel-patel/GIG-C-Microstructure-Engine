@@ -112,7 +112,7 @@ export function FilingAcquisition({symbol,cik}:{symbol:string;cik:string|null}){
    <label>Earlier accession for an amendment (optional)<input disabled={busy} value={amends} maxLength={20} onChange={e=>setAmends(e.target.value)}/></label>
    <label>Original inline document manifest (optional)<input type="file" accept="application/json,.json" disabled={busy}
     onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform('')}}/></label>
-   {manifest&&<label><select disabled={busy||!manifest} value={transform} onChange={event=>setTransform(event.target.value)}>
+   {manifest&&<label>Inline transformation profile<select disabled={busy} value={transform} onChange={event=>setTransform(event.target.value)}>
       <option value="">Legacy inline transformations</option>
       <option value="REGISTRY_2015_NUMERIC_V2">Registry 3 numeric subset</option>
       <option value="REGISTRY_2015_2022_SCALAR_V3">Registry 3–5 decimal, fixed-value and date subset</option>
