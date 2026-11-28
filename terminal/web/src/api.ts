@@ -48,14 +48,20 @@ export async function readStatements(symbol:string,statement:string,period:strin
  if(!/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?$/.test(symbol)||!['income','balance','cash'].includes(statement)||!['annual','quarter','ytd','all'].includes(period))throw Error('Invalid statements query');
  return await readBoundedFinancial('/api/v2/companies/'+encodeURIComponent(symbol)+'/statements?statement='+statement+'&period='+period,signal);
 }
-async function readBoundedFinancial(path:string,signal:AbortSignal,parse?:(text:string)=>unknown):Promise<unknown>{
+async function readBoundedFinancial(path:string,signal:AbortSignal,parse?:(text:string)=>unknown,conflict?:()=>Error):Promise<unknown>{
  const c=new AbortController(),cancel=()=>c.abort();signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)c.abort();const timer=setTimeout(cancel,10000);
- try{return await decoded(await fetch(path,{signal:c.signal}),c.signal,parse)}finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
+ try{
+  const response=await fetch(path,{signal:c.signal});
+  if(response.status===409&&conflict){void response.body?.cancel().catch(()=>{});throw conflict()}
+  return await decoded(response,c.signal,parse);
+ }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
 }
 
-export async function readSecurities(query:string,offset:number,signal:AbortSignal,filters:Record<string,string>={}):Promise<unknown>{
- if(Object.entries(filters).some(([k,v])=>!['exchange','security_type','listing_status'].includes(k)||typeof v!=='string'||v.length>64)||query.length>80||!Number.isInteger(offset)||offset<0||offset>150000)throw Error('Invalid directory page');
- return await readBoundedFinancial('/api/v2/securities?q='+encodeURIComponent(query)+'&offset='+offset+'&limit=20&'+new URLSearchParams(filters).toString(),signal);
+export class DirectoryPageChanged extends Error {}
+export async function readSecurities(query:string,offset:number,signal:AbortSignal,filters:Record<string,string>={},revision?:string):Promise<unknown>{
+ if(Object.entries(filters).some(([k,v])=>!['exchange','security_type','listing_status'].includes(k)||typeof v!=='string'||v.length>64)||query.length>80||!Number.isInteger(offset)||offset<0||offset>150000||revision!==undefined&&!/^[a-f0-9]{64}$/.test(revision))throw Error('Invalid directory page');
+ const params=new URLSearchParams({q:query,offset:String(offset),limit:'20',...filters,...(revision?{revision}:{})});
+ return await readBoundedFinancial('/api/v2/securities?'+params,signal,undefined,()=>new DirectoryPageChanged('Listing source changed'));
 }
 export async function readDirectoryStatus(signal:AbortSignal):Promise<unknown>{return await readBoundedFinancial('/api/v2/securities/status',signal)}
 export async function readCompanyAvailability(symbol:string,signal:AbortSignal):Promise<unknown>{if(!/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?$/.test(symbol))throw Error('Invalid issuer');return await readBoundedFinancial('/api/v2/companies/'+encodeURIComponent(symbol)+'/availability',signal)}

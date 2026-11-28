@@ -485,13 +485,19 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     @route('/api/v2/securities',methods=['GET'])
     @json_endpoint
     async def securities(request):
+        from terminal.stocks.discovery import search,DirectoryRevisionChanged
         q=request.query_params
         try:
-            if set(q)-{'q','offset','limit','exchange','security_type','listing_status'} or len(q.multi_items())!=len(q):raise ValueError('directory_query')
-            offset=q.get('offset','0');limit=q.get('limit','20')
-            if not re.fullmatch(r'[0-9]{1,6}',offset) or not re.fullmatch(r'[0-9]{1,3}',limit):raise ValueError('directory_query')
-            from terminal.stocks.discovery import search
-            return search(stocks,q.get('q',''),int(offset),int(limit),{k:q[k] for k in ('exchange','security_type','listing_status') if k in q})
+            if set(q)-{'q','offset','limit','exchange','security_type','listing_status','revision'} or len(q.multi_items())!=len(q):
+                raise ValueError('directory_query')
+            offset=q.get('offset','0');limit=q.get('limit','20');revision=q.get('revision')
+            if (not re.fullmatch(r'[0-9]{1,6}',offset) or not re.fullmatch(r'[0-9]{1,3}',limit)
+                    or revision is not None and not re.fullmatch('[a-f0-9]{64}',revision)):
+                raise ValueError('directory_query')
+            filters={k:q[k] for k in ('exchange','security_type','listing_status') if k in q}
+            return search(stocks,q.get('q',''),int(offset),int(limit),filters,expected_revision=revision)
+        except DirectoryRevisionChanged:
+            return error('DIRECTORY_REVISION_CHANGED','Listing sources changed; restart from the first results page',409)
         except ValueError:return error('DIRECTORY_QUERY','bounded ticker/name prefix,offset and limit required',422)
 
     @route('/api/v2/securities/status',methods=['GET'])

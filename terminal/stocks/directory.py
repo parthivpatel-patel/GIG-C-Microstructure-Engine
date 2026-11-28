@@ -179,6 +179,8 @@ class DirectoryService:
   catalog=self.workspace.catalog
   if self.workspace._catalog is not catalog and self.workspace._catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE':
    state={'status':'PERMISSION_SCOPE_CHANGED','last_error':None,'accepted_count':0,'last_success':None}
+  elif self.state.get('reconciliation') and catalog.source.get('authority') not in ('OFFICIAL_DIRECTORY_RESPONSE','AUTHORED_DIRECTORY_FIXTURE'):
+   state={k:v for k,v in self.state.items() if k!='reconciliation'}
   else:state=self.state
   return {**state,'approved':self.approved(),'source':catalog.source,'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':self.workspace.issuer_source,'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
  async def run(self):
