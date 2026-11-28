@@ -272,7 +272,7 @@ class JointRecordedSession:
    'flow':{'trades':frame['trades']if frame else[],'classification':'provider_reported_side_not_inferred_cancellations',
           'display_limit':16 if self.manifest['schema']==JOINT_DEPTH_SCHEMA else 256},
    'feed':{'state':'ERROR'if expired else'HISTORICAL_REPLAY'if native else'SYNCHRONIZING',
-    'reason':unavailableif expired else'Exact raw joint-session prefix;not live or complete L3',
+    'reason':unavailable if expired else'Exact raw joint-session prefix;not live or complete L3',
     'real_time':False,'stale':False,'capture_complete':not expired,
     'depth':10,'native_depth_counts':native.get('level_counts',{k:len(native[k])for k in('bids','asks')})if native else{'bids':0,'asks':0},'market_session_complete':False,'sequence_complete':False},
    'provenance':{'category':origin if native else'UNAVAILABLE','recording_origin':origin,'dataset':self.identity,
