@@ -26,6 +26,12 @@ for number,name in enumerate(('January','February','March','April','May','June',
 MONTH_NAME='(?:'+'|'.join(MONTHS)+')'
 DATE_SEPARATOR=r'[ ./,\- ]+'
 DAY=r'([0-9]{1,2})(?:st|nd|rd|th|ST|ND|RD|TH)?'
+PARTIAL_DATES={
+ 'date-month-day':'md','date-day-month':'dm',
+ 'date-monthname-day-en':'Md','date-day-monthname-en':'dM',
+ 'date-month-year':'my','date-year-month':'ym',
+ 'date-monthname-year-en':'My','date-year-monthname-en':'yM',
+}
 
 ZERO_DASHES=frozenset('-\u058a\u05be\u2010\u2011\u2012\u2013\u2014\u2015\ufe58\ufe63\uff0d')
 PASSIVE={'span','div','p','b','i','strong','em','small','sup','sub','br','table','thead','tbody','tfoot','tr','td','th','ul','ol','li','a'}
@@ -49,7 +55,7 @@ def _registry_numeric(text,format_name):
  return value.replace('.','').replace(',','.')if local=='numcommadecimal'else value.replace(',','')
 
 # XBRL International, Transformation Registries 3, 4 and 5, sections 3 and 4.
-# Bounded date subset: four-digit years, ASCII digits and English month names.
+# Bounded date subset: four-digit years where present, ASCII digits and English month names.
 def _registry_name(format_name):
  namespace,separator,local=format_name.partition('}')
  if not separator or not namespace.startswith('{'):
@@ -76,6 +82,18 @@ def _nonnumeric(text,format_name,profile):
  value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
  if len(value)>128:raise XBRLError('inline_set_transform_lexical_subset')
  year=r'([0-9]{4})';short=r'([0-9]{1,2})'
+ if namespace in MODERN_REGISTRIES and local in PARTIAL_DATES:
+  order=PARTIAL_DATES[local]
+  fields={'y':year,'m':short,'d':DAY if 'M'in order else short,'M':'('+MONTH_NAME+')'}
+  match=re.fullmatch(DATE_SEPARATOR.join(fields[part]for part in order),value)
+  if match is None:raise XBRLError('inline_set_transform_lexical_subset')
+  components=dict(zip(order,match.groups()))
+  month=MONTHS[components['M']] if 'M'in components else int(components['m'])
+  try:
+   if 'y'in components:return date(int(components['y']),month,1).isoformat()[:7]
+   # Leap-year validation permits recurring February 29 without assigning a year.
+   return '--'+date(2000,month,int(components['d'])).isoformat()[5:]
+  except ValueError:raise XBRLError('inline_set_transform_lexical_subset')from None
  day=month=None
  if local in (month_first,day_first):
   fields=('('+MONTH_NAME+')',DAY,year) if local==month_first else (DAY,'('+MONTH_NAME+')',year)

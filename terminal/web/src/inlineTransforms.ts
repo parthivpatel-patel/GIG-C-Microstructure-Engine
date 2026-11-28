@@ -18,6 +18,10 @@ const monthName='('+[...months.keys()].join('|')+')';
 const separator='[ ./,\\-\u00a0]+';
 const spaces=(text:string)=>text.replace(/[ \t\r\n]+/g,' ').replace(/^ | $/g,'');
 const year='([0-9]{4})',short='([0-9]{1,2})',day=short+'(?:st|nd|rd|th|ST|ND|RD|TH)?';
+const partialDates=new Map([
+ ['date-month-day','md'],['date-day-month','dm'],['date-monthname-day-en','Md'],['date-day-monthname-en','dM'],
+ ['date-month-year','my'],['date-year-month','ym'],['date-monthname-year-en','My'],['date-year-monthname-en','yM'],
+]);
 
 function rejected():never{throw Error('Invalid retained inline transformation')}
 function transformDate(text:string,name:string,legacy:boolean):string{
@@ -26,6 +30,24 @@ function transformDate(text:string,name:string,legacy:boolean):string{
  const numeric:Record<string,string>=legacy?{datemonthdayyear:'mdy',datedaymonthyear:'dmy'}:
   {'date-month-day-year':'mdy','date-day-month-year':'dmy','date-year-month-day':'ymd'};
  if(text.length>128)rejected();
+ const partial=legacy?undefined:partialDates.get(name);
+ if(partial){
+  const fields:Record<string,string>={y:year,m:short,d:partial.includes('M')?day:short,M:monthName};
+  const match=new RegExp('^'+[...partial].map(part=>fields[part]).join(separator)+'$').exec(text);
+  if(!match)rejected();
+  const components=new Map([...partial].map((part,index)=>[part,match[index+1]]));
+  const month=components.has('M')?months.get(components.get('M')!)??0:Number(components.get('m'));
+  if(month<1||month>12)rejected();
+  const mm=String(month).padStart(2,'0');
+  if(components.has('y')){
+   const yyyy=components.get('y')!;
+   if(yyyy==='0000')rejected();
+   return yyyy+'-'+mm;
+  }
+  const day=Number(components.get('d')),lastDay=[31,29,31,30,31,30,31,31,30,31,30,31][month-1];
+  if(day<1||day>lastDay)rejected();
+  return '--'+mm+'-'+String(day).padStart(2,'0');
+ }
  let numericYear:number,numericMonth:number,numericDay:number;
  if(name===monthFirst||name===dayFirst){
   const parts=name===monthFirst?[monthName,day,year]:[day,monthName,year];
