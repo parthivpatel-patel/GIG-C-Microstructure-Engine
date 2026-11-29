@@ -40,7 +40,7 @@ function JsonView({ value, label }: {
 }) { const [open, setOpen] = useState(false); return <details className="json-view" onToggle={e => setOpen(e.currentTarget.open)}><summary>{label}</summary>{open && <pre>{pretty(value)}</pre>}</details>; }
 function download(value: unknown, name: string) { const a = document.createElement('a'), url = URL.createObjectURL(new Blob([pretty(value)], { type: 'application/json' })); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); }
 export default function App() {
-    const [section, setSection] = useState<typeof sections[number]>('Command Center'), [state, setState] = useState<TerminalState | null>(null), [history, setHistory] = useState<TerminalState[]>([]), [transport, setTransport] = useState('CONNECTING'), [error, setError] = useState(''), [busy, setBusy] = useState(false), [catalog, setCatalog] = useState<unknown>(null), [health, setHealth] = useState<unknown>(null), [simulation, setSimulation] = useState<unknown>(null), [algorithm, setAlgorithm] = useState('TWAP'), [simulationSide, setSimulationSide] = useState('buy'), [simulationLiquidity, setSimulationLiquidity] = useState(''), [quantity, setQuantity] = useState('100'), [slices, setSlices] = useState(5), [fallback, setFallback] = useState(false), [diagnostic, setDiagnostic] = useState<unknown>(null), [instrument, setInstrument] = useState('BTC/USD'), [provider, setProvider] = useState('kraken'), [visualPaused, setVisualPaused] = useState(false), [sessions, setSessions] = useState<{
+    const [section, setSection] = useState<typeof sections[number]>('Command Center'), [sourceState, setState] = useState<TerminalState | null>(null), [snapshots, setHistory] = useState<TerminalState[]>([]), [transport, setTransport] = useState('CONNECTING'), [error, setError] = useState(''), [busy, setBusy] = useState(false), [catalog, setCatalog] = useState<unknown>(null), [health, setHealth] = useState<unknown>(null), [simulation, setSimulation] = useState<unknown>(null), [algorithm, setAlgorithm] = useState('TWAP'), [simulationSide, setSimulationSide] = useState('buy'), [simulationLiquidity, setSimulationLiquidity] = useState(''), [quantity, setQuantity] = useState('100'), [slices, setSlices] = useState(5), [fallback, setFallback] = useState(false), [diagnostic, setDiagnostic] = useState<unknown>(null), [instrument, setInstrument] = useState('BTC/USD'), [provider, setProvider] = useState('kraken'), [visualPaused, setVisualPaused] = useState(false), [sessions, setSessions] = useState<{
         identity: string;
         origin: string;
         status: string;
@@ -89,6 +89,7 @@ export default function App() {
     }
     catch { } }, [theme]);
     const lastKey=useRef(''),clock=useRef(0),visualPausedRef=useRef(false);
+    const [observedCurrent,setObservedCurrent]=useState(false);
     const publication=useRef(0),pendingSnapshot=useRef<AbortController|null>(null);
     const scope=(next:TerminalState)=>JSON.stringify([
         next.mode,next.origin,next.provider,next.instrument,next.feed_type,
@@ -108,7 +109,8 @@ export default function App() {
                 return !reset&&visualPausedRef.current?old:[...(reset?[]:old),incoming].slice(-96);
             });
         }
-        clock.current=Date.now();
+        clock.current=performance.now();
+        setObservedCurrent(true);
     },[]);
     const refreshSnapshot=useCallback(async()=>{
         pendingSnapshot.current?.abort();
@@ -149,7 +151,11 @@ export default function App() {
                 retry = setTimeout(() => void connect(), Math.min(1000 * 2 ** attempt++, 15000));
             }
             return;
-        } socket.onopen = () => { attempt = 0; setTransport('CONNECTED'); setError(''); }; socket.onmessage = e => { try {
+        }
+        const currentSocket=socket;
+        const active=()=>!closed&&socket===currentSocket;
+        currentSocket.onopen = () => { if(active()){attempt = 0;setTransport('CONNECTED');setError('')} };
+        currentSocket.onmessage = e => { if(!active())return;try {
             if (typeof e.data !== 'string' || e.data.length > 2 * 1024 * 1024)
                 throw new Error('Streaming message exceeds budget');
             const body = parseTerminalStateJson(e.data);
@@ -159,13 +165,19 @@ export default function App() {
         catch (err) {
             setError(String((err as Error).message));
             setTransport('ERROR');
-            socket?.close(1008);
-        } }; socket.onerror = () => setTransport('DISCONNECTED'); socket.onclose = () => { if (!closed) {
+            setObservedCurrent(false);
+            currentSocket.close(1008);
+        } };
+        currentSocket.onerror = () => {if(active()){setObservedCurrent(false);setTransport('DISCONNECTED')}};
+        currentSocket.onclose = () => { if(active()){
+            setObservedCurrent(false);
             setTransport('DISCONNECTED');
+            void refresh();
             retry = setTimeout(connect, Math.min(1000 * 2 ** attempt++, 15000));
         } }; };
         connect();
-        const poll = setInterval(() => { if (!closed && Date.now() - clock.current > 5000) {
+        const poll = setInterval(() => { if (!closed && performance.now() - clock.current >= 5000) {
+            setObservedCurrent(false);
             setTransport('STALE');
             void refresh();
         } }, 5000);
@@ -258,6 +270,16 @@ export default function App() {
     } };
     const [navCollapsed, setNavCollapsed] = useState(false);
     const [executionView,setExecutionView]=useState('Native simulator'),[researchView,setResearchView]=useState('Model scenarios');
+    const observed=sourceState&&['LIVE_OBSERVED','LIVE_DELAYED','HISTORICAL_OBSERVED'].includes(sourceState.origin);
+    const state:TerminalState|null=sourceState&&observed&&!observedCurrent?{
+        ...sourceState,origin:'UNAVAILABLE',book:{bids:[],asks:[]},
+        metrics:{spread:null,midprice:null,microprice:null,imbalance:null},
+        source_timestamp_ns:null,received_at_ns:null,playing:false,
+        feed:{state:'STALE',reason:'Awaiting a current backend receipt for observed data'},
+        provenance:{category:'UNAVAILABLE',dataset:sourceState.provenance.dataset},
+        flow:undefined,last_event:undefined,research:undefined,research_metrics:undefined,
+    }:sourceState;
+    const history=observed&&!observedCurrent?[]:snapshots;
     const metrics = state?.metrics, scale = state?.price_scale || '100', live = state?.mode === 'LIVE', hasData = !!state && (state.book.bids.length + state.book.asks.length > 0), bookTitle = state?.feed_type === 'L2_AGGREGATE' ? 'Aggregate L2 depth' : 'Native L3 → displayed depth';
     return <div className={"terminal-shell atlas-shell gig-workstation" + (navCollapsed ? " atlas-nav-collapsed" : "")}><dialog ref={help} className="atlas-dialog" aria-labelledby="atlas-help-title"><h2 id="atlas-help-title">Research with explicit evidence</h2><p>Stock Intelligence separates reported financial facts, cached source responses and theoretical models. Missing values remain unavailable. Synthetic replay and simulated fills are labelled; they do not establish observed-market accuracy.</p><p>Keep your Codespaces port private. Provider configuration does not grant data rights. No live order submission is supported.</p><form method="dialog"><button>Close help</button></form></dialog><a className="atlas-skip" href="#workspace-main">Skip to workspace</a>
   <Navigation selected={section} onSelect={chooseWorkspace}/>
