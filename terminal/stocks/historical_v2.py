@@ -108,10 +108,11 @@ def validate_plan(method,url,body=None):
 
 
 class HistoricalClient:
-    def __init__(self,transport=None,*,permission=HistoricalPermission(),clock=time.time,monotonic=time.monotonic,sleep=asyncio.sleep,identity=None,schedule=None,clock_ns=None,random_source=random.random,permission_source=None):
+    def __init__(self,transport=None,*,permission=HistoricalPermission(),clock=time.time,monotonic=time.monotonic,sleep=asyncio.sleep,identity=None,schedule=None,clock_ns=None,random_source=random.random,permission_source=None,grant_source=None):
         if transport is not None and type(transport) not in (FixtureWire,HTTPWire):raise WireError('history_transport_boundary')
         self.transport,self.permission=transport,permission
         self.permission_source=permission_source
+        self.grant_source=grant_source
         self.clock,self.monotonic,self.sleep=clock,monotonic,sleep
         self.random_source=random_source
         self.now_ns=clock_ns or (time.time_ns if clock is time.time else lambda:int(Decimal(str(clock()))*10**9))
@@ -119,6 +120,7 @@ class HistoricalClient:
         self.schedule=schedule or SessionSchedule()
         self.lock=asyncio.Lock();self.cache=OrderedDict();self.backfill_cursors=OrderedDict();self.last_request=None;self.failures=0
         self._cache_permission=permission;self._cache_transport=transport
+        self._cache_grant=None
     def _current_permission(self):
         return self.permission if self.permission_source is None else self.permission_source()
 
@@ -127,6 +129,13 @@ class HistoricalClient:
             self.prune()
             raise WireError('history_source_configuration_changed')
         self.permission.require(feed)
+
+    def _grant(self):
+        if self.grant_source is None or type(self.transport)is not HTTPWire:return None
+        try:grant=self.grant_source()
+        except ValueError:raise WireError('history_source_configuration_changed') from None
+        if type(grant)is not bytes or len(grant)!=32:raise WireError('history_source_configuration_changed')
+        return grant
 
     def readiness(self):
         self.prune()
@@ -141,6 +150,14 @@ class HistoricalClient:
             self.cache.clear()
             self.backfill_cursors.clear()
             self._cache_permission,self._cache_transport=permission,self.transport
+            self._cache_grant=None
+        if self.cache or self.backfill_cursors:
+            try:matches=self._grant()==self._cache_grant
+            except WireError:matches=False
+            if not matches:
+                self.cache.clear()
+                self.backfill_cursors.clear()
+                self._cache_grant=None
         now=self.monotonic()
         for key,(accepted,_) in list(self.cache.items()):
             if not 0<=now-accepted<60:del self.cache[key]
@@ -159,13 +176,15 @@ class HistoricalClient:
         for _,v in self.cache.values():
             if v['canonical_sha256']==identity:
                 self._require(v['feed'])
+                if self._grant()!=self._cache_grant:raise WireError('history_source_configuration_changed')
                 return json.loads(canonical(v))
         raise WireError('history_accepted_revision_unavailable_or_expired')
-    async def _fetch(self,url,query,transport,permission,*,source_scope=None):
+    async def _fetch(self,url,query,transport,permission,*,source_scope=None,grant=None):
         def require_current():
             if self.transport is not transport or self.permission!=permission:
                 raise WireError('history_source_configuration_changed')
             self._require(query['feed'])
+            if self._grant()!=grant:raise WireError('history_source_configuration_changed')
             if source_scope is not None:source_scope()
         for attempt in range(3):
             now=self.monotonic()
@@ -205,6 +224,10 @@ class HistoricalClient:
             raise WireError('iex_backfill_continuation_query')
         if self.lock.locked():raise WireError('history_busy')
         self.prune();key=hashlib.sha256(canonical(q)).hexdigest()
+        grant=self._grant()
+        if self._cache_grant!=grant:
+            self.cache.clear()
+            self.backfill_cursors.clear()
         if scope is None and key in self.cache:
             return {**json.loads(canonical(self.cache[key][1])),'cache_status':'ACCEPTED_MEMORY_REFERENCE'},None
         async with self.lock:
@@ -213,7 +236,7 @@ class HistoricalClient:
                 cursor_key=(scope,after_revision)
                 saved=self.backfill_cursors.get(cursor_key) if after_revision is not None else None
                 if after_revision is not None and (saved is None or saved['query_sha256']!=key or
-                    saved['permission']!=permission or saved['transport'] is not transport):
+                    saved['permission']!=permission or saved['transport'] is not transport or self._cache_grant!=grant):
                     raise WireError('iex_backfill_continuation_unavailable')
                 records=[];receipts=[];duplicates=0
                 seen_tokens=set(saved['seen_tokens']) if saved else set()
@@ -232,7 +255,7 @@ class HistoricalClient:
                     if q['kind']=='bars':params.update(timeframe=q['timeframe'],adjustment=q['adjustment'])
                     if token:params['page_token']=token
                     url=BASE+q['kind']+'?'+urlencode(params);validate_plan('GET',url)
-                    payload,digest=await self._fetch(url,q,transport,permission,source_scope=source_scope)
+                    payload,digest=await self._fetch(url,q,transport,permission,source_scope=source_scope,grant=grant)
                     if type(payload)is not dict or type(payload.get(q['kind']))is not dict or set(payload[q['kind']])-{q['symbol']} or type(payload[q['kind']].get(q['symbol'],[]))is not list or len(payload[q['kind']].get(q['symbol'],[]))>64:raise WireError('history_page_identity_or_budget')
                     rows=payload[q['kind']].get(q['symbol'],[])
                     for raw in rows:
@@ -265,12 +288,16 @@ class HistoricalClient:
                 result['canonical_sha256']=hashlib.sha256(canonical(result)).hexdigest()
                 if len(canonical(result))>512*1024:raise WireError('history_result_budget')
                 materialized=json.loads(canonical(result))
+                self._require(q['feed'])
+                if self.transport is not transport or self._grant()!=grant:
+                    raise WireError('history_source_configuration_changed')
+                if source_scope is not None:source_scope()
+                self._cache_grant=grant
                 continuation=None
                 if scope is None:
                     self.cache[key]=(self.monotonic(),result)
                     while len(self.cache)>16:self.cache.popitem(last=False)
                 else:
-                    if source_scope is not None:source_scope()
                     count=consumed+len(receipts)
                     if after_revision is not None:self.backfill_cursors.pop(cursor_key,None)
                     if result['has_more'] and count<MAX_BACKFILL_PAGES:
