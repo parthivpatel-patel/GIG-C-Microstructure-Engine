@@ -72,16 +72,42 @@ function transformDate(text:string,name:string,legacy:boolean):string{
  return [String(numericYear).padStart(4,'0'),String(numericMonth).padStart(2,'0'),String(numericDay).padStart(2,'0')].join('-');
 }
 
-function numericInput(text:string,name:string,legacy:boolean):string{
- if(!legacy){
+function normalizedUnsignedDecimal(whole:string,fraction:string):string{
+ const major=whole.replace(/^0+/,'')||'0',minor=fraction.replace(/0+$/,'');
+ return major+(minor?'.'+minor:'');
+}
+
+function unitDecimal(text:string,apostrophes:boolean):string{
+ if(Array.from(text).length>256)rejected();
+ const pattern=apostrophes?
+  /^([0-9０-９.,，'`´’′＇]+)[^0-9０-９.,，'`´’′＇][^0-9０-９]*([0-9０-９]{1,2})[^0-9０-９]*$/u:
+  /^([0-9０-９.,，]+)[^0-9０-９.,，][^0-9０-９]*([0-9０-９]{1,2})[^0-9０-９]*$/u;
+ const match=pattern.exec(text);
+ if(!match||match[0]!==text)rejected();
+ const digits=(part:string)=>part.replace(/[０-９]/g,character=>String(character.charCodeAt(0)-0xff10));
+ const whole=digits(match[1]).replace(/[^0-9]/g,'');
+ if(!whole)rejected();
+ return normalizedUnsignedDecimal(whole,digits(match[2]).padStart(2,'0'));
+}
+
+function numericInput(text:string,name:string,version:string):string{
+ if(version!=='2015-02-26'){
   if(name==='fixed-zero')return '0';
+  const apostrophes=name.endsWith('-apos');
+  if(apostrophes){
+   if(version!=='2022-02-16')rejected();
+   name=name.slice(0,-5);
+  }
+  if(name==='num-unit-decimal')return unitDecimal(text,apostrophes);
   if(name!=='num-dot-decimal'&&name!=='num-comma-decimal')rejected();
   const comma=name==='num-comma-decimal',point=comma?',':'.';
   const fields=text.split(point);
   if(fields.length>2)rejected();
-  const whole=fields[0].replace(comma?/[. \u00a0]/g:/[, \u00a0]/g,'');
+  const integer=fields[0].replace(comma?/[. \u00a0]/g:/[, \u00a0]/g,'');
+  const whole=apostrophes?integer.replace(/['`´’′]/g,''):integer;
   const fraction=fields[1]?.replace(/[ \u00a0]/g,'');
-  if(!/^[0-9]*$/.test(whole)||fraction!==undefined&&!/^[0-9]+$/.test(fraction)||!whole&&!fraction)rejected();
+  if(/[^0-9]/.test(whole)||fraction!==undefined&&(!fraction||/[^0-9]/.test(fraction))||!whole&&!fraction)rejected();
+  if(apostrophes)return normalizedUnsignedDecimal(whole,fraction??'');
   return (whole||'0')+(fraction===undefined?'':'.'+fraction);
  }
  if(name==='zerodash'){
@@ -127,7 +153,7 @@ export function inlineTraceValue(trace:InlineTraceValue,nil:boolean,hasUnit:bool
  const version=format.slice(prefix.length+1,end),name=format.slice(end+1);
  const legacy=version==='2015-02-26';
  if(!legacy&&version!=='2020-02-12'&&version!=='2022-02-16')rejected();
- if(numeric)return applyScale(numericInput(spaces(text),name,legacy),scale,sign);
+ if(numeric)return applyScale(numericInput(spaces(text),name,version),scale,sign);
  switch(name){
   case 'booleantrue':if(legacy)return 'true';break;
   case 'booleanfalse':if(legacy)return 'false';break;

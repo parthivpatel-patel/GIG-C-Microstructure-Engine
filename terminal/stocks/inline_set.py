@@ -115,20 +115,51 @@ def _nonnumeric(text,format_name,profile):
  except ValueError:raise XBRLError('inline_set_transform_lexical_subset')from None
 
 
+APOSTROPHES="'`´’′"
+WIDE_DECIMAL_DIGITS=str.maketrans('０１２３４５６７８９','0123456789')
+
+
+def _normalized_unsigned_decimal(whole,fraction):
+ whole=whole.lstrip('0') or '0'
+ fraction=fraction.rstrip('0')
+ return whole+('.'+fraction if fraction else '')
+
+
+def _unit_decimal(text,apostrophes):
+ # Registry 4/5 §4.1. Separate major and minor denominations remain lexical;
+ # the reported monetary unit still comes from the fact's xbrli:unit.
+ digits='0-9０-９'
+ punctuation=re.escape('.,，'+(APOSTROPHES+'＇' if apostrophes else ''))
+ match=re.fullmatch(f'([{digits}{punctuation}]+)[^{digits}{punctuation}][^{digits}]*([{digits}]{{1,2}})[^{digits}]*',text)
+ if not match:raise XBRLError('inline_set_transform_lexical_subset')
+ whole=re.sub('[^0-9]','',match[1].translate(WIDE_DECIMAL_DIGITS))
+ if not whole:raise XBRLError('inline_set_transform_lexical_subset')
+ minor=match[2].translate(WIDE_DECIMAL_DIGITS).zfill(2)
+ return _normalized_unsigned_decimal(whole,minor)
+
+
 def _scalar_numeric(text,format_name):
  namespace,local=_registry_name(format_name)
  if namespace==TRANSFORMS:return _registry_numeric(text,format_name)
  if namespace not in MODERN_REGISTRIES:raise XBRLError('inline_set_transform_unsupported')
  if local=='fixed-zero':return '0'
- if local not in ('num-dot-decimal','num-comma-decimal'):raise XBRLError('inline_set_transform_unsupported')
+ apostrophes=local.endswith('-apos')
+ if apostrophes and namespace!=MODERN_REGISTRIES[1]:raise XBRLError('inline_set_transform_unsupported')
+ name=local.removesuffix('-apos')
  value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
- point=',' if local=='num-comma-decimal' else '.'
+ if name=='num-unit-decimal':
+  if len(value)>256:raise XBRLError('inline_set_transform_lexical_subset')
+  return _unit_decimal(value,apostrophes)
+ if name not in ('num-dot-decimal','num-comma-decimal'):raise XBRLError('inline_set_transform_unsupported')
+ point=',' if name=='num-comma-decimal' else '.'
  grouping='.' if point==',' else ','
  integer,separator,fraction=value.partition(point)
  whole=integer.replace(grouping,'').replace(' ','').replace('\u00a0','')
+ if apostrophes:whole=whole.translate(str.maketrans('','',APOSTROPHES))
  decimal=fraction.replace(' ','').replace('\u00a0','')
  if not re.fullmatch('[0-9]*',whole) or separator and not re.fullmatch('[0-9]+',decimal) or not (whole or decimal):
   raise XBRLError('inline_set_transform_lexical_subset')
+ if apostrophes:return _normalized_unsigned_decimal(whole,decimal)
  return (whole or '0')+('.'+decimal if separator else '')
 
 
