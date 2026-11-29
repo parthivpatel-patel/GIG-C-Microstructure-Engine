@@ -310,6 +310,12 @@ class AggregateDepth:
     def state(self):
         return _checked(self._owner.state())
 
+    def project(self,depth):
+        """Return the first depth levels with exact metrics over the full book."""
+        if type(depth)is not int or not 1<=depth<=self._max_levels:
+            raise SchemaError('aggregate.projection_depth')
+        return _checked(self._owner.project(str(depth)))
+
     def checkpoint(self):
         """Return a detached native image. Provider identity is separate."""
         return _checked(self._owner.checkpoint())

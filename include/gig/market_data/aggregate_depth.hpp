@@ -27,6 +27,7 @@ class AggregateDepth {
     std::pmr::vector<Level> bids_,asks_;
     std::optional<std::uint64_t> sequence_;
     std::uint64_t revision_{};bool initialized_{};
+    Metrics metrics_{};
     Error apply(std::span<const Level>,std::span<const Level>,std::optional<std::uint64_t>,bool);
 public:
     explicit AggregateDepth(std::size_t max_levels=1024,std::pmr::memory_resource* resource=std::pmr::get_default_resource());

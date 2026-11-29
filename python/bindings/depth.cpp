@@ -1,4 +1,5 @@
 #include "wire.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include "gig/market_data/aggregate_depth.hpp"
 #include "gig/memory/tracked_resource.hpp"
@@ -12,9 +13,15 @@ std::vector<market_data::Level> levels(py::handle h){
 py::object fraction(const std::optional<exact::Fraction>& f){if(!f)return py::none();py::dict d;d["numerator"]=exact::decimal(f->numerator());d["denominator"]=exact::decimal(f->denominator());return d;}
 class NativeAggregate {
     TrackedResource memory_;market_data::AggregateDepth book_;std::size_t budget_;
-    py::dict value(){
+    py::dict value(std::optional<std::size_t> depth={}){
         py::dict out;auto side=[](std::span<const market_data::Level> values){py::list rows;for(auto l:values){py::dict d;d["price_ticks"]=write(l.price_ticks);d["quantity"]=write(l.quantity);rows.append(d);}return rows;};
-        out["bids"]=side(book_.bids());out["asks"]=side(book_.asks());out["revision"]=write(book_.revision());out["sequence"]=write(book_.sequence());out["initialized"]=book_.initialized();
+        auto bids=book_.bids(),asks=book_.asks();
+        if(depth){
+            py::dict counts;counts["bids"]=write(bids.size());counts["asks"]=write(asks.size());
+            out["full_depth_counts"]=std::move(counts);
+            bids=bids.first(std::min(*depth,bids.size()));asks=asks.first(std::min(*depth,asks.size()));
+        }
+        out["bids"]=side(bids);out["asks"]=side(asks);out["revision"]=write(book_.revision());out["sequence"]=write(book_.sequence());out["initialized"]=book_.initialized();
         const auto m=take(book_.metrics());py::dict metrics;metrics["spread"]=fraction(m.spread);metrics["midpoint"]=fraction(m.midpoint);metrics["microprice"]=fraction(m.microprice);metrics["depth_imbalance"]=fraction(m.depth_imbalance);metrics["bid_depth"]=fraction(m.bid_depth);metrics["ask_depth"]=fraction(m.ask_depth);
         out["metrics"]=metrics;out["locked"]=m.locked;out["crossed"]=m.crossed;out["pmr_live_bytes"]=write(memory_.stats().live_bytes);out["pmr_peak_bytes"]=write(memory_.stats().peak_bytes);return out;
     }
@@ -28,6 +35,11 @@ public:
     py::dict update(py::handle b,py::handle a,py::handle seq){return mutate([&](){auto bids=levels(b),asks=levels(a);return book_.update(bids,asks,read<std::optional<std::uint64_t>>(seq));});}
     py::dict fork(){return api([&](){return py::cast(std::make_unique<NativeAggregate>(book_,budget_));});}
     py::dict state(){return api([&](){return value();});}
+    py::dict project(py::handle depth){return api([&](){
+        const auto limit=read<std::size_t>(depth);
+        if(limit==0||limit>book_.max_levels())bad(ErrorCode::invalid_range,"aggregate.projection_depth");
+        return value(limit);
+    });}
     py::dict checkpoint(){return api([&](){auto image=take(book_.checkpoint(&memory_));py::dict out;
         auto side=[](const auto& rows){py::list out;for(const auto l:rows){py::dict d;d["price_ticks"]=write(l.price_ticks);d["quantity"]=write(l.quantity);out.append(d);}return out;};
         out["version"]=write(image.version);out["max_levels"]=write(image.max_levels);out["sequence"]=write(image.sequence);
@@ -38,7 +50,8 @@ void bind_depth(py::module_&m){py::class_<NativeAggregate>(m,"AggregateDepth")
     .def(py::init<std::size_t,std::size_t>(),py::arg("max_levels")=1024,py::arg("budget")=1048576)
     .def("snapshot",&NativeAggregate::snapshot,py::arg("bids"),py::arg("asks"),py::arg("sequence")=py::none())
     .def("update",&NativeAggregate::update,py::arg("bids"),py::arg("asks"),py::arg("sequence")=py::none())
-    .def("fork",&NativeAggregate::fork).def("state",&NativeAggregate::state).def("checkpoint",&NativeAggregate::checkpoint);
+    .def("fork",&NativeAggregate::fork).def("state",&NativeAggregate::state)
+    .def("project",&NativeAggregate::project).def("checkpoint",&NativeAggregate::checkpoint);
     m.def("restore_aggregate",[](py::handle value,py::handle expected,py::handle budget){return api([&](){
         const auto d=object(value,{"version","max_levels","sequence","revision","initialized","bids","asks"});
         if(!PyBool_Check(d["initialized"].ptr()))bad(ErrorCode::malformed,"aggregate.initialized");

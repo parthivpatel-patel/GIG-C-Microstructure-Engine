@@ -31,11 +31,12 @@ AggregateDepth::AggregateDepth(std::size_t limit,std::pmr::memory_resource*r):li
 AggregateDepth::AggregateDepth(const AggregateDepth& source)
     :limit_(source.limit_),resource_(std::pmr::get_default_resource()),
      bids_(source.bids_,resource_),asks_(source.asks_,resource_),sequence_(source.sequence_),
-     revision_(source.revision_),initialized_(source.initialized_) {}
+     revision_(source.revision_),initialized_(source.initialized_),metrics_(source.metrics_) {}
 AggregateDepth::AggregateDepth(AggregateDepth&& source) noexcept
     :limit_(source.limit_),resource_(source.resource_),bids_(std::move(source.bids_)),
      asks_(std::move(source.asks_)),sequence_(std::exchange(source.sequence_,std::nullopt)),
-     revision_(std::exchange(source.revision_,0)),initialized_(std::exchange(source.initialized_,false)) {
+     revision_(std::exchange(source.revision_,0)),initialized_(std::exchange(source.initialized_,false)),
+     metrics_(std::exchange(source.metrics_,Metrics{})) {
     source.bids_.clear();
     source.asks_.clear();
 }
@@ -50,6 +51,7 @@ AggregateDepth& AggregateDepth::operator=(const AggregateDepth& source) {
     sequence_=source.sequence_;
     revision_=source.revision_;
     initialized_=source.initialized_;
+    metrics_=source.metrics_;
     return *this;
 }
 AggregateDepth& AggregateDepth::operator=(AggregateDepth&& source) {
@@ -61,6 +63,7 @@ AggregateDepth& AggregateDepth::operator=(AggregateDepth&& source) {
         sequence_=source.sequence_;
         revision_=source.revision_;
         initialized_=source.initialized_;
+        metrics_=source.metrics_;
     }else{
         // PMR allocators do not propagate through assignment. Preserve the
         // destination resource and avoid swapping vectors across resources.
@@ -71,6 +74,7 @@ AggregateDepth& AggregateDepth::operator=(AggregateDepth&& source) {
     source.sequence_.reset();
     source.revision_=0;
     source.initialized_=false;
+    source.metrics_=Metrics{};
     return *this;
 }
 Error AggregateDepth::apply(std::span<const Level> bids,std::span<const Level>asks,std::optional<std::uint64_t> sequence,bool snapshot) {
@@ -132,11 +136,14 @@ Error AggregateDepth::apply(std::span<const Level> bids,std::span<const Level>as
         };
         if(auto e=merge(next_bids,bids_,bids,true))return e;
         if(auto e=merge(next_asks,asks_,asks,false))return e;
-        if(auto m=calculate(next_bids,next_asks);!m)return m.error;
-        bids_.swap(next_bids);asks_.swap(next_asks);sequence_=sequence;++revision_;initialized_=true;return {};
+        const auto metrics=calculate(next_bids,next_asks);
+        if(!metrics)return metrics.error;
+        bids_.swap(next_bids);asks_.swap(next_asks);sequence_=sequence;++revision_;initialized_=true;
+        metrics_=*metrics.data;
+        return {};
     }catch(const std::bad_alloc&){return {ErrorCode::resource_exhausted,"aggregate.memory"};}
 }
-Result<Metrics> AggregateDepth::metrics()const{return calculate(bids_,asks_);}
+Result<Metrics> AggregateDepth::metrics()const{return Result<Metrics>::success(metrics_);}
 Result<AggregateStateImage> AggregateDepth::checkpoint(std::pmr::memory_resource* resource)const noexcept {
     if(!resource)return Result<AggregateStateImage>::failure(ErrorCode::invalid_range,"aggregate.checkpoint_resource");
     try {
@@ -155,6 +162,7 @@ Result<AggregateDepth> AggregateDepth::clone(std::pmr::memory_resource* resource
             owner.bids_.assign(bids_.begin(),bids_.end());owner.asks_.assign(asks_.begin(),asks_.end());
         }
         owner.sequence_=sequence_;owner.revision_=revision_;owner.initialized_=initialized_;
+        owner.metrics_=metrics_;
         return Result<AggregateDepth>::success(std::move(owner));
     }catch(const std::bad_alloc&){return Result<AggregateDepth>::failure(ErrorCode::resource_exhausted,"aggregate.clone_memory");}
 }

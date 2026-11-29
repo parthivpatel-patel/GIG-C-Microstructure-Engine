@@ -211,7 +211,9 @@ class KrakenSessionCoordinator:
    self._reason='explicit_reconnect_required'
   else:self._reason='joint_session_eligible'if eligible else'joint_unsubscription_pending'if self._joint_close else'awaiting_joint_snapshots_and_acknowledgments'
   return result
- def view(self,now_ns):
+ def view(self,now_ns,*,depth=None):
+  if depth is not None and (type(depth)is not int or not 1<=depth<=self.native_capacity):
+   raise ProviderError('coordinator_projection_depth')
   try:self._clock(now_ns)
   except ProviderError as exc:
    self._fence(exc.code)
@@ -219,7 +221,15 @@ class KrakenSessionCoordinator:
   eligible=self._eligible and self._native is not None and not self._reconnect_required
   # Read native state before publishing the local view; never expose retained
   # financial data when source eligibility has been fenced.
-  try:book=gig._checked(self._native.state())if eligible else None
+  try:
+   book=None
+   if eligible and depth is not None and hasattr(self._native,'project'):
+    book=gig._checked(self._native.project(str(depth)))
+   elif eligible:
+    book=gig._checked(self._native.state())
+    if depth is not None:
+     book['full_depth_counts']={side:str(len(book[side]))for side in ('bids','asks')}
+     for side in ('bids','asks'):book[side]=book[side][:depth]
   except (gig.EngineError,MemoryError)as exc:
    self._fence('coordinator_native_view_unavailable');raise ProviderError('coordinator_native_view_unavailable')from exc
   result={'schema':'gig.kraken.coordinated_view.v1','profile':PROFILE,'symbol':self.symbol,

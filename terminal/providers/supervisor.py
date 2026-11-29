@@ -312,7 +312,7 @@ class FeedSupervisor:
                             receipt=self.coordinator.feed(raw,now,token=token)
                             self.coordinated_receipt=receipt
                             self.adapter=self.coordinator._book;self.aggregate=self.coordinator._native
-                            joint=self.coordinator.view(now)
+                            joint=self.coordinator.view(now,depth=self.depth)
                             observed=receipt['source_receipt']
                             kind=observed['kind']
                             if kind=='status':
@@ -370,7 +370,7 @@ class FeedSupervisor:
                             research_event={**observed,'historical_snapshot':historical} if self.provider=='kraken' and observed['kind']=='trades' else observed
                             if not self.coordinator and research_event['kind']=='trades' and research_event.get('trades') and not research_event.get('historical_snapshot'):
                                 self.research.open_trade_interval(now)
-                            state=gig._checked(self.aggregate.state()) if observed['kind']!='trades' else None
+                            state=(joint['book'] if self.coordinator else gig._checked(self.aggregate.state())) if observed['kind']!='trades' else None
                             if state is not None:state={**state,'bids':state['bids'][:self.depth],'asks':state['asks'][:self.depth]}
                             self.research.observe(research_event,state,now,self.messages+1)
                         if self.capture is not None and self.capture.state in ('RECORDING','FINALIZING'):
@@ -446,7 +446,7 @@ class FeedSupervisor:
                 if self.task and not self.task.done():self.task.cancel()
         joint=None
         if self.coordinator:
-            try:joint=self.coordinator.view(now)
+            try:joint=self.coordinator.view(now,depth=self.depth)
             except ProviderError as error:
                 self.state,self.reason='ERROR',error.code;trusted=False
             if joint is not None and not joint['book_eligible']:
@@ -460,6 +460,10 @@ class FeedSupervisor:
                 self.state='STALE' if status['state']=='STALE' else 'RESYNCING'
                 self.reason=status['reason'];trusted=False
         native=(joint['book'] if self.coordinator else gig._checked(self.aggregate.state())) if trusted else None
+        depth_counts={side:0 for side in ('bids','asks')}
+        if native:
+            full=native.get('full_depth_counts')
+            depth_counts={side:int(full[side]) if full is not None else len(native[side]) for side in depth_counts}
         origin=('LIVE_OBSERVED' if self.observed_transport else 'HISTORICAL_SYNTHETIC') if native else 'UNAVAILABLE'
         metrics={name:None for name in ('spread','midprice','microprice','imbalance','bid_depth','ask_depth')}
         if native:
@@ -498,7 +502,7 @@ class FeedSupervisor:
                 **({'trade_unsubscription':self.last_trade_unsubscription} if self.last_trade_unsubscription else {}),
                 **({'exchange_status_receipt':exchange_status} if exchange_status else {}),
                 **({'application_pong':dict(self.application_probe_receipt)} if self.application_probe_receipt is not None else {}),
-                'depth':self.depth,'native_depth_counts':{s:len(native[s]) if native else 0 for s in ('bids','asks')},'last_kind':self.kind,'pending_receive':self.pending,
+                'depth':self.depth,'native_depth_counts':depth_counts,'last_kind':self.kind,'pending_receive':self.pending,
                 'snapshots':self.adapter.snapshots if self.adapter else 0,
                 'updates':self.adapter.updates if self.adapter else 0,
                 'trade_window_count':len(self.coordinator._public.trades if self.coordinator else self.adapter.trades) if trusted else 0,
