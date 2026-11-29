@@ -377,9 +377,12 @@ def load(path,expected_sha256):return ItchProduct.restore(read_private(path),exp
 def select_product_session(environment):
     from terminal.server.engine import NativeSession
     kind=environment.get('GIG_TERMINAL_SESSION','authored')
-    if kind not in('authored','itch','itch-completed'):raise ItchProductError('itch_product_session_kind')
+    if kind not in('authored','itch','itch-completed','itch-partial'):raise ItchProductError('itch_product_session_kind')
     live_keys=('GIG_ITCH_SESSION_PATH','GIG_ITCH_SESSION_SHA256')
     completed_keys=('GIG_ITCH_COMPLETION_CAPSULE_PATH','GIG_ITCH_COMPLETION_ADMISSION_PATH','GIG_ITCH_COMPLETION_ADMISSION_SHA256')
+    partial_keys=('GIG_ITCH_PARTIAL_CAPSULE_PATH','GIG_ITCH_PARTIAL_ADMISSION_PATH',
+                  'GIG_ITCH_PARTIAL_ADMISSION_SHA256','GIG_ITCH_PARTIAL_CAPSULE_SHA256')
+    if kind!='itch-partial' and any(environment.get(k)for k in partial_keys):raise ItchProductError('itch_product_explicit_selection_required')
     if kind!='itch-completed' and any(environment.get(k)for k in completed_keys):raise ItchProductError('itch_product_explicit_selection_required')
     if kind!='itch' and any(environment.get(k)for k in live_keys):raise ItchProductError('itch_product_explicit_selection_required')
     if kind=='authored':
@@ -389,6 +392,13 @@ def select_product_session(environment):
         candidate=load_completed(*(environment.get(k)for k in completed_keys))
         session=NativeSession.__new__(NativeSession);session._initialize();session._itch_completion=candidate
         session.select_itch_completion()
+        return session
+    if kind=='itch-partial':
+        from terminal.itch_completed_product import load_partial_product
+        if any(not environment.get(k)for k in partial_keys):raise ItchProductError('itch_partial_source_pinned_configuration_required')
+        candidate=load_partial_product(*(environment.get(k)for k in partial_keys))
+        session=NativeSession.__new__(NativeSession);session._initialize();session._itch_partial=candidate
+        session.select_itch_partial()
         return session
     path=environment.get('GIG_ITCH_SESSION_PATH');expected=environment.get('GIG_ITCH_SESSION_SHA256')
     if type(path)is not str or not path or type(expected)is not str or len(expected)!=64:raise ItchProductError('itch_product_pinned_configuration_required')

@@ -89,6 +89,39 @@ export function decodedItchPrefix(state:TerminalState):DecodedPrefix|null {
  return {decoded_bytes:row.decoded_bytes,decoded_sha256:row.decoded_sha256};
 }
 
+export function partialItchCapsule(state:TerminalState){
+ const raw=state.provenance.partial_source as Record<string,unknown>|undefined;
+ if(raw===undefined&&state.capabilities?.itch_source_partial!==true)return null;
+ const reject=():never=>{throw Error('Invalid partial ITCH capsule receipt');};
+ const hash=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+ if(!raw||typeof raw!=='object'||state.capabilities?.itch_source_partial!==true||
+    state.capabilities.itch_partial_available!==true||state.mode!=='HISTORICAL_REPLAY'||
+    state.origin!=='HISTORICAL_SYNTHETIC'||state.provider!=='authored-itch'||
+    state.provenance.dataset!=='itch-partial-v1'||state.provenance.session_segment!==raw.capsule_sha256||
+    state.playing||state.position!==state.event_count||state.replay_min_position!==state.position||
+    state.feed.state!=='AWAITING_SOURCE_BYTES'||state.feed.capture_complete!==false||
+    !hash(raw.capsule_sha256)||!hash(raw.checkpoint_sha256)||!hash(raw.source_sha256)||!hash(raw.residual_sha256)||
+    !['binary_file','single_gzip','gzip_members'].includes(String(raw.container)))return reject();
+ const compressed=raw.container!=='binary_file';
+ if(compressed?(!hash(raw.decompressed_sha256)||raw.source_offset!==undefined):
+    (raw.decompressed_sha256!==undefined||raw.decompressed_offset!==undefined))return reject();
+ const number=(key:string)=>{
+  const value=raw[key];
+  if(typeof value!=='string'||!/^(0|[1-9][0-9]{0,19})$/.test(value))return reject();
+  const n=BigInt(value);
+  if(n>18446744073709551615n)return reject();
+  return n;
+ };
+ const offset=number(compressed?'decompressed_offset':'source_offset'),bytes=number('residual_bytes');
+ const records=number('source_records'),frame=number('next_frame'),ordinal=number('next_ordinal');
+ if(bytes<1n||bytes>65536n||offset+bytes>33554432n||records!==BigInt(state.position)||
+    number('first_frame')+offset!==frame||number('first_ordinal')+records!==ordinal)return reject();
+ return {capsule_sha256:String(raw.capsule_sha256),checkpoint_sha256:String(raw.checkpoint_sha256),
+  tail:{next_frame:String(frame),next_ordinal:String(ordinal),residual_bytes:String(bytes),
+   source_offset:String(offset),source_sha256:String(raw.source_sha256),residual_sha256:String(raw.residual_sha256),
+   decompressed_sha256:compressed?String(raw.decompressed_sha256):null}};
+}
+
 type CompletedSource={
  capsule_sha256:string;
  source_sha256:string;

@@ -91,6 +91,7 @@ class NativeSession:
         """Fresh process-local controls;restoration never opens feeds or resumes play."""
         self._itch_selection = None
         self._itch_completion = None
+        self._itch_partial = None
         self.itch_session = None
         self.live_feed = None
         self.recorded_session = None
@@ -135,15 +136,21 @@ class NativeSession:
         self._itch_selection=(raw,expected_sha256);self.itch_session=candidate;self.recorded_session=None;self.replay=None;self.aggregate=None;self.adapter=None
         self.dataset='itch-checkpoint-v1';self.mode='HISTORICAL_REPLAY';self.playing=False;self.position=candidate.position;self.speed=candidate.speed
 
+    def _select_pinned_itch(self,candidate,dataset):
+        if candidate is None:
+            raise ControlError('DATASET_UNAVAILABLE','An independently pinned ITCH source is required')
+        if self.mode!='HISTORICAL_REPLAY' or self.live_feed is not None and getattr(self.live_feed,'task',None) is not None and not self.live_feed.task.done():
+            raise ControlError('ITCH_SESSION_CONTROL','Stop the active source before changing the ITCH session')
+        self.itch_session=candidate;self.recorded_session=None;self.replay=None;self.aggregate=None;self.adapter=None
+        self.dataset=dataset;self.playing=False;self.position=candidate.position;self.speed=candidate.speed
+
     def select_itch_completion(self):
         from terminal.itch_completed_product import DATASET
-        if self._itch_completion is None:
-            raise ControlError('DATASET_UNAVAILABLE','An independently pinned completed ITCH source is required')
-        if self.mode!='HISTORICAL_REPLAY' or self.live_feed is not None and getattr(self.live_feed,'task',None) is not None and not self.live_feed.task.done():
-            raise ControlError('ITCH_SESSION_CONTROL','Stop the active source before selecting a completed source')
-        candidate=self._itch_completion
-        self.itch_session=candidate;self.recorded_session=None;self.replay=None;self.aggregate=None;self.adapter=None
-        self.dataset=DATASET;self.playing=False;self.position=candidate.position;self.speed=candidate.speed
+        self._select_pinned_itch(self._itch_completion,DATASET)
+
+    def select_itch_partial(self):
+        from terminal.itch_completed_product import PARTIAL_DATASET
+        self._select_pinned_itch(self._itch_partial,PARTIAL_DATASET)
 
     def reset_aggregate(self):
         from terminal.providers.kraken import KrakenBookAdapter
@@ -243,6 +250,8 @@ class NativeSession:
         elif action == 'dataset':
             if value=='itch-completed-v1':
                 self.select_itch_completion();return
+            if value=='itch-partial-v1':
+                self.select_itch_partial();return
             if value=='itch-checkpoint-v1' and self._itch_selection is not None:
                 self.select_itch_checkpoint(*self._itch_selection);return
             if value not in ('terminal-authored-v2', 'kraken-authored-profile-v1'):
@@ -348,6 +357,7 @@ class NativeSession:
             'notifications': list(self.notifications), 'simulation': deepcopy(self.last_simulation) if simulation else None,
         }
 
+        if self._itch_partial is not None:result['capabilities']['itch_partial_available']=True
         if recorded:
             result.update(self.recorded_session.view(self.position,self.playing,self.speed))
             result['diagnostics']['native_status']={'recorded_native_prefix_cache':True,'prefixes':len(self.recorded_session.frames),'encoded_bytes':self.recorded_session.cache_bytes}

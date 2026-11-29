@@ -8,6 +8,7 @@ from terminal.itch_recovery import publish_new
 from terminal.verification.artifacts import decode
 
 DATASET='itch-completed-v1'
+PARTIAL_DATASET='itch-partial-v1'
 
 
 class ItchCompletedProduct(ItchProduct):
@@ -57,6 +58,32 @@ class ItchCompletedProduct(ItchProduct):
         return result
 
 
+class ItchPartialProduct(ItchCompletedProduct):
+    def __init__(self,owner,admission,tail):
+        super().__init__(owner,admission)
+        self.tail=tail
+
+    def view(self,session):
+        result=ItchProduct.view(self,session)
+        admission=self.complete_admission
+        tail=dataclasses.asdict(self.tail)
+        result['feed'].update(state='AWAITING_SOURCE_BYTES',
+            reason='Whole authored ITCH frames restored. Continuation requires matching original bytes.',
+            capture_complete=False)
+        result['provenance'].update(dataset=PARTIAL_DATASET,session_segment=admission.capsule_sha256,
+            partial_source={
+                'capsule_sha256':admission.capsule_sha256,'checkpoint_sha256':admission.checkpoint.artifact_sha256,
+                'container':admission.source.container,'source_records':str(self.minimum),
+                'first_frame':str(admission.source.first_frame),'first_ordinal':str(admission.source.first_ordinal),
+                **{key:str(value) if type(value)is int else value for key,value in tail.items()},
+            })
+        result['capabilities'].update(itch_checkpoint_available=False,itch_partial_available=True,itch_source_partial=True)
+        return result
+
+    def capture(self):
+        raise ItchProductError('itch_partial_source_requires_original_capsule')
+
+
 def _read_admission(admission_path,expected_admission_sha256,admission_type):
     if not all(type(v)is str and v for v in (admission_path,expected_admission_sha256)):
         raise ItchProductError('itch_completed_source_pinned_configuration_required')
@@ -88,6 +115,13 @@ def load_partial(capsule_path,admission_path,expected_admission_sha256,expected_
     admission=_read_admission(admission_path,expected_admission_sha256,ItchPartialCapsuleAdmission)
     if admission.capsule_sha256!=expected_capsule_sha256:raise ItchProductError('itch_partial_source_capsule_digest')
     return ItchRecovery.restore_partial_source_capsule_file(capsule_path,admission)
+
+
+def load_partial_product(capsule_path,admission_path,expected_admission_sha256,expected_capsule_sha256):
+    admission=_read_admission(admission_path,expected_admission_sha256,ItchPartialCapsuleAdmission)
+    if admission.capsule_sha256!=expected_capsule_sha256:raise ItchProductError('itch_partial_source_capsule_digest')
+    owner,tail=ItchRecovery.restore_partial_source_capsule_file(capsule_path,admission)
+    return ItchPartialProduct(owner,admission,tail)
 
 
 def _publish_capsule(capsule_path,capsule,admission,*,admission_path,partial):
