@@ -58,7 +58,15 @@ class StatementVintageComparison(unittest.TestCase):
   new=raw_edit(amendment(),b'>0000320193<',b'>320193<');row=change(compare(recipe(),new));self.assertEqual(row['status'],'INCOMPATIBLE_SOURCE_CONTEXT')
   new=raw_edit(amendment(),b'<x:period><x:startDate>2023-01-01',b'<x:segment><d:explicitMember dimension="ext:Region">ext:North</d:explicitMember></x:segment><x:period><x:startDate>2023-01-01');row=change(compare(recipe(),new));self.assertEqual(row['status'],'UNSUPPORTED_SOURCE_ROW');self.assertTrue(row['current']['source_facts'])
  def test_multiple_lexical_entity_contexts_are_not_one_data_point(self):
-  new=amendment();raw=new['raw'];start=raw.index(b'<x:context id="FD">');end=raw.index(b'</x:context>',start)+len(b'</x:context>');other=raw[start:end].replace(b'id="FD"',b'id="FD2"').replace(b'>0000320193<',b'>320193<');raw_edit(new,b'</x:xbrl>',other+b'<ext:ExpenseReported contextRef="FD2" unitRef="USD" decimals="0">50</ext:ExpenseReported></x:xbrl>');row=change(compare(recipe(),new),'ExpenseReported');self.assertEqual(row['status'],'AMBIGUOUS_SOURCE_ASPECTS');self.assertEqual(len(row['current']['source_facts']),2)
+  new=amendment();raw=new['raw'];start=raw.index(b'<x:context id="FD">');end=raw.index(b'</x:context>',start)+len(b'</x:context>');other=raw[start:end].replace(b'id="FD"',b'id="FD2"').replace(b'>0000320193<',b'>320193<');raw_edit(new,b'</x:xbrl>',other+b'<ext:ExpenseReported contextRef="FD2" unitRef="USD" decimals="0">50</ext:ExpenseReported></x:xbrl>')
+  packet=compare(recipe(),new);row=change(packet,'ExpenseReported')
+  self.assertEqual(row['status'],'UNSUPPORTED_SOURCE_ROW')
+  self.assertEqual(row['current']['reason'],'AMBIGUOUS_REPORTED_ENTITY_IDENTIFIERS')
+  self.assertFalse(row['reported_values_comparable'])
+  self.assertIsNone(row['current']['reported_value'])
+  contexts=packet['entries'][1]['source']['contexts']
+  self.assertEqual(sorted(contexts[f['context_ref']]['identifier_lexical']
+                          for f in row['current']['source_facts']),['0000320193','320193'])
  def test_exact_periods_are_never_joined_to_different_historical_periods(self):
   new=amendment();raw_edit(new,b'<x:startDate>2023-01-01',b'<x:startDate>2022-01-01');raw_edit(new,b'<x:endDate>2023-12-31',b'<x:endDate>2022-12-31');rows=changes(compare(recipe(),new));self.assertEqual({r['status']for r in rows},{'ROW_NOT_IN_PREVIOUS_VIEW','ROW_NOT_IN_CURRENT_VIEW'});self.assertTrue(all(not r['reported_values_comparable']for r in rows));self.assertEqual({r['period']['end']for r in rows},{'2023-12-31','2022-12-31'})
  def test_concept_names_are_not_used_as_cross_filing_aliases(self):

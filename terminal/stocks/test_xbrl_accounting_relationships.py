@@ -62,8 +62,15 @@ class AccountingRelationships(unittest.TestCase):
  def test_requires_element_uses_global_occurrence_not_matching_period_or_unit(self):
   facts='<g:Assets contextRef="I" unitRef="USD">1000</g:Assets><g:AliasAssets contextRef="D" unitRef="USD">300</g:AliasAssets>'
   self.assertEqual(check(report(arc(kind=REQUIRES),facts=facts,period_b='duration'))['status'],'SATISFIED');self.assertEqual(check(report(arc(kind=REQUIRES),right=None))['status'],'REQUIRED_ELEMENT_MISSING');self.assertEqual(check(report(arc(kind=REQUIRES),left=None))['status'],'NOT_TRIGGERED')
- def test_unknown_or_dimensional_definition_scope_cannot_be_ignored(self):
-  for bad in(arc(kind='http://xbrl.org/int/dim/arcrole/dimension-domain'),arc(kind='https://authored.invalid/custom'),arc(attrs='custom="value"')):
+ def test_dimensional_base_set_is_disclosed_and_unknown_accounting_scope_rejects(self):
+  result=report(arc()+arc(kind='http://xbrl.org/int/dim/arcrole/dimension-domain'))
+  self.assertEqual([n['kind'] for n in result['networks']],['essence-alias'])
+  self.assertEqual(len(result['networks'][0]['arcs']),1)
+  self.assertEqual(len(result['excluded_source_content']),1)
+  exclusion=result['excluded_source_content'][0]
+  self.assertEqual((exclusion['kind'],exclusion['count']),('dimensional-definition-arc',1))
+  self.assertEqual(exclusion['source_sha256'],result['networks'][0]['arcs'][0]['provenance'][0]['source_sha256'])
+  for bad in(arc(kind='https://authored.invalid/custom'),arc(attrs='custom="value"')):
    with self.assertRaisesRegex(XBRLError,'unsupported'):report(arc()+bad)
  def test_original_embedded_source_ordinals_are_real_and_profile_gated(self):
   r=report(embedded=True);a=r['networks'][0]['arcs'][0];self.assertEqual(a['provenance'][0]['source_uri'],BASE+'authored.xsd');self.assertGreater(a['provenance'][0]['arc_node_ordinal'],a['provenance'][0]['link_node_ordinal'])
