@@ -200,6 +200,34 @@ class ItchRecovery:
         owner=cls._source_owner(payload,admission,source,source_admission,resource_budget_bytes,'resume_itch_source')
         return cls._advanced_owner(owner,admission)
 
+    @classmethod
+    def resume_gzip_member(cls,payload,admission,member,source_admission,*,resource_budget_bytes=128*1024*1024):
+        """Resume an independently pinned member from an active whole-frame checkpoint."""
+        if type(source_admission)is not ItchSourceAdmission:raise ValueError('itch_source_admission_required')
+        source_admission.validate()
+        owner=cls.restore(payload,admission,resource_budget_bytes=resource_budget_bytes)
+        status=owner.status()
+        if (source_admission.container!='single_gzip' or
+            (source_admission.capture,source_admission.generation)!=(admission.capture,admission.generation) or
+            (source_admission.first_frame,source_admission.first_ordinal)!=(int(status['next_frame']),int(status['next_ordinal']))):
+            raise ValueError('itch_member_checkpoint_boundary')
+        if type(member)is not bytes or not 0<len(member)<=MAX_BYTES:raise ValueError('itch_source_byte_budget')
+        decode=getattr(_native,'decode_observed_itch_gzip',None)
+        if decode is None:raise ValueError('itch_source_sdk_streaming_disabled')
+        decoded=_checked(decode(member,source_admission.source_sha256))
+        offset=records=0
+        while offset<len(decoded):
+            if len(decoded)-offset<2 or records==4096:raise ValueError('itch_member_frame_budget_or_boundary')
+            size=int.from_bytes(decoded[offset:offset+2],'big');end=offset+2+size
+            if size==0 or end>len(decoded):raise ValueError('itch_member_partial_or_terminal_frame')
+            step=owner.process(decoded[offset+2:end],frame_offset=source_admission.first_frame+offset,
+                               ordinal=source_admission.first_ordinal+records)
+            if step['committed'] is not True:raise ValueError('itch_member_frame_rejected')
+            offset=end;records+=1
+        owner.admission=replace(admission,artifact_sha256=hashlib.sha256(owner.checkpoint()).hexdigest())
+        receipt=ItchSourceBoundary(len(decoded),hashlib.sha256(decoded).hexdigest())
+        return owner,receipt
+
     @staticmethod
     def _source_owner(payload,admission,source,source_admission,resource_budget_bytes,method):
         _validate_image(payload,admission,resource_budget_bytes)
