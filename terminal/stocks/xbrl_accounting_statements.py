@@ -20,6 +20,7 @@ from .xbrl_dts_source_audit import reconstruct_admitted_inline
 from .xbrl_labels import LANGUAGE,original_labels,statement_labels
 
 MAX_OUTPUT=1024*1024;MAX_PERIODS=12;MAX_CONCEPTS=128
+MAX_STATEMENT_MAGNITUDE=10**30
 UNDIMENSIONED_SCOPE = 'UNDIMENSIONED_REPORT_ENTITY'
 
 def _period_selection(value):
@@ -47,7 +48,12 @@ def _number(fact,parsed,graph):
  base,path=_resolve(decl['type'],graph.get('type_declarations',{}),BOUNDS_PROFILE)
  lexical=fact['lexical_value'].strip(' \t\r\n')
  if not fact['nil']and(len(lexical)>64 or not re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)',lexical)):raise XBRLError('accounting_statement_numeric_lexical')
- value=None if fact['nil']else sec.exact(Decimal(lexical));_value_check({**fact,'value':value},base,path,parsed['units'])
+ value=None
+ if not fact['nil']:
+  amount=Decimal(lexical)
+  value=format(amount,'f')
+  if len(value)>64 or amount.copy_abs()>MAX_STATEMENT_MAGNITUDE:raise XBRLError('accounting_statement_numeric_budget')
+ _value_check({**fact,'value':value},base,path,parsed['units'])
  return value
 
 def _in_scope(context, issuer):

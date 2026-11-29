@@ -41,6 +41,12 @@ def restricted_statement_recipe(value='30'):
  e['manifest']['source_sha256']=hashlib.sha256(e['raw']).hexdigest()
  return e
 
+def exact_cash_flow_recipe(value):
+ e=recipe(exact=True)
+ e['raw']=e['raw'].replace(b'>30</ext:CashFlowTotal>',b'>'+value.encode()+b'</ext:CashFlowTotal>')
+ e['manifest']['source_sha256']=hashlib.sha256(e['raw']).hexdigest()
+ return e
+
 def prepared(*entries):
  entries=entries or(recipe(),);w=StockWorkspace(environment={});w.admit_xbrl_collection('AAPL',collection(*entries))
  originals={e['manifest']['accession']:copy.deepcopy(e)for e in entries};roles={e['manifest']['accession']:{k:{'presentation_role':ROLES[k],'accounting_role':ACCOUNTING}for k in KINDS}for e in entries};return w,originals,roles
@@ -83,6 +89,18 @@ class AccountingStatements(unittest.TestCase):
     self.assertEqual(row['status'],expected)
     self.assertEqual(row['value'],amount if expected=='SUPPORTED' else None)
     self.assertEqual(row['facts'][0]['lexical_value'],amount)
+
+ def test_statement_fixed_decimals_and_bounded_magnitude(self):
+  for amount in ('0.000000001','-0.000000001','-0.000000000',str(10**30),str(10**30+1)):
+   with self.subTest(amount=amount):
+    w,inputs,roles=prepared(exact_cash_flow_recipe(amount))
+    row=export(w,inputs,roles)['statements']['cash_flow_statement']['periods'][0]['rows'][0]
+    self.assertEqual(row['facts'][0]['lexical_value'],amount)
+    if amount==str(10**30+1):
+     self.assertEqual((row['status'],row['value'],row['numeric_facts']),('UNSUPPORTED',None,[]))
+    else:
+     self.assertEqual((row['status'],row['value']),('SUPPORTED',amount))
+     self.assertEqual(row['numeric_facts'][0]['value'],amount)
 
  def test_untyped_source_declaration_leaves_value_unavailable(self):
   e=recipe()

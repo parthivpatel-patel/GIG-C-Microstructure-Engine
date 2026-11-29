@@ -211,7 +211,12 @@ function checks(from:string,to:string,kind:string,s:Source,g:Graph):RecordValue[
 export function accountingNumericValue(f:SourceFact,s:Source,g:Graph):string|null{
  const d=g.concepts[f.concept]?.declaration,c=s.contexts[f.context_ref];
  if(!d||!c||d.abstract||d.substitution_group!==`{${X}}item`||c.period.kind!==d.period_type||c.period.end===null||c.dimensions.length||c.opaque_segment.length||!f.unit_ref||!s.units[f.unit_ref]||f.nil&&!d.nillable)bad();
- const resolved=resolve(d.type,g);if(!resolved)bad();checkRestrictionDefinitions(resolved);return f.nil?null:checkedNumeric(f,s,resolved).fixed;
+ const resolved=resolve(d.type,g);if(!resolved)bad();checkRestrictionDefinitions(resolved);
+ if(f.nil)return null;
+ const amount=checkedNumeric(f,s,resolved);
+ const limit=10n**BigInt(30+amount.scale);
+ if(amount.fixed.length>64||amount.coefficient < -limit||amount.coefficient > limit)bad();
+ return amount.fixed;
 }
 
 /** Called after packet/source/DTS identity validation. No reported equality claim is trusted. */
