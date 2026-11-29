@@ -1,16 +1,10 @@
 """Owner-private bounded SQLite backup/restore. No caller file paths,overwrite or network."""
 import hashlib,json,os,sqlite3,tempfile,time,shutil,stat,math
-from terminal.verification.artifacts import decode,read_bytes
+from terminal.verification.artifacts import decode,read_bytes,sync_private_parent
 from pathlib import Path
-from .history_store import MAX_PAYLOAD,MAX_SNAPSHOTS,RETENTION_SECONDS,verify
+from .history_store import MAX_PAYLOAD,MAX_SNAPSHOTS,RETENTION_SECONDS,canonical,require_schema,verify
 
 MAX_BACKUP_BYTES=32*1024*1024
-
-
-def _sync_directory(path):
-    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
 
 
 def _private(path):
@@ -28,18 +22,23 @@ def _copy(source,target):
 def _validate(db,store):
     db.execute('PRAGMA trusted_schema=OFF')
     if (db.execute('PRAGMA page_size').fetchone()!=(4096,) or not 1<=db.execute('PRAGMA page_count').fetchone()[0]<=8192 or
-        db.execute('PRAGMA quick_check').fetchone()!=('ok',) or db.execute('PRAGMA user_version').fetchone()!=(1,) or db.execute('PRAGMA application_id').fetchone()!=(1195984712,)):raise ValueError('history_backup_database')
-    if db.execute('SELECT count(*) FROM snapshots').fetchone()[0]>MAX_SNAPSHOTS or db.execute('SELECT count(*) FROM snapshots WHERE length(payload)>?',(MAX_PAYLOAD,)).fetchone()[0]:raise ValueError('history_backup_payload_budget')
+        db.execute('PRAGMA quick_check').fetchone()!=('ok',)):raise ValueError('history_backup_database')
+    require_schema(db)
+    if (db.execute('SELECT count(*) FROM (SELECT 1 FROM snapshots LIMIT ?)',(MAX_SNAPSHOTS+1,)).fetchone()[0]>MAX_SNAPSHOTS or
+            db.execute("SELECT 1 FROM snapshots WHERE typeof(payload)!='blob' OR length(payload)>? LIMIT 1",(MAX_PAYLOAD,)).fetchone()):
+        raise ValueError('history_backup_payload_budget')
     rows=db.execute('SELECT revision,symbol,timeframe,created,payload FROM snapshots').fetchall()
     for revision,symbol,timeframe,created,raw in rows:
         if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_backup_revision')
-        core=verify(decode(raw))
+        core=verify(decode(raw,numeric_policy='exact-integer'))
+        if canonical(core)!=raw:raise ValueError('history_backup_revision')
         if (symbol,timeframe)!=(core['symbol'],core['timeframe']) or type(created) not in (int,float) or not math.isfinite(created) or not 0<=created<=store.clock()+1:raise ValueError('history_backup_index_metadata')
         if core['source']['origin']!='HISTORICAL_SYNTHETIC' and not store.allow_observed:raise ValueError('history_observed_retention_not_approved')
     return len(rows)
 
 
 def _staging(store):
+    store._check_location()
     if shutil.disk_usage(store.path.parent).free<128*1024*1024:raise ValueError('history_backup_free_disk_budget')
     fd,name=tempfile.mkstemp(prefix='.history-stage-',suffix='.sqlite3',dir=store.path.parent);os.close(fd)
     return Path(name)
@@ -61,13 +60,13 @@ def backup(store):
             fd=os.open(stage,os.O_RDONLY|os.O_NOFOLLOW)
             try:os.fsync(fd)
             finally:os.close(fd)
-            raw=stage.read_bytes();digest=hashlib.sha256(raw).hexdigest()
+            raw=read_bytes(stage,MAX_BACKUP_BYTES,private=True);digest=hashlib.sha256(raw).hexdigest()
             # link is atomic no-replace;an existing backup is never overwritten.
             os.link(stage,final);stage.unlink()
             record={'schema':'gig.history.backup.v1','sha256':digest,'bytes':len(raw),'revisions':count,'database_version':1}
             fd=os.open(manifest,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
             with os.fdopen(fd,'w') as f:json.dump(record,f,sort_keys=True);f.flush();os.fsync(f.fileno())
-            try:_sync_directory(store.path.parent)
+            try:sync_private_parent(store.path,store.directory_identity)
             except OSError:raise OSError('history_backup_publication_uncertain') from None
             return record
         finally:
@@ -78,13 +77,14 @@ def restore(store):
     with store.lock:
         source_path=store.path.parent/'history.backup.sqlite3';manifest=store.path.parent/'history.backup.json'
         _private(source_path);_private(manifest)
-        record=decode(read_bytes(manifest,4096),numeric_policy='exact-integer')
+        store._check_location()
+        record=decode(read_bytes(manifest,4096,private=True),numeric_policy='exact-integer')
         if (set(record)!={'schema','sha256','bytes','revisions','database_version'} or
             record['schema']!='gig.history.backup.v1' or record['database_version']!=1 or
             type(record['bytes'])is not int or not 1<=record['bytes']<=MAX_BACKUP_BYTES or
             type(record['revisions'])is not int or not 0<=record['revisions']<=MAX_SNAPSHOTS):
             raise ValueError('history_backup_manifest')
-        raw=read_bytes(source_path,MAX_BACKUP_BYTES)
+        raw=read_bytes(source_path,MAX_BACKUP_BYTES,private=True)
         if record['sha256']!=hashlib.sha256(raw).hexdigest() or record['bytes']!=len(raw):
             raise ValueError('history_backup_digest')
         stage=_staging(store)
@@ -111,9 +111,10 @@ def restore(store):
 
 def delete_backup(store):
     with store.lock:
+        store._check_location()
         changed=False
         for name in ('history.backup.json','history.backup.sqlite3'):
             path=store.path.parent/name
             if path.exists():_private(path);path.unlink();changed=True
-        if changed:_sync_directory(store.path.parent)
+        if changed:sync_private_parent(store.path,store.directory_identity)
         return {'schema':'gig.history.backup.v1','deleted':True}

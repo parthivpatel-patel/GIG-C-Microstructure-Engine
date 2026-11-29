@@ -13,6 +13,19 @@ RETENTION_SECONDS=7*86400
 def canonical(core):
     return json.dumps(core,sort_keys=True,separators=(',',':')).encode()
 
+def require_schema(db):
+    if (db.execute('PRAGMA user_version').fetchone()!=(1,) or
+            db.execute('PRAGMA application_id').fetchone()!=(1195984712,)):
+        raise ValueError('history_storage_schema_version')
+    objects=db.execute('SELECT type,name,tbl_name FROM sqlite_master ORDER BY type,name LIMIT 3').fetchall()
+    if objects!=[('index','sqlite_autoindex_snapshots_1','snapshots'),('table','snapshots','snapshots')]:
+        raise ValueError('history_storage_schema_objects')
+    columns=db.execute('PRAGMA table_info(snapshots)').fetchall()
+    if [(r[1],r[2],r[5]) for r in columns]!=[
+        ('revision','TEXT',1),('symbol','TEXT',0),('timeframe','TEXT',0),('created','REAL',0),('payload','BLOB',0),
+    ]:
+        raise ValueError('history_storage_schema_columns')
+
 
 def verify(value):
     # Rebuild the exact canonical core;never trust a supplied digest/extra field.
@@ -61,16 +74,7 @@ class HistoryStore:
                 db.execute('PRAGMA application_id=1195984712')
                 db.execute('PRAGMA user_version=1')
                 initialized=True
-            elif (version,application)!=(1,1195984712):
-                raise ValueError('history_storage_schema_version')
-            columns=db.execute('PRAGMA table_info(snapshots)').fetchall()
-            if [(r[1],r[2],r[5])for r in columns]!=[
-                ('revision','TEXT',1),('symbol','TEXT',0),('timeframe','TEXT',0),('created','REAL',0),('payload','BLOB',0),
-            ]:
-                raise ValueError('history_storage_schema_version')
-            objects=db.execute('SELECT type,name,tbl_name FROM sqlite_master ORDER BY type,name LIMIT 3').fetchall()
-            if objects!=[('index','sqlite_autoindex_snapshots_1','snapshots'),('table','snapshots','snapshots')]:
-                raise ValueError('history_storage_schema_objects')
+            require_schema(db)
             db.execute('DELETE FROM snapshots WHERE created<?',(self.clock()-RETENTION_SECONDS,))
         if initialized:
             try:sync_private_parent(self.path,self.directory_identity)
@@ -116,7 +120,8 @@ class HistoryStore:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM snapshots WHERE created<?',(now-RETENTION_SECONDS,))
-            existing=db.execute('SELECT payload FROM snapshots WHERE revision=?',(revision,)).fetchone()
+            existing=db.execute("""SELECT CASE WHEN typeof(payload)='blob' AND length(payload)<=?
+                                   THEN payload ELSE NULL END FROM snapshots WHERE revision=?""",(MAX_PAYLOAD,revision)).fetchone()
             if existing is not None and existing[0]!=raw:raise ValueError('history_storage_revision_conflict')
             if existing is None:
                 if db.execute('SELECT count(*) FROM snapshots').fetchone()[0]>=MAX_SNAPSHOTS:raise ValueError('history_storage_capacity_delete_explicitly')
