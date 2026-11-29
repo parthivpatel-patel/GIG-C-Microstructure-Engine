@@ -8,33 +8,74 @@ import argparse,dataclasses,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from terminal.itch_product import load,migrate,save_new,digest,read_private,continue_source,continue_partial_source,complete_product_source,persist_product_partial_source
-from gig_microstructure.itch_recovery import ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
+from gig_microstructure.itch_recovery import ItchRecovery,ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
+
+def finish_partial_frame(args,owner,tail):
+    from terminal.itch_recovery import publish_new
+    from terminal.itch_product import encoded
+
+    checkpoint_path=Path(args.output).absolute()
+    receipt_path=Path(args.admission_output).absolute()
+    if checkpoint_path==receipt_path or receipt_path.exists() or receipt_path.is_symlink():
+        raise ValueError('itch_partial_frame_receipt_output_exists')
+    frame=read_private(args.source,limit=65537)
+    frame_sha256=digest(frame)
+    if frame_sha256!=args.source_sha256 or len(frame)<3 or int.from_bytes(frame[:2],'big')!=len(frame)-2:
+        raise ValueError('itch_partial_frame_digest_or_length')
+
+    step=owner.process(frame[2:],frame_offset=tail.next_frame,ordinal=tail.next_ordinal)
+    if step['committed'] is not True:
+        raise ValueError('itch_partial_frame_not_committed')
+    checkpoint=owner.checkpoint()
+    admission=dataclasses.replace(owner.admission,artifact_sha256=digest(checkpoint))
+    receipt={'schema':'gig.itch.partial_frame_continuation.v1','checkpoint':dataclasses.asdict(admission),
+             'parent_capsule_sha256':args.expected_sha256,'parent_admission_sha256':args.admission_sha256,
+             'frame_sha256':frame_sha256,'frame_offset':str(tail.next_frame),'ordinal':str(tail.next_ordinal),
+             'retained_prefix':dataclasses.asdict(tail),'provider_connected':False}
+    receipt_bytes=encoded(receipt)
+    ItchRecovery.persist_checkpoint_file(str(checkpoint_path),checkpoint,admission)
+    receipt['receipt_sha256']=digest(receipt_bytes)
+    try:
+        publish_new(receipt_path,receipt_bytes)
+    except (ValueError,OSError,RuntimeError):
+        return {**receipt,'status':'CHECKPOINT_PUBLISHED_RECEIPT_OUTPUT_UNAVAILABLE'}
+    return {**receipt,'status':'PARTIAL_FRAME_COMMITTED'}
 
 def main(argv=None):
  p=argparse.ArgumentParser()
  source_actions=('continue-source','continue-partial-source','complete-source','seal-partial-source')
- p.add_argument('action',choices=['inspect','migrate','open-partial-source',*source_actions])
+ capsule_actions=('open-partial-source','finish-partial-frame')
+ p.add_argument('action',choices=['inspect','migrate',*capsule_actions,*source_actions])
  p.add_argument('--input',required=True);p.add_argument('--expected-sha256',required=True)
  p.add_argument('--output');p.add_argument('--admission-output')
  p.add_argument('--admission-input');p.add_argument('--admission-sha256')
  p.add_argument('--source');p.add_argument('--source-sha256');p.add_argument('--container',choices=SOURCE_CONTAINERS)
  p.add_argument('--first-frame',type=int);p.add_argument('--first-ordinal',type=int)
  a=p.parse_args(argv)
- if a.action not in source_actions and any(v is not None for v in(a.source,a.source_sha256,a.container,a.first_frame,a.first_ordinal)):
-  p.error('source arguments require a continuation action')
- if a.admission_output is not None and a.action not in ('complete-source','seal-partial-source'):
+ if a.action not in source_actions:
+  if any(v is not None for v in (a.container,a.first_frame,a.first_ordinal)) or a.action!='finish-partial-frame' and any(v is not None for v in (a.source,a.source_sha256)):
+   p.error('source arguments require a continuation action')
+ if a.admission_output is not None and a.action not in ('complete-source','seal-partial-source','finish-partial-frame'):
   p.error('--admission-output requires an immutable capsule operation')
- if a.action!='open-partial-source' and any(v is not None for v in (a.admission_input,a.admission_sha256)):
-  p.error('admission input requires open-partial-source')
+ if a.action not in capsule_actions and any(v is not None for v in (a.admission_input,a.admission_sha256)):
+  p.error('admission input requires a partial capsule action')
  try:
   if a.action=='inspect':
    if a.output:p.error('inspect does not write an output')
    product=load(a.input,a.expected_sha256);s=product.owner.status();result={'schema':'gig.itch.product_operation.v1','status':'VALID','source_records':s['source_records'],'capture':s['capture'],'generation':s['generation'],'selected_book':product.selected_book,'playing':False,'provider_connected':False}
-  elif a.action=='open-partial-source':
-   if a.output or not a.admission_input or not a.admission_sha256:
-    p.error('open-partial-source requires an independently pinned admission input and no output')
+  elif a.action in capsule_actions:
+   if not a.admission_input or not a.admission_sha256:
+    p.error('a partial capsule action requires an independently pinned admission input')
+   if a.action=='open-partial-source' and a.output:
+    p.error('open-partial-source does not write an output')
+   if a.action=='finish-partial-frame' and not all((a.source,a.source_sha256,a.output,a.admission_output)):
+    p.error('finish-partial-frame requires a pinned full BinaryFile frame and new checkpoint and receipt paths')
    from terminal.itch_completed_product import load_partial
    owner,tail=load_partial(a.input,a.admission_input,a.admission_sha256,a.expected_sha256)
+   if a.action=='finish-partial-frame':
+    result=finish_partial_frame(a,owner,tail)
+    print(json.dumps(result,sort_keys=True))
+    return 0 if result['status']=='PARTIAL_FRAME_COMMITTED' else 1
    status=owner.status()
    result={'schema':'gig.itch.product_operation.v1','status':'PARTIAL_SOURCE_OPENED',
            'capsule_sha256':a.expected_sha256,'source_records':status['source_records'],'capture':status['capture'],

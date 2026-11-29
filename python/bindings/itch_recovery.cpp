@@ -225,7 +225,13 @@ class ItchRecovery {
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
  struct PendingTail {itch::Location next;std::size_t bytes;itch::Sha256Digest digest;};
  std::optional<PendingTail> pending_tail_;
+ bool require_capsule_tail_{false};
 #endif
+ void require_checkpoint_boundary()const{
+#ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
+  if(require_capsule_tail_&&pending_tail_)bad(ErrorCode::identity_mismatch,"itch.partial_capsule_pending_frame");
+#endif
+ }
 public:
  ItchRecovery(std::span<const std::byte>b,itch::DurableAdmission a,std::size_t budget):memory_(std::pmr::get_default_resource(),budget),admission_(a),engine_(take(itch::restore_durable_checkpoint(b,a,&memory_))){}
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
@@ -251,7 +257,7 @@ public:
   engine_(partial_capsule_owner(bytes,admission,tail,memory_)),
   pending_tail_(std::visit([](const auto& retained){
    return PendingTail{retained.next_location,retained.residual_bytes,retained.residual_sha256};
-  },tail)) {}
+  },tail)),require_capsule_tail_(true) {}
 #endif
  py::dict status(){return api([&](){
   const auto cursor=engine_.context().next_location();
@@ -271,7 +277,7 @@ public:
  });}
  py::dict completion(){return api([&](){const auto&s=engine_.summary();const auto&c=engine_.context().summary();py::dict out;out["source_records"]=write(s.context_committed);out["native_records"]=write(s.native_committed);out["external_records"]=write(s.external_observations);out["finished"]=s.finished;out["input_complete"]=s.input_complete;out["session_incomplete"]=c.session_incomplete;return out;});}
  py::dict canonical(){return api([&](){py::list out;for(std::size_t n=0;n<engine_.config().book_count;++n){auto c=take(engine_.engine(n)->canonical());out.append(py::str(c.data(),c.size()));}return out;});}
- py::dict checkpoint(){return api([&]()->py::object{auto state=take(engine_.hot_checkpoint(&memory_));auto b=take(itch::encode_hot_checkpoint(state,admission_.capture,admission_.generation,admission_.implementation_sha256,&memory_));return py::bytes(reinterpret_cast<const char*>(b.data()),b.size());});}
+ py::dict checkpoint(){return api([&]()->py::object{require_checkpoint_boundary();auto state=take(engine_.hot_checkpoint(&memory_));auto b=take(itch::encode_hot_checkpoint(state,admission_.capture,admission_.generation,admission_.implementation_sha256,&memory_));return py::bytes(reinterpret_cast<const char*>(b.data()),b.size());});}
  py::dict describe(){return api([&](){const auto&c=engine_.config();py::dict out;out["source"]=py::str(c.source.source.view());out["session"]=py::str(c.source.session.view());out["run_id"]=py::str(c.run_id.view());out["seeded"]=c.seed_sha256.has_value();out["fixture_sha256"]=py::str(c.initialization.fixture_sha256.view());out["generator_seed"]=write(c.initialization.seed);out["source_price_quantum"]=write(c.context_policy.price_quantum);out["source_lot_size"]=write(c.context_policy.lot_size);out["initial_frame"]=write(c.context_policy.first_location.frame_offset.value());out["initial_ordinal"]=write(c.context_policy.first_location.ordinal.value());py::list books;for(std::size_t n=0;n<c.book_count;++n){const auto&b=*c.bindings[n];py::dict row;row["index"]=write(n);row["stock"]=py::str(b.stock.view());row["locate"]=write(b.locate.value());row["rules"]=write(b.rules);row["limits"]=write(b.limits);books.append(row);}out["books"]=books;return out;});}
  py::dict book(py::handle index,py::handle depth){return api([&](){
   const auto book_index=read<std::size_t>(index);
@@ -343,7 +349,7 @@ public:
   }
   return out;
  });}
- py::dict rebind(py::handle target){return api([&]()->py::object{const auto code=read<Digest>(target);auto state=take(engine_.hot_checkpoint(&memory_));auto b=take(itch::encode_hot_checkpoint(state,admission_.capture,admission_.generation,code,&memory_));return py::bytes(reinterpret_cast<const char*>(b.data()),b.size());});}
+ py::dict rebind(py::handle target){return api([&]()->py::object{require_checkpoint_boundary();const auto code=read<Digest>(target);auto state=take(engine_.hot_checkpoint(&memory_));auto b=take(itch::encode_hot_checkpoint(state,admission_.capture,admission_.generation,code,&memory_));return py::bytes(reinterpret_cast<const char*>(b.data()),b.size());});}
  py::dict process(py::handle payload,py::handle offset,py::handle ordinal){return api([&](){
   const auto bytes=blob(payload,65535);
   const auto frame=read<std::uint64_t>(offset);

@@ -63,6 +63,15 @@ class ItchPartialProduct(ItchCompletedProduct):
         super().__init__(owner,admission)
         self.tail=tail
 
+    def seek(self,position,**_):
+        if type(position)is not int or position!=self.minimum:
+            raise ItchProductError('itch_partial_source_position_fixed')
+
+    def control(self,action,value=None):
+        if action not in ('book','seek','restart','pause','step'):
+            raise ItchProductError('itch_partial_source_requires_original_capsule')
+        super().control(action,value)
+
     def view(self,session):
         result=ItchProduct.view(self,session)
         admission=self.complete_admission

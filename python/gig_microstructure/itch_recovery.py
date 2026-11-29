@@ -326,7 +326,9 @@ class ItchRecovery:
     def restore_partial_source_capsule(cls,payload,admission,*,resource_budget_bytes=128*1024*1024):
         """Restore an active owner that admits only a matching completion of its pending frame."""
         native,receipt=cls._restore_capsule(payload,admission,resource_budget_bytes,partial=True)
-        result=cls._advanced_owner(native,admission.checkpoint)
+        result=cls.__new__(cls)
+        result._owner=native
+        result.admission=admission.checkpoint
         source=admission.source
         common=(int(receipt['residual_bytes']),int(receipt['next_frame']),int(receipt['next_ordinal']),receipt['residual_sha256'])
         if source.container=='binary_file':
