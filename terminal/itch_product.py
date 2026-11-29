@@ -139,17 +139,27 @@ class ItchProduct:
         value,a,image,tail=_admit(raw,expected_sha256);records=frames(tail)
         owner=ItchRecovery.restore(image,a,resource_budget_bytes=resource_budget_bytes)
         description=owner.describe()
+        status=owner.status()
+        minimum=int(status['source_records'])
         history=value.get('source_history',[])
-        if history and history[-1]['to_source_records']==int(owner.status()['source_records']):
+        if history and history[-1]['to_source_records']>minimum:
+            raise ItchProductError('itch_product_source_history_cursor')
+        if any(row['first_frame']!=int(description['initial_frame'])or row['first_ordinal']!=int(description['initial_ordinal'])for row in history):
+            raise ItchProductError('itch_product_source_history_boundary')
+        if history and history[-1]['to_source_records']==minimum:
             receipt=history[-1]
             profile=receipt.get('source_profile')
-            if profile==BOUNDARY_PROFILE and receipt['first_frame']+receipt['decoded_bytes']!=int(owner.status()['next_frame']):
+            next_frame=int(status['next_frame'])
+            if profile==BOUNDARY_PROFILE and receipt['first_frame']+receipt['decoded_bytes']!=next_frame:
                 raise ItchProductError('itch_product_decoded_source_boundary')
-            if profile in PARTIAL_PROFILES and records:
-                first=_packet(records[:1])
-                count=receipt['residual_bytes']
-                if count>=len(first) or digest(first[:count])!=receipt['residual_sha256']:
-                    raise ItchProductError('itch_product_partial_source_prefix_changed')
+            if profile in PARTIAL_PROFILES:
+                if (receipt['next_frame'],receipt['next_ordinal'])!=(next_frame,int(status['next_ordinal'])):
+                    raise ItchProductError('itch_product_partial_source_boundary')
+                if records:
+                    first=_packet(records[:1])
+                    count=receipt['residual_bytes']
+                    if count>=len(first) or digest(first[:count])!=receipt['residual_sha256']:
+                        raise ItchProductError('itch_product_partial_source_prefix_changed')
         if value['selected_book']>=len(description['books']):raise ItchProductError('itch_product_book')
         # Verify the entire authored suffix in isolation before selecting it. No
         # committed prefix transitions are applied;owner is not this probe object.
@@ -157,13 +167,11 @@ class ItchProduct:
         for payload in records:
             s=probe.status();step=probe.process(payload,frame_offset=int(s['next_frame']),ordinal=int(s['next_ordinal']))
             if not step['committed']:raise ItchProductError('itch_product_tail_rejected')
-        obj=cls.__new__(cls);obj.owner=owner;obj.description=description;obj.selected_book=value['selected_book'];obj.speed=value['speed'];obj.records=records;obj.offset=0;obj.playing=False;obj.base_image=image;obj.base_admission=a;obj.history=value['migration_history'];obj.minimum=int(owner.status()['source_records'])
+        obj=cls.__new__(cls);obj.owner=owner;obj.description=description;obj.selected_book=value['selected_book'];obj.speed=value['speed'];obj.records=records;obj.offset=0;obj.playing=False;obj.base_image=image;obj.base_admission=a;obj.history=value['migration_history'];obj.minimum=minimum
         # Exact source quanta are validated by the native reconstruction binding.
         # Present source Price(4)/shares;retain the underlying native rules/metrics.
         if int(description['source_price_quantum'])<=0 or int(description['source_lot_size'])<=0:raise ItchProductError('itch_product_source_units')
         obj.source_history=history
-        if obj.source_history and obj.source_history[-1]['to_source_records']>obj.minimum:raise ItchProductError('itch_product_source_history_cursor')
-        if any(row['first_frame']!=int(description['initial_frame'])or row['first_ordinal']!=int(description['initial_ordinal'])for row in obj.source_history):raise ItchProductError('itch_product_source_history_boundary')
         obj.owner.book(obj.selected_book,obj.depth);return obj
     @property
     def depth(self):return min(10,int(self.description['books'][self.selected_book]['limits']['max_snapshot_depth']))
@@ -191,7 +199,9 @@ class ItchProduct:
         status=candidate.status();result=candidate.process(self.records[self.offset],frame_offset=int(status['next_frame']),ordinal=int(status['next_ordinal']))
         if not result['committed']:raise ItchProductError('itch_product_source_rejected')
         candidate.book(self.selected_book,self.depth);next_offset=self.offset+1
-        self.owner,self.offset=candidate,next_offset;return True
+        self.owner,self.offset=candidate,next_offset
+        if self.offset==len(self.records):self.playing=False
+        return True
     def capture(self):
         raw=self.owner.checkpoint();a=dataclasses.replace(self.owner.admission,artifact_sha256=digest(raw))
         return build_bundle(raw,a,_packet(self.records[self.offset:]),selected_book=self.selected_book,speed=self.speed,history=self.history,source_history=self.source_history)
