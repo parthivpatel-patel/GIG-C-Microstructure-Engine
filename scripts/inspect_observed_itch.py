@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Show bounded context from a pinned private ITCH BinaryFile or single gzip capture."""
+"""Show bounded context from a pinned private ITCH BinaryFile or gzip capture."""
 import argparse
 from dataclasses import fields
 import json
@@ -28,7 +28,7 @@ def main(argv=None):
         if type(manifest) is not dict:
             raise ValueError('itch_observed_admission_fields')
         gzip = set(manifest) == {'container', 'container_sha256', 'decoded'}
-        if gzip and manifest['container'] != 'single_gzip':
+        if gzip and manifest['container'] not in ('single_gzip', 'gzip_members'):
             raise ValueError('itch_observed_container')
         original = manifest['decoded'] if gzip else manifest
         if type(original) is not dict or set(original) != {
@@ -38,7 +38,8 @@ def main(argv=None):
         source = read_private(args.source, limit=MAX_BYTES)
         admission = ObservedItchContextAdmission(**original)
         if gzip:
-            report = inspect_observed_gzip_source(source, admission, container_sha256=manifest['container_sha256'])
+            report = inspect_observed_gzip_source(source, admission,
+                container_sha256=manifest['container_sha256'], container=manifest['container'])
         else:
             report = inspect_observed_binary_source(source, admission)
     except (ValueError, OSError, RuntimeError):

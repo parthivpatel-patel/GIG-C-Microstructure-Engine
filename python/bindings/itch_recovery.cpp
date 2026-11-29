@@ -129,45 +129,48 @@ py::dict inspect_observed_binary(py::handle payload,py::handle metadata) {
  return out;
 }
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
-py::bytes decode_observed_gzip(py::handle payload,py::handle expected){
+py::tuple decode_observed_gzip(py::handle payload,py::handle expected,bool concatenate){
  constexpr std::size_t maximum=32U*1024U*1024U;
  const auto raw=blob(payload,maximum);
  const auto trusted=digest(expected);
  TrackedResource memory(std::pmr::get_default_resource(),64U*1024U*1024U);
  std::pmr::vector<std::byte> decoded(&memory);
+ std::size_t members=0;
  {
   py::gil_scoped_release release;
   if(raw.empty()||itch::sha256(raw)!=trusted)bad(ErrorCode::identity_mismatch,"itch.observed_gzip_digest");
-  itch::GzipLimits limits;
-  limits.max_compressed_bytes=maximum;
-  limits.max_decompressed_bytes=maximum;
-  auto reader=take(itch::GzipReader::create(limits,&memory));
-  const auto consume=[&](const itch::GzipFeed& feed){
-   if(feed.error){
-    using G=itch::GzipCode;
-    const auto code=feed.error.code;
-    const bool capacity=code==G::compressed_limit||code==G::decompressed_limit||code==G::expansion_limit||code==G::header_limit;
-    bad(capacity?ErrorCode::capacity:code==G::allocation_failure?ErrorCode::resource_exhausted:ErrorCode::malformed,
-        "itch.observed_gzip_integrity");
-   }
-   decoded.insert(decoded.end(),feed.output.begin(),feed.output.end());
-  };
   auto remaining=raw;
   while(!remaining.empty()){
-   const auto feed=reader.feed(remaining);
-   consume(feed);
-   if(!feed.consumed&&feed.output.empty())bad(ErrorCode::malformed,"itch.observed_gzip_progress");
-   remaining=remaining.subspan(feed.consumed);
+   if(members>=itch::recovery_max_gzip_members)bad(ErrorCode::capacity,"itch.observed_gzip_members");
+   itch::GzipLimits limits;
+   limits.max_compressed_bytes=remaining.size();
+   limits.max_decompressed_bytes=maximum-decoded.size();
+   auto reader=take(itch::GzipReader::create(limits,&memory));
+   while(!reader.member_verified()){
+    const auto feed=reader.feed(remaining);
+    if(feed.error){
+     using G=itch::GzipCode;
+     const auto code=feed.error.code;
+     const bool capacity=code==G::compressed_limit||code==G::decompressed_limit||code==G::expansion_limit||code==G::header_limit;
+     bad(capacity?ErrorCode::capacity:code==G::allocation_failure?ErrorCode::resource_exhausted:ErrorCode::malformed,
+         "itch.observed_gzip_integrity");
+    }
+    remaining=remaining.subspan(feed.consumed);
+    const auto expanded=decoded.size()+feed.output.size();
+    if(expanded>limits.expansion_slack_bytes&&
+       (expanded-limits.expansion_slack_bytes-1)/limits.max_expansion_ratio>=raw.size()-remaining.size())
+     bad(ErrorCode::capacity,"itch.observed_gzip_expansion");
+    decoded.insert(decoded.end(),feed.output.begin(),feed.output.end());
+    if(!feed.consumed&&feed.output.empty()&&!feed.member_ended)break;
+   }
+   const auto end=reader.finish(itch::EndKind::source_eof);
+   if(!end.complete||!end.member_verified)bad(ErrorCode::malformed,"itch.observed_gzip_truncated");
+   ++members;
+   if(!concatenate&&!remaining.empty())bad(ErrorCode::malformed,"itch.observed_gzip_trailing_data");
   }
-  for(;;){
-   const auto feed=reader.feed({});
-   consume(feed);
-   if(feed.output.empty())break;
-  }
-  const auto end=reader.finish(itch::EndKind::source_eof);
-  if(!end.complete||!end.member_verified||decoded.empty())bad(ErrorCode::malformed,"itch.observed_gzip_truncated");
+  if(decoded.empty())bad(ErrorCode::malformed,"itch.observed_gzip_empty");
  }
- return py::bytes(reinterpret_cast<const char*>(decoded.data()),decoded.size());
+ return py::make_tuple(py::bytes(reinterpret_cast<const char*>(decoded.data()),decoded.size()),write(members));
 }
 itch::SyntheticReconstructor bound_source_owner(std::span<const std::byte> checkpoint,
     const itch::DurableAdmission& admission,std::span<const std::byte> source,
@@ -395,7 +398,11 @@ void bind_itch_recovery(py::module_&m){
   return py::make_tuple(py::cast(std::move(owner)),write(boundary.decoded_bytes),py::str(hash.data(),hash.size()));
  });});
  m.def("decode_observed_itch_gzip",[](py::handle bytes,py::handle expected){return api([&](){
-  return decode_observed_gzip(bytes,expected);
+  auto result=decode_observed_gzip(bytes,expected,false);
+  return py::reinterpret_borrow<py::object>(result[0]);
+ });});
+ m.def("decode_observed_itch_gzip_members",[](py::handle bytes,py::handle expected){return api([&](){
+  return decode_observed_gzip(bytes,expected,true);
  });});
  const auto bind_partial=[&m]<class Tail>(const char* name,itch::RecoveryContainer container){
   m.def(name,[container](py::handle bytes,py::handle artifact,py::handle contract,
