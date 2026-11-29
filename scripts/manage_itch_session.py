@@ -11,6 +11,7 @@ from terminal.itch_product import load,migrate,save_new,digest,read_private,cont
 from gig_microstructure.itch_recovery import ItchRecovery,ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
 
 def finish_partial_frame(args,owner,tail):
+    from gig_microstructure.itch_capsule_store import ItchCapsulePersistenceError
     from terminal.itch_recovery import publish_new
     from terminal.itch_product import encoded
 
@@ -33,8 +34,15 @@ def finish_partial_frame(args,owner,tail):
              'frame_sha256':frame_sha256,'frame_offset':str(tail.next_frame),'ordinal':str(tail.next_ordinal),
              'retained_prefix':dataclasses.asdict(tail),'provider_connected':False}
     receipt_bytes=encoded(receipt)
-    ItchRecovery.persist_checkpoint_file(str(checkpoint_path),checkpoint,admission)
     receipt['receipt_sha256']=digest(receipt_bytes)
+    try:
+        ItchRecovery.persist_checkpoint_file(str(checkpoint_path),checkpoint,admission)
+    except ItchCapsulePersistenceError as error:
+        if not error.published and not error.publication_unknown:
+            raise
+        return {**receipt,'status':'CHECKPOINT_PUBLICATION_REQUIRES_REOPEN',
+                'checkpoint_published':error.published,'publication_unknown':error.publication_unknown,
+                'directory_fsync_completed':error.directory_fsync_completed}
     try:
         publish_new(receipt_path,receipt_bytes)
     except (ValueError,OSError,RuntimeError):
