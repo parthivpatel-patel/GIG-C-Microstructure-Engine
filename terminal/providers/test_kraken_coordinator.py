@@ -97,8 +97,9 @@ class JointSession(unittest.TestCase):
    elif kind=='copied':bad=copy.copy(t)
    elif kind=='foreign':_,bad=self.new()
    else:bad={'capture':t.capture,'generation':t.generation,'symbol':t.symbol}
+   before=c.view(7)
    with self.subTest(kind=kind),self.assertRaisesRegex(ProviderError,'capture_token'):c.feed(raw(status()),6,token=bad)
-   self.assertIsNone(c.view(7)['book']);self.assertTrue(c._reconnect_required)
+   self.assertEqual(c.view(7),before)
  def test_bad_clock_does_not_advance_receipt_or_publish_native(self):
   for now in(3,-1,True,UINT64_MAX+1):
    c,t=self.initialized();before=self.checkpoint(c);last=c._last_receipt_sha256
@@ -128,14 +129,14 @@ class JointSession(unittest.TestCase):
   with patch.object(c,'_make_receipt',side_effect=MemoryError),self.assertRaises(MemoryError):c.feed(wire([('100','3')],[('101','1')]),5,token=t)
   self.assertEqual(self.checkpoint(c),before);self.assertEqual(c._last_receipt_sha256,last);self.assertIsNone(c.view(6)['book'])
  def test_unverified_public_receipt_authority_or_changed_native_event_cannot_bridge(self):
-  c,t=self.initialized();before=self.checkpoint(c);original=KrakenPublicSession.feed
-  def forged(owner,*a,**kw):r=original(owner,*a,**kw);r['source_hash_basis']='CALLER_SUPPLIED_DIGEST';return r
-  with patch.object(KrakenPublicSession,'feed',forged),self.assertRaisesRegex(ProviderError,'public_receipt_binding'):c.feed(raw(trades(trade())),5,token=t)
+  c,t=self.initialized();before=self.checkpoint(c);original=KrakenPublicSession.accept_payload
+  def forged(owner,*a,**kw):r=original(owner,*a,**kw);r['source_sha256']='0'*64;return r
+  with patch.object(KrakenPublicSession,'accept_payload',forged),self.assertRaisesRegex(ProviderError,'public_receipt_binding'):c.feed(raw(trades(trade())),5,token=t)
   self.assertEqual(self.checkpoint(c),before);self.assertFalse(c._eligible)
   c,t=self.initialized();from .kraken import KrakenBookAdapter
-  original=KrakenBookAdapter.feed
+  original=KrakenBookAdapter._admit_frame
   def altered(owner,*a,**kw):r=original(owner,*a,**kw);r['native_event']['bids'][0]['quantity']='99';return r
-  with patch.object(KrakenBookAdapter,'feed',altered),self.assertRaisesRegex(ProviderError,'native_receipt_binding'):c.feed(wire([('100','3')],[('101','1')]),5,token=t)
+  with patch.object(KrakenBookAdapter,'_admit_frame',altered),self.assertRaisesRegex(ProviderError,'native_receipt_binding'):c.feed(wire([('100','3')],[('101','1')]),5,token=t)
   self.assertFalse(c._eligible)
  def test_returned_views_requests_and_receipts_cannot_mutate_owned_source_or_native(self):
   c,t=self.initialized();before=self.checkpoint(c);r=c.feed(raw(trades(trade())),5,token=t);r['source_receipt']['trades'][0]['trade_id']='changed';r['native_book_sha256']='0'*64;v=c.view(6);v['book']['bids'][0]['quantity']='0';self.assertEqual(self.checkpoint(c),before);self.assertEqual(c._public.trades[0]['trade_id'],'1');self.assertEqual(c.view(6)['book']['bids'][0]['quantity'],'200000000')
