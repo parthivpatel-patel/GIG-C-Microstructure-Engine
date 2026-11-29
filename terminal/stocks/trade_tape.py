@@ -27,11 +27,12 @@ def _amount(value):
 
 def _wire(value):return {'numerator':str(value.numerator),'denominator':str(value.denominator)}
 
-def reconcile(history,symbol,generation,*,cancellation_contract=None,include_action_lineage=False):
+def reconcile(history,symbol,generation,*,cancellation_contract=None,include_action_lineage=False,include_valuation=False):
  if type(history)is not list or len(history)>256:raise ValueError('trade_tape_record_budget')
  if type(symbol)is not str or not re.fullmatch(r'[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?',symbol) or type(generation)is not int or not 0<=generation<2**53:raise ValueError('trade_tape_scope')
  if cancellation_contract is not None and (type(cancellation_contract) is not str or cancellation_contract not in CANCEL_ORIGINS):raise ValueError('trade_tape_cancel_contract')
  if type(include_action_lineage)is not bool:raise ValueError('trade_tape_lineage_profile')
+ if type(include_valuation)is not bool:raise ValueError('trade_tape_valuation_profile')
  active={};retired=set();seen={};parents=[];actions=[];prior=0;origin=None;session=None;duplicates=corrections=cancels=processed=relevant=0;error=None
  for row in history:
   receipt=None
@@ -98,10 +99,22 @@ def reconcile(history,symbol,generation,*,cancellation_contract=None,include_act
   except (Rejected,KeyError,TypeError,AttributeError)as exc:
    error={'code':str(exc)if isinstance(exc,Rejected)else'SCHEMA','receipt_index':receipt if type(receipt)is int and 0<=receipt<2**53 else None};break
  trades=sorted(active.values(),key=lambda r:r['original_receipt'])
- result={'schema':'gig.bounded.trade_reconciliation.v2','source_session_id':session,'symbol':symbol,'generation':generation,'state':'UNRESOLVED'if error else'CONSISTENT_RETAINED_WINDOW'if seen else'NO_TRADE_INPUT','origin':origin or'UNAVAILABLE','input_records':len(history),'relevant_records':relevant,'accepted_prefix_records':processed,'duplicate_records':duplicates,'applied_corrections':corrections,'applied_cancels':cancels,'active_count':len(trades),'trades':trades,'error':error,'corrected_size_sum':None if error or not seen else _wire(sum((_amount(r['size'])for r in trades),Fraction())),'source_sha256':parents,'complete_tape':False,'order_book_mutations':0,'cancellation_contract':cancellation_contract,'policy':'Exact normalized references in capture order;source time retained,not reordered. No complete initial tape,exchange sequence,aggressor,lot conversion or L3 state inferred. Observed cancellation codes unqualified.'}
+ size_sum=gross=None
+ if not error and seen:
+  size_sum=Fraction()
+  if include_valuation:gross=Fraction()
+  for trade in trades:
+   quantity=_amount(trade['size'])
+   size_sum+=quantity
+   if gross is not None:gross+=_amount(trade['price'])*quantity
+ result={'schema':'gig.bounded.trade_reconciliation.v2','source_session_id':session,'symbol':symbol,'generation':generation,'state':'UNRESOLVED'if error else'CONSISTENT_RETAINED_WINDOW'if seen else'NO_TRADE_INPUT','origin':origin or'UNAVAILABLE','input_records':len(history),'relevant_records':relevant,'accepted_prefix_records':processed,'duplicate_records':duplicates,'applied_corrections':corrections,'applied_cancels':cancels,'active_count':len(trades),'trades':trades,'error':error,'corrected_size_sum':None if size_sum is None else _wire(size_sum),'source_sha256':parents,'complete_tape':False,'order_book_mutations':0,'cancellation_contract':cancellation_contract,'policy':'Exact normalized references in capture order;source time retained,not reordered. No complete initial tape,exchange sequence,aggressor,lot conversion or L3 state inferred. Observed cancellation codes unqualified.'}
  if cancellation_contract==ALPACA_CANCEL_PROFILE:
   result['policy']='Alpaca stock v2 action C on the exact matching retained IEX trade. Action E stays unresolved. Derivation covers one bounded capture generation;original observations and book state are preserved.'
  if include_action_lineage:
   result['action_lineage']=actions
+ if include_valuation:
+  result['valuation']={'scope':'RECONCILED_RETAINED_TRADES',
+                       'gross_price_times_size':None if gross is None else _wire(gross),
+                       'volume_weighted_price':_wire(gross/size_sum) if gross is not None and size_sum else None}
  result['canonical_sha256']=hashlib.sha256(json.dumps(result,sort_keys=True,separators=(',',':')).encode()).hexdigest()
  return result
