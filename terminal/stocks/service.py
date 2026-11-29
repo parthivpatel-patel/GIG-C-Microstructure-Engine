@@ -507,15 +507,20 @@ class StockWorkspace:
                         from .quote_analytics import analyze
                         result={'feed':'iex','scope':'single-venue IEX only;not consolidated or full L2/3','components':{},'bars':[]}
                         exclusive_end=str(datetime.date.fromisoformat(end)+datetime.timedelta(days=1))
-                        requests=[('bars',f'https://data.alpaca.markets/v2/stocks/{ticker}/bars?timeframe={timeframe}&start={start}T00:00:00Z&end={exclusive_end}T00:00:00Z&feed=iex&adjustment=raw&limit=256',prices.bars),('quotes',f'https://data.alpaca.markets/v2/stocks/{ticker}/quotes/latest?feed=iex',prices.quote),('trades',f'https://data.alpaca.markets/v2/stocks/{ticker}/trades/latest?feed=iex',prices.trade)]
+                        from .historical_v2 import ns,utc
+                        from urllib.parse import urlencode
+                        lower=ns(start+'T00:00:00Z');upper=ns(exclusive_end+'T00:00:00Z')
+                        # Alpaca accepts inclusive endpoints. Preserve the public
+                        # half-open reporting interval without admitting the next day.
+                        query=urlencode({'timeframe':timeframe,'start':utc(lower),'end':utc(upper-1),
+                                         'feed':'iex','adjustment':'raw','limit':256})
+                        requests=[('bars',f'https://data.alpaca.markets/v2/stocks/{ticker}/bars?{query}',prices.bars),('quotes',f'https://data.alpaca.markets/v2/stocks/{ticker}/quotes/latest?feed=iex',prices.quote),('trades',f'https://data.alpaca.markets/v2/stocks/{ticker}/trades/latest?feed=iex',prices.trade)]
                         for index,(kind,url,parse) in enumerate(requests):
                             if index:await asyncio.sleep(1.01)
                             try:
                                 data,digest=await self.fetch(provider,url,headers,market_grant=market_grant);parsed=parse(data,ticker)
                                 if kind=='bars':
-                                    from terminal.providers.kraken import timestamp_ns
-                                    lower=int(timestamp_ns(start+'T00:00:00Z'));upper=int(timestamp_ns(exclusive_end+'T00:00:00Z'))
-                                    if any(not lower<=int(timestamp_ns(row['timestamp']))<upper for row in parsed['bars']):raise AccessError('bar_outside_requested_UTC_calendar_interval')
+                                    if any(not lower<=ns(row['timestamp'])<upper for row in parsed['bars']):raise AccessError('bar_outside_requested_UTC_calendar_interval')
                                     result.update(parsed);result['timeframe']=timeframe;result['requested_interval']={'start':start+'T00:00:00Z','exclusive_end':exclusive_end+'T00:00:00Z','meaning':'user end date inclusive;latest bar completeness unknown'}
                                 else:result[kind]=parsed
                                 urls.append(url);hashes.append(digest);source_records.append({'component':kind,'url':url,'sha256':digest,'received_at':datetime.datetime.now(datetime.timezone.utc).isoformat()});result['components'][kind]={'status':'AVAILABLE'}
