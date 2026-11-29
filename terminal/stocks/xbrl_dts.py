@@ -246,11 +246,10 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
   elif node.name==tag(L,'linkbase'):
    if key in reference_roles:
     roles=reference_roles[key]
-    for link in node.children:
-     if link.name in (tag(L,'roleRef'),tag(L,'arcroleRef')):continue
-     if (link.attrs.get(tag(XL,'type'))!='extended' or
-         roles and roles!={link.name}):
-      raise XBRLError('dts_instance_linkbase_role_content')
+    extended_links=[link for link in node.children if link.name not in(tag(L,'roleRef'),tag(L,'arcroleRef'))]
+    if (roles and not extended_links or any(link.attrs.get(tag(XL,'type'))!='extended' or
+         roles and roles!={link.name} for link in extended_links)):
+     raise XBRLError('dts_instance_linkbase_role_content')
    linkbases.append((key,node))
    if extended_discovery:extend(key,node,depth)
   else:raise XBRLError('dts_document_root')

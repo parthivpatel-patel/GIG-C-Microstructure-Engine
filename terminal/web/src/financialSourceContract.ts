@@ -40,7 +40,8 @@ type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{foo
  documents:{uri:string;source:SourceFiling&{permission_reference_sha256:string|null}}[];
  facts:(InlineTraceValue&{expanded_concept:string;segments:InlineSegment[]})[]};source:SourceFiling;origin:string;contexts:Record<string,Context>;units:Record<string,Unit>;facts:SourceFact[];unsupported_nodes:unknown[];canonical_sha256:string;[key:string]:unknown};
 type Declaration={type:string|null;period_type:string|null;balance:string|null;abstract:boolean;nillable:boolean;substitution_group:string|null};
-type Graph={inline_linkbase_references?:InlineLinkbaseRef[];instance_uri?:string;instance_linkbase_references?:(LinkbaseRef&{uri:string})[];namespace_import_locations?:Record<string,string>;schema:string;origin:string;instance_sha256?:string;document_set_sha256?:string;original_inline_documents?:{uri:string;source_sha256:string}[];permission_reference_sha256s?:(string|null)[];canonical_sha256:string;structural_closure:boolean;unresolved:unknown[];documents:{uri:string;sha256:string;kind:string}[];concepts:Record<string,{declaration:Declaration;source_documents:string[]}>;type_declarations?:Record<string,{declaration:{base:string|null;unsupported:unknown[];facets:{kind:string;value:string}[]}}>;definition:{role:string;source_uri:string;arcs:{from:string;to:string;source_uri:string;kind?:string}[]}[];effective_relationships:{sha256:string;profile:string;networks:{kind:string;role:string;usable:boolean;arcs:Arc[];roots:string[];issues:string[]}[]};[key:string]:unknown};
+type DtsEdge={kind:string;from:string;to:string;fragment?:string;role_uri?:string};
+type Graph={discovery_edges?:DtsEdge[];inline_linkbase_references?:InlineLinkbaseRef[];instance_uri?:string;instance_linkbase_references?:(LinkbaseRef&{uri:string})[];namespace_import_locations?:Record<string,string>;schema:string;origin:string;instance_sha256?:string;document_set_sha256?:string;original_inline_documents?:{uri:string;source_sha256:string}[];permission_reference_sha256s?:(string|null)[];canonical_sha256:string;structural_closure:boolean;unresolved:unknown[];documents:{uri:string;sha256:string;kind:string}[];concepts:Record<string,{declaration:Declaration;source_documents:string[]}>;type_declarations?:Record<string,{declaration:{base:string|null;unsupported:unknown[];facets:{kind:string;value:string}[]}}>;definition:{role:string;source_uri:string;arcs:{from:string;to:string;source_uri:string;kind?:string}[]}[];effective_relationships:{sha256:string;profile:string;networks:{kind:string;role:string;usable:boolean;arcs:Arc[];roots:string[];issues:string[]}[]};[key:string]:unknown};
 type Confidence={basis:'SUPPLIED_ORIGINAL_AUDIT_RECEIPT';independent_issuer_authentication:false;browser_original_xml_validation:false};
 type Header={instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;collection_sha256:string;status:string;reason:string|null;source_confidence:Confidence;read_only:true;provider_requested:false;sha256:string};
 export type SourceAccountingPacket=Header&{schema:'gig.backend.company_source_accounting.v1';accounting:Accounting;source:Parsed|null;dts:Graph|null};
@@ -117,6 +118,7 @@ function importLocations(value:Record<string,string>|undefined,uris:Set<string>)
     entries.some(([namespace,uri])=>namespace.length>512||! /^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/.test(namespace)||
      typeof uri!=='string'||!uris.has(uri)))bad();
 }
+const sourceNcName=/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const linkbaseRole = /^http:\/\/www\.xbrl\.org\/2003\/role\/(?:calculation|definition|label|presentation|reference)LinkbaseRef$/;
 function linkbaseDestination(ref:LinkbaseRef, base:string){
  if(!ref||typeof ref.href!=='string'||ref.href.length>512||
@@ -138,7 +140,10 @@ function admitDirectLinkbaseReferences(source:Parsed, graph:Graph) {
  const refs=isInline?inline:plain, bound=isInline?inlineBound:plainBound;
  if(!Array.isArray(refs)||refs.length<1||refs.length>16||!Array.isArray(bound)||bound.length!==refs.length)return bad();
  const roles=new Map<string,string>();
+ const taxonomy=new Map(graph.documents.map(doc=>[doc.uri,doc.kind]));
  const documents=new Map((source.document_set?.documents??[]).map(row=>[row.uri,row.source.source_sha256]));
+ const expected=new Map<string,number>();
+ if(!Array.isArray(graph.discovery_edges)||graph.discovery_edges.length>4096)return bad();
  let priorDocument='', ordinal=1;
  for(let i=0;i<refs.length;i++){
   const ref=refs[i], receipt=bound[i];
@@ -154,12 +159,31 @@ function admitDirectLinkbaseReferences(source:Parsed, graph:Graph) {
   const uri=linkbaseDestination(ref,document);
   if(document===priorDocument&&ref.source_ordinal<=ordinal||
      receipt.uri!==uri||receipt.href!==ref.href||receipt.role!==ref.role||receipt.source_ordinal!==ref.source_ordinal||
-     !graph.documents.some(doc=>doc.kind==='linkbase'&&doc.uri===uri))return bad();
+     taxonomy.get(uri)!=='linkbase')return bad();
+  const edge=canonical([document,uri]);
+  expected.set(edge,(expected.get(edge)??0)+1);
   if(ref.role!==null&&roles.has(uri)&&roles.get(uri)!==ref.role)return bad();
   if(ref.role!==null)roles.set(uri,ref.role);
   priorDocument=document;
   ordinal=ref.source_ordinal;
  }
+ for(const edge of graph.discovery_edges){
+  if(!edge||typeof edge.from!=='string'||typeof edge.to!=='string')return bad();
+  if(edge.kind==='linkbase'&&(edge.from===instance||documents.has(edge.from))){
+   const key=canonical([edge.from,edge.to]), count=expected.get(key)??0;
+   if(!count)return bad();
+   if(count===1)expected.delete(key);else expected.set(key,count-1);
+  }
+  if(edge.kind==='linkbase_concept'||edge.kind==='linkbase_role'||edge.kind==='linkbase_arcrole'){
+   if(!taxonomy.has(edge.from)||taxonomy.get(edge.to)!=='schema'||
+      typeof edge.fragment!=='string'||!sourceNcName.test(edge.fragment)||
+      (edge.kind==='linkbase_concept'?edge.role_uri!==undefined:
+       typeof edge.role_uri!=='string'||edge.role_uri.length>512||
+       !/^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/.test(edge.role_uri)))return bad();
+  }
+ }
+ if(expected.size)return bad();
+
 }
 async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonical_sha256');await identity(g,'canonical_sha256');const inline=s.schema==='gig.sec.xbrl.inline_set.v1';if((inline?g.schema!=='gig.sec.xbrl.dts_set.v1'||g.document_set_sha256!==s.source.source_sha256:s.schema!=='gig.sec.xbrl.instance.v1'||g.schema!=='gig.sec.xbrl.dts.v1'||g.instance_sha256!==s.source.source_sha256)||s.source.issuer_cik!==cik||g.structural_closure!==true||g.unresolved.length||s.unsupported_nodes.length||s.origin!==s.source.origin||g.origin!==s.origin||!Array.isArray(s.facts)||s.facts.length>4096||Object.keys(s.contexts).length>512||Object.keys(s.units).length>128||!g.documents.length||g.documents.length>16||!hash(s.source.source_sha256))bad();const receipts=new Map<string,string>();for(const d of g.documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||receipts.has(d.uri))bad();receipts.set(d.uri,d.sha256)}admitDirectLinkbaseReferences(s,g);for(const [name,entry]of Object.entries(g.concepts)){const d=entry.declaration;if(!qname(name)||!d||typeof d.abstract!=='boolean'||typeof d.nillable!=='boolean'||d.type!==null&&!qname(d.type)||d.period_type!==null&&!['instant','duration'].includes(d.period_type)||d.balance!==null&&!['debit','credit'].includes(d.balance)||!Array.isArray(entry.source_documents)||!entry.source_documents.length||entry.source_documents.some(uri=>!receipts.has(uri)))bad()}await identity(g.effective_relationships);if(!Array.isArray(g.effective_relationships.networks)||g.effective_relationships.networks.length>64)bad();for(const n of g.effective_relationships.networks){if(!['presentation','calculation'].includes(n.kind)||typeof n.role!=='string'||typeof n.usable!=='boolean'||!Array.isArray(n.arcs)||n.arcs.length>4096||!Array.isArray(n.roots)||!Array.isArray(n.issues)||n.issues.some(v=>typeof v!=='string'))bad();for(const arc of n.arcs)if(!g.concepts[arc.from]||!g.concepts[arc.to]||!Array.isArray(arc.provenance)||!arc.provenance.length||arc.provenance.some(v=>receipts.get(v.source_uri)!==v.source_sha256))bad()}const seen=new Set<string>();
  for(const c of Object.values(s.contexts)){if(c.issuer_cik!==cik||! /^[0-9]{1,10}$/.test(c.identifier_lexical)||c.identifier_lexical.padStart(10,'0')!==cik||!Array.isArray(c.dimensions)||!Array.isArray(c.opaque_segment))bad();const per=c.period;if(!(per.kind==='forever'&&per.start===null&&per.end===null||per.kind==='instant'&&per.start===null&&date(per.end)||per.kind==='duration'&&date(per.start)&&date(per.end)&&per.start<=per.end))bad();await identity({issuer_cik:cik,period:per,dimensions:c.dimensions,opaque_segment:c.opaque_segment,sha256:c.semantic_sha256})}
@@ -167,7 +191,6 @@ async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonica
  for(const f of s.facts){if(!hash(f.source_fact_id)||seen.has(f.source_fact_id)||!qname(f.concept)||!s.contexts[f.context_ref]||s.contexts[f.context_ref].semantic_sha256!==f.context_sha256||f.unit_ref!==null&&s.units[f.unit_ref]?.semantic_sha256!==f.unit_sha256)bad();seen.add(f.source_fact_id);const core={...f};delete(core as Partial<SourceFact>).source_fact_id;if(!inline&&core.admission==='CONFLICTED_EXACT_VALUES')core.admission='ADMITTED_PROFILE';await identity({[inline?'document_set_sha256':'source_sha256']:s.source.source_sha256,fact:core,sha256:f.source_fact_id})}
 }
 
-const noteId=/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 function admitInlineFootnoteSummary(summary:InlineFootnoteSummary|undefined){
  if(summary!==undefined&&(!summary||Object.keys(summary).sort().join(',')!=='notes,relationships,sha256'||
     !hash(summary.sha256)||!Number.isInteger(summary.notes)||summary.notes<1||summary.notes>64||
@@ -190,7 +213,7 @@ async function verifyInlineFootnotes(source:Parsed,audit:InlineReceipt,documents
   part.node_ordinal>=0&&part.node_ordinal<30000;
  const notes=new Set<string>();
  for(const note of footnotes.notes){
-  if(!note||typeof note.id!=='string'||!noteId.test(note.id)||notes.has(note.id)||
+  if(!note||typeof note.id!=='string'||!sourceNcName.test(note.id)||notes.has(note.id)||
      typeof note.language!=='string'||!/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/.test(note.language)||
      note.title!==null&&(typeof note.title!=='string'||[...note.title].length>512)||
      typeof note.text!=='string'||!/\S/u.test(note.text)||[...note.text].length>16384||
@@ -208,7 +231,7 @@ async function verifyInlineFootnotes(source:Parsed,audit:InlineReceipt,documents
  const facts=new Map(source.facts.map((fact,i)=>[fact.source_fact_id,source.document_set?.facts[i].segments[0].id]));
  const linked=new Set<string>(),pairs=new Set<string>();
  for(const relationship of footnotes.relationships){
-  if(!relationship||!hash(relationship.source_fact_id)||!noteId.test(facts.get(relationship.source_fact_id)??'')||
+  if(!relationship||!hash(relationship.source_fact_id)||!sourceNcName.test(facts.get(relationship.source_fact_id)??'')||
      !notes.has(relationship.footnote_id)||!exists(relationship.source)||relationship.source.id!==null||
      sourceNodes.has(canonical([relationship.source.document_uri,relationship.source.node_ordinal]))||
      relationship.order!==null&&(typeof relationship.order!=='string'||
