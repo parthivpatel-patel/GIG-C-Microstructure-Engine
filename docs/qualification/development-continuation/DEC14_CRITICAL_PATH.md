@@ -7,14 +7,14 @@ available.
 
 | # | Workstream | Next completion criterion |
 | --- | --- | --- |
-| 1 | IEX | Verify documented correction/cancellation semantics on authored messages and confirm reconnect/backfill behavior across faults. For observed completion, retain authorized venue/session evidence and reconcile bounded gaps and actions. Record any sequence or tape coverage limits. |
-| 2 | Nasdaq ITCH | Qualify the pinned independent implementation on authored fixtures. Then use authorized, privately staged bytes for a source-hash-bound, full-size streaming comparison with restart and integrity checks. Distinguish oracle agreement on a shared input from official source completeness and initialization evidence. |
+| 1 | IEX | Offline correction/cancellation and reconnect/backfill checks pass. Observed closure still requires authorized venue/session evidence and reconciliation of bounded gaps and actions. Record sequence and tape coverage limits. |
+| 2 | Nasdaq ITCH | Pinned software candidate passed authored checks. The private full-archive gzip verifier is ready. GIG still needs a bounded full-size replay/compare path with restart and integrity checks, plus an authorized local comparison. Record initial-state authority and separate shared-input agreement from source completeness. |
 | 3 | LOBSTER | Apply the separate processing gate to the staged sample. Validate original archive and exact member hashes, verify aligned message/reference rows, and compare only the supplied five levels. Keep receipts private. |
-| 4 | Native recovery | Finish versioned checkpoint/capsule operations with old/new identity, replay equivalence, crash-safe outputs and explicit unsupported-version refusal. Exercise binary and compressed forms, partial frame and completed replay, corruption, bounds and process restart. |
+| 4 | Native recovery | Active checkpoints and supported finished and partial v1 capsules can be rebound explicitly, with binary/single-gzip/multi-member evidence and immutable CLI publication. Remaining work concerns supported full-size source recovery and any future format with an explicit migration contract. |
 | 5 | Complex DRS | Implement precisely scoped typed-domain and cross-base cases supported by normative contracts. Use original-source positive and negative fixtures to prove behavior and retain explicit unsupported outcomes. |
-| 6 | Inline XBRL and OIM | Address bounded fraction and target representations and their exact source and OIM conversion semantics. Test malformed or ambiguous inputs and retain unsupported cases explicitly. |
-| 7 | Issuer accounting | Prove original issuer/declaration binding and statement/vintage reconstruction against a vetted, bounded reference. Record unknowns and incomplete statements without alias or value inference. |
-| 8 | Nasdaq Trader and SEC | Test immutable source and freshness receipts and unambiguous reconciliation on authored cases. For observed closure, use authorized official directory and SEC issuer sources and retain a source-bound discrepancy report. |
+| 6 | Inline XBRL and OIM | Registry 4/5 short-year Gregorian date slice is admitted under V4. Bounded fraction and named target representations and their exact source and OIM conversion semantics remain open. |
+| 7 | Issuer accounting | Exact fixed-point values and limits agree across Python and the browser. Prove original issuer/declaration binding and statement/vintage reconstruction against a vetted reference. Record unknowns and incomplete statements. |
+| 8 | Nasdaq Trader and SEC | Authored exact-ticker reconciliation with both source hashes and browser checks passes. For observed closure, use authorized official directory and SEC issuer sources and retain a source-bound discrepancy report. |
 | 9 | A18 and A19 | Finish remaining A18 source-to-evidence gaps explicitly. Present the prospective A19 decision to the owner. Keep H02 wording and historical estimator acceptance distinct from the proposed decision. [A18 mapping](H08_REQUIREMENT_TRACE.md) · [A19 proposal](A19_PROSPECTIVE_ESTIMATOR.md) |
 
 ## Shortest critical path
