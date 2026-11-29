@@ -150,6 +150,30 @@ itch::SyntheticReconstructor partial_source_owner(std::span<const std::byte> che
  tail=result.tail;
  return std::move(result.owner);
 }
+itch::SyntheticReconstructor partial_capsule_owner(std::span<const std::byte> bytes,
+    const itch::PartialSourceCapsuleAdmission& admission,itch::PartialSourceTail& tail,
+    TrackedResource& memory){
+ auto restored=take(itch::restore_partial_source_capsule(bytes,admission,&memory));
+ tail=restored.tail;
+ return std::move(restored.owner);
+}
+template<class Tail>
+py::dict partial_receipt(const Tail& tail){
+ const auto hash=itch::hex_digest(tail.residual_sha256);
+ py::dict receipt;
+ if constexpr(std::is_same_v<Tail,itch::PartialBinaryTail>){
+  receipt["source_offset"]=write(tail.source_offset);
+ }else{
+  receipt["decompressed_offset"]=write(tail.decompressed_offset);
+  const auto decompressed=itch::hex_digest(tail.decompressed_sha256);
+  receipt["decompressed_sha256"]=py::str(decompressed.data(),decompressed.size());
+ }
+ receipt["residual_bytes"]=write(tail.residual_bytes);
+ receipt["next_frame"]=write(tail.next_location.frame_offset.value());
+ receipt["next_ordinal"]=write(tail.next_location.ordinal.value());
+ receipt["residual_sha256"]=py::str(hash.data(),hash.size());
+ return receipt;
+}
 #endif
 class ItchRecovery {
  TrackedResource memory_;
@@ -178,6 +202,13 @@ public:
 #endif
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
  ItchRecovery(std::span<const std::byte>b,const itch::CompletionCapsuleAdmission&a,std::size_t budget):memory_(std::pmr::get_default_resource(),budget),admission_(a.checkpoint),engine_(take(itch::restore_completion_capsule(b,a,&memory_))){}
+ ItchRecovery(std::span<const std::byte> bytes,const itch::PartialSourceCapsuleAdmission& admission,
+             std::size_t budget,itch::PartialSourceTail& tail)
+ :memory_(std::pmr::get_default_resource(),budget),admission_(admission.checkpoint),
+  engine_(partial_capsule_owner(bytes,admission,tail,memory_)),
+  pending_tail_(std::visit([](const auto& retained){
+   return PendingTail{retained.next_location,retained.residual_bytes,retained.residual_sha256};
+  },tail)) {}
 #endif
  py::dict status(){return api([&](){
   const auto cursor=engine_.context().next_location();
@@ -339,20 +370,7 @@ void bind_itch_recovery(py::module_&m){
    Tail tail{};
    auto owner=std::make_unique<ItchRecovery>(blob(bytes,itch::durable_max_bytes),admission,limit,
        blob(source,32U*1024U*1024U),spec,tail);
-   const auto hash=itch::hex_digest(tail.residual_sha256);
-   py::dict receipt;
-   if constexpr(std::is_same_v<Tail,itch::PartialBinaryTail>){
-    receipt["source_offset"]=write(tail.source_offset);
-   }else{
-    receipt["decompressed_offset"]=write(tail.decompressed_offset);
-    const auto decompressed=itch::hex_digest(tail.decompressed_sha256);
-    receipt["decompressed_sha256"]=py::str(decompressed.data(),decompressed.size());
-   }
-   receipt["residual_bytes"]=write(tail.residual_bytes);
-   receipt["next_frame"]=write(tail.next_location.frame_offset.value());
-   receipt["next_ordinal"]=write(tail.next_location.ordinal.value());
-   receipt["residual_sha256"]=py::str(hash.data(),hash.size());
-   return py::make_tuple(py::cast(std::move(owner)),receipt);
+   return py::make_tuple(py::cast(std::move(owner)),partial_receipt(tail));
   });});
  };
  bind_partial.operator()<itch::PartialBinaryTail>("resume_itch_partial_binary_source",itch::RecoveryContainer::binary_file);
@@ -366,21 +384,49 @@ void bind_itch_recovery(py::module_&m){
   itch::SourceRecoveryAdmission s{static_cast<itch::RecoveryContainer>(kind),digest(source_hash),a.capture,a.generation,{itch::ByteOffset{offset},itch::ByteOffset{offset+2},itch::RecordOrdinal{read<std::uint64_t>(ordinal)}}};
   return py::cast(std::make_unique<ItchRecovery>(blob(bytes,itch::durable_max_bytes),a,n,blob(source,32U*1024U*1024U),s,true));
  });});
- m.def("encode_itch_completion_capsule",[](py::handle bytes,py::handle artifact,py::handle contract,py::handle code,py::handle capture,py::handle generation,py::handle budget,py::handle source,py::handle source_hash,py::handle container,py::handle frame,py::handle ordinal){return api([&](){
-  const auto n=read<std::size_t>(budget);if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");
-  itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};
-  const auto kind=read<unsigned>(container);if(kind>static_cast<unsigned>(itch::RecoveryContainer::gzip_members))bad(ErrorCode::unsupported,"itch.source_container");const auto offset=read<std::uint64_t>(frame);if(offset>UINT64_MAX-2)bad(ErrorCode::overflow,"itch.source_position");
-  itch::SourceRecoveryAdmission spec{static_cast<itch::RecoveryContainer>(kind),digest(source_hash),a.capture,a.generation,{itch::ByteOffset{offset},itch::ByteOffset{offset+2},itch::RecordOrdinal{read<std::uint64_t>(ordinal)}}};
-  TrackedResource memory(std::pmr::get_default_resource(),n);const auto result=take(itch::encode_completion_capsule(blob(bytes,itch::durable_max_bytes),a,blob(source,32U*1024U*1024U),spec,&memory));
-  return py::bytes(reinterpret_cast<const char*>(result.data()),result.size());
- });});
- m.def("restore_itch_completion_capsule",[](py::handle bytes,py::handle capsule_hash,py::handle artifact,py::handle contract,py::handle code,py::handle capture,py::handle generation,py::handle budget,py::handle source_hash,py::handle container,py::handle frame,py::handle ordinal){return api([&](){
-  const auto n=read<std::size_t>(budget);if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");
-  itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};
-  const auto kind=read<unsigned>(container);if(kind>static_cast<unsigned>(itch::RecoveryContainer::gzip_members))bad(ErrorCode::unsupported,"itch.source_container");const auto offset=read<std::uint64_t>(frame);if(offset>UINT64_MAX-2)bad(ErrorCode::overflow,"itch.source_position");
-  itch::SourceRecoveryAdmission spec{static_cast<itch::RecoveryContainer>(kind),digest(source_hash),a.capture,a.generation,{itch::ByteOffset{offset},itch::ByteOffset{offset+2},itch::RecordOrdinal{read<std::uint64_t>(ordinal)}}};
-  return py::cast(std::make_unique<ItchRecovery>(blob(bytes,itch::completion_capsule_max_bytes),itch::CompletionCapsuleAdmission{digest(capsule_hash),a,spec},n));
- });});
+ const auto bind_capsules=[&m](bool partial){
+  m.def(partial?"encode_itch_partial_capsule":"encode_itch_completion_capsule",
+   [partial](py::handle bytes,py::handle artifact,py::handle contract,py::handle code,
+    py::handle capture,py::handle generation,py::handle budget,py::handle source,
+    py::handle source_hash,py::handle container,py::handle frame,py::handle ordinal){return api([&](){
+   const auto n=read<std::size_t>(budget);
+   if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");
+   const itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};
+   const auto kind=read<unsigned>(container);
+   if(kind>static_cast<unsigned>(itch::RecoveryContainer::gzip_members))bad(ErrorCode::unsupported,"itch.source_container");
+   const auto offset=read<std::uint64_t>(frame);
+   if(offset>UINT64_MAX-2)bad(ErrorCode::overflow,"itch.source_position");
+   const itch::SourceRecoveryAdmission spec{static_cast<itch::RecoveryContainer>(kind),digest(source_hash),a.capture,a.generation,
+    {itch::ByteOffset{offset},itch::ByteOffset{offset+2},itch::RecordOrdinal{read<std::uint64_t>(ordinal)}}};
+   TrackedResource memory(std::pmr::get_default_resource(),n);
+   const auto image=blob(bytes,itch::durable_max_bytes),original=blob(source,32U*1024U*1024U);
+   const auto result=take(partial?itch::encode_partial_source_capsule(image,a,original,spec,&memory)
+                                  :itch::encode_completion_capsule(image,a,original,spec,&memory));
+   return py::bytes(reinterpret_cast<const char*>(result.data()),result.size());
+  });});
+  m.def(partial?"restore_itch_partial_capsule":"restore_itch_completion_capsule",
+   [partial](py::handle bytes,py::handle capsule_hash,py::handle artifact,py::handle contract,
+    py::handle code,py::handle capture,py::handle generation,py::handle budget,py::handle source_hash,
+    py::handle container,py::handle frame,py::handle ordinal){return api([&]()->py::object{
+   const auto n=read<std::size_t>(budget);
+   if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");
+   const itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};
+   const auto kind=read<unsigned>(container);
+   if(kind>static_cast<unsigned>(itch::RecoveryContainer::gzip_members))bad(ErrorCode::unsupported,"itch.source_container");
+   const auto offset=read<std::uint64_t>(frame);
+   if(offset>UINT64_MAX-2)bad(ErrorCode::overflow,"itch.source_position");
+   const itch::SourceRecoveryAdmission spec{static_cast<itch::RecoveryContainer>(kind),digest(source_hash),a.capture,a.generation,
+    {itch::ByteOffset{offset},itch::ByteOffset{offset+2},itch::RecordOrdinal{read<std::uint64_t>(ordinal)}}};
+   const auto image=blob(bytes,itch::completion_capsule_max_bytes);
+   const auto expected=digest(capsule_hash);
+   if(!partial)return py::cast(std::make_unique<ItchRecovery>(image,itch::CompletionCapsuleAdmission{expected,a,spec},n));
+   itch::PartialSourceTail tail;
+   auto owner=std::make_unique<ItchRecovery>(image,itch::PartialSourceCapsuleAdmission{expected,a,spec},n,tail);
+   return py::make_tuple(py::cast(std::move(owner)),std::visit([](const auto& retained){return partial_receipt(retained);},tail));
+  });});
+ };
+ bind_capsules(false);
+ bind_capsules(true);
 #endif
 }
 }

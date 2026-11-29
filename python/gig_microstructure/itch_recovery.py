@@ -75,17 +75,37 @@ class ItchSourceAdmission:
         if type(self.container)is not str or self.container not in SOURCE_CONTAINERS:raise ValueError('itch_source_container')
         if type(self.first_frame)is not int or not 0<=self.first_frame<=2**64-3 or type(self.first_ordinal)is not int or not 0<=self.first_ordinal<=2**64-1:raise ValueError('itch_source_boundary')
 
+def _validate_capsule_scope(capsule):
+    if type(capsule.capsule_sha256)is not str or not re.fullmatch('[0-9a-f]{64}',capsule.capsule_sha256):
+        raise ValueError('itch_capsule_digest_required')
+    checkpoint,source=capsule.checkpoint,capsule.source
+    if type(checkpoint)is not ItchAdmission or type(source)is not ItchSourceAdmission:
+        raise ValueError('itch_capsule_admission')
+    checkpoint.validate();source.validate()
+    if (source.capture,source.generation)!=(checkpoint.capture,checkpoint.generation):
+        raise ValueError('itch_source_scope')
+
+
 @dataclass(frozen=True)
 class ItchCompletionAdmission:
     """Independently retain this evidence;the capsule never supplies its own trust."""
     capsule_sha256:str
     checkpoint:ItchAdmission
     source:ItchSourceAdmission
+
     def validate(self):
-        if type(self.capsule_sha256)is not str or not re.fullmatch('[0-9a-f]{64}',self.capsule_sha256):raise ValueError('itch_capsule_digest_required')
-        if type(self.checkpoint)is not ItchAdmission or type(self.source)is not ItchSourceAdmission:raise ValueError('itch_capsule_admission')
-        self.checkpoint.validate();self.source.validate()
-        if(self.source.capture,self.source.generation)!=(self.checkpoint.capture,self.checkpoint.generation):raise ValueError('itch_source_scope')
+        _validate_capsule_scope(self)
+
+
+@dataclass(frozen=True)
+class ItchPartialCapsuleAdmission:
+    capsule_sha256:str
+    checkpoint:ItchAdmission
+    source:ItchSourceAdmission
+
+    def validate(self):
+        _validate_capsule_scope(self)
+
 
 def _validate_image(payload,admission,resource_budget_bytes):
     if type(admission)is not ItchAdmission:raise ValueError('itch_admission_required')
@@ -230,28 +250,88 @@ class ItchRecovery:
         if result.status()['finished']is not True or result.status()['input_complete']is not True:raise ValueError('itch_source_incomplete')
         return result
     @classmethod
-    def create_completion_capsule(cls,payload,admission,source,source_admission,*,resource_budget_bytes=128*1024*1024):
+    def _create_capsule(cls,payload,admission,source,source_admission,resource_budget_bytes,*,partial):
         _validate_image(payload,admission,resource_budget_bytes)
         if type(source_admission)is not ItchSourceAdmission:raise ValueError('itch_source_admission_required')
         source_admission.validate()
-        if(source_admission.capture,source_admission.generation)!=(admission.capture,admission.generation):raise ValueError('itch_source_scope')
-        if type(source)is not bytes or len(source)>MAX_BYTES or len(payload)+len(source)+24>MAX_BYTES:raise ValueError('itch_capsule_byte_budget')
+        if(source_admission.capture,source_admission.generation)!=(admission.capture,admission.generation):
+            raise ValueError('itch_source_scope')
+        if type(source)is not bytes or len(payload)+len(source)+24>MAX_BYTES:raise ValueError('itch_capsule_byte_budget')
         if hashlib.sha256(source).hexdigest()!=source_admission.source_sha256:raise ValueError('itch_source_digest')
-        if not hasattr(_native,'encode_itch_completion_capsule'):raise ValueError('itch_source_sdk_streaming_disabled')
-        raw=_checked(_native.encode_itch_completion_capsule(payload,admission.artifact_sha256,admission.contract_sha256,admission.implementation_sha256,admission.capture,str(admission.generation),str(resource_budget_bytes),source,source_admission.source_sha256,str(SOURCE_CONTAINERS.index(source_admission.container)),str(source_admission.first_frame),str(source_admission.first_ordinal)))
-        return raw,ItchCompletionAdmission(hashlib.sha256(raw).hexdigest(),admission,source_admission)
+        native_method='encode_itch_partial_capsule' if partial else 'encode_itch_completion_capsule'
+        encode=getattr(_native,native_method,None)
+        if encode is None:raise ValueError('itch_source_sdk_streaming_disabled')
+        raw=_checked(encode(payload,admission.artifact_sha256,admission.contract_sha256,admission.implementation_sha256,
+            admission.capture,str(admission.generation),str(resource_budget_bytes),source,source_admission.source_sha256,
+            str(SOURCE_CONTAINERS.index(source_admission.container)),str(source_admission.first_frame),str(source_admission.first_ordinal)))
+        admission_type=ItchPartialCapsuleAdmission if partial else ItchCompletionAdmission
+        return raw,admission_type(hashlib.sha256(raw).hexdigest(),admission,source_admission)
+
+    @classmethod
+    def create_completion_capsule(cls,payload,admission,source,source_admission,*,resource_budget_bytes=128*1024*1024):
+        return cls._create_capsule(payload,admission,source,source_admission,resource_budget_bytes,partial=False)
+
+    @classmethod
+    def create_partial_source_capsule(cls,payload,admission,source,source_admission,*,resource_budget_bytes=128*1024*1024):
+        """Retain the checkpoint and original container with an unfinished frame."""
+        return cls._create_capsule(payload,admission,source,source_admission,resource_budget_bytes,partial=True)
+
+    @classmethod
+    def _restore_capsule(cls,payload,admission,resource_budget_bytes,*,partial):
+        admission_type=ItchPartialCapsuleAdmission if partial else ItchCompletionAdmission
+        if type(admission)is not admission_type:raise ValueError('itch_capsule_admission')
+        admission.validate()
+        if type(payload)is not bytes or not (81 if partial else 82)<=len(payload)<=MAX_BYTES:
+            raise ValueError('itch_capsule_byte_budget')
+        if type(resource_budget_bytes)is not int or not 0<resource_budget_bytes<=256*1024*1024:
+            raise ValueError('itch_resource_budget')
+        if hashlib.sha256(payload).hexdigest()!=admission.capsule_sha256:raise ValueError('itch_capsule_digest')
+        native_method='restore_itch_partial_capsule' if partial else 'restore_itch_completion_capsule'
+        restore=getattr(_native,native_method,None)
+        if restore is None:raise ValueError('itch_source_sdk_streaming_disabled')
+        checkpoint,source=admission.checkpoint,admission.source
+        return _checked(restore(payload,admission.capsule_sha256,checkpoint.artifact_sha256,checkpoint.contract_sha256,
+            checkpoint.implementation_sha256,checkpoint.capture,str(checkpoint.generation),str(resource_budget_bytes),
+            source.source_sha256,str(SOURCE_CONTAINERS.index(source.container)),str(source.first_frame),str(source.first_ordinal)))
+
     @classmethod
     def restore_completion_capsule(cls,payload,admission,*,resource_budget_bytes=128*1024*1024):
-        if type(admission)is not ItchCompletionAdmission:raise ValueError('itch_capsule_admission')
-        admission.validate()
-        if type(payload)is not bytes or not 82<=len(payload)<=MAX_BYTES:raise ValueError('itch_capsule_byte_budget')
-        if type(resource_budget_bytes)is not int or not 0<resource_budget_bytes<=256*1024*1024:raise ValueError('itch_resource_budget')
-        if hashlib.sha256(payload).hexdigest()!=admission.capsule_sha256:raise ValueError('itch_capsule_digest')
-        if not hasattr(_native,'restore_itch_completion_capsule'):raise ValueError('itch_source_sdk_streaming_disabled')
-        a=admission.checkpoint;s=admission.source
-        owner=_checked(_native.restore_itch_completion_capsule(payload,admission.capsule_sha256,a.artifact_sha256,a.contract_sha256,a.implementation_sha256,a.capture,str(a.generation),str(resource_budget_bytes),s.source_sha256,str(SOURCE_CONTAINERS.index(s.container)),str(s.first_frame),str(s.first_ordinal)))
-        result=ItchSourceCompletion.__new__(ItchSourceCompletion);result._owner=owner;result.original_admission=a;result.source_admission=s
+        owner=cls._restore_capsule(payload,admission,resource_budget_bytes,partial=False)
+        result=ItchSourceCompletion.__new__(ItchSourceCompletion);result._owner=owner
+        result.original_admission=admission.checkpoint;result.source_admission=admission.source
         return result
+
+    @classmethod
+    def restore_partial_source_capsule(cls,payload,admission,*,resource_budget_bytes=128*1024*1024):
+        """Restore an active owner that admits only a matching completion of its pending frame."""
+        native,receipt=cls._restore_capsule(payload,admission,resource_budget_bytes,partial=True)
+        result=cls._advanced_owner(native,admission.checkpoint)
+        source=admission.source
+        common=(int(receipt['residual_bytes']),int(receipt['next_frame']),int(receipt['next_ordinal']),receipt['residual_sha256'])
+        if source.container=='binary_file':
+            tail=ItchPartialBinaryTail(source.source_sha256,int(receipt['source_offset']),*common)
+        else:
+            tail=ItchPartialGzipTail(source.source_sha256,int(receipt['decompressed_offset']),*common,receipt['decompressed_sha256'])
+        return result,tail
+
+    @classmethod
+    def persist_partial_source_capsule_file(cls,path,payload,admission,*,resource_budget_bytes=128*1024*1024):
+        cls.restore_partial_source_capsule(payload,admission,resource_budget_bytes=resource_budget_bytes)
+        from .itch_capsule_store import _persist_verified_capsule
+        return _persist_verified_capsule(path,payload,admission.capsule_sha256,minimum_size=81)
+
+    @classmethod
+    def restore_partial_source_capsule_file(cls,path,admission,*,resource_budget_bytes=128*1024*1024):
+        if type(admission)is not ItchPartialCapsuleAdmission:raise ValueError('itch_capsule_admission')
+        admission.validate()
+        if type(resource_budget_bytes)is not int or not 0<resource_budget_bytes<=256*1024*1024:
+            raise ValueError('itch_resource_budget')
+        from .itch_capsule_store import _read_capsule
+        payload,receipt=_read_capsule(path,admission.capsule_sha256,minimum_size=81)
+        owner,tail=cls.restore_partial_source_capsule(payload,admission,resource_budget_bytes=resource_budget_bytes)
+        owner.persistence_receipt=receipt
+        return owner,tail
+
     @classmethod
     def persist_checkpoint_file(cls,path,payload,admission,*,resource_budget_bytes=128*1024*1024):
         """Publish native-admitted active checkpoint bytes to a new absolute POSIX path."""
