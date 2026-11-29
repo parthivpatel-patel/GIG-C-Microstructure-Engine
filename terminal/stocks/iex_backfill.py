@@ -3,7 +3,7 @@ import hashlib
 import re
 
 from terminal.alpaca_wire import FixtureWire, HTTPWire, WireError
-from .historical_v2 import canonical, ns, utc
+from .historical_v2 import HistoricalClient, canonical, ns, utc
 
 MAX_GAP_NS = 2 * 86400 * 10**9
 KINDS = {'quote': 'quotes', 'trade': 'trades'}
@@ -118,16 +118,27 @@ async def backfill(live, historical, gap_id, max_pages=4, *, after_revision=None
 
     query = {key: gap[key] for key in ('symbol', 'kind', 'start', 'end')}
     query.update(feed='iex', timeframe='1Day', adjustment='raw', max_pages=max_pages)
-    if hasattr(historical, 'acquire_backfill'):
+    def require_gap():
+        try:
+            current_keys=live.require()
+        except ValueError:
+            raise WireError('iex_backfill_permission_changed') from None
+        if current_keys!=keys or live.permission_reference()!=reference:
+            raise WireError('iex_backfill_permission_changed')
+        if not any(item==gap for item in gaps(live)):
+            raise WireError('iex_backfill_gap_changed')
+
+    require_gap()
+    if isinstance(historical, HistoricalClient):
+        history, continuation = await historical.acquire_backfill(
+            query, gap_id, after_revision, source_scope=require_gap)
+    elif hasattr(historical, 'acquire_backfill'):
         history, continuation = await historical.acquire_backfill(query, gap_id, after_revision)
     else:
         if after_revision is not None:
             raise WireError('iex_backfill_continuation_unavailable')
         history, continuation = await historical.acquire(query), None
-    if live.require()!=keys or live.permission_reference()!=reference:
-        raise WireError('iex_backfill_permission_changed')
-    if not any(item == gap for item in gaps(live)):
-        raise WireError('iex_backfill_gap_changed')
+    require_gap()
     if history['origin'] != gap['origin'] or history['query'] != query:
         raise WireError('iex_backfill_source_mismatch')
 

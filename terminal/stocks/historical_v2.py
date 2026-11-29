@@ -161,11 +161,12 @@ class HistoricalClient:
                 self._require(v['feed'])
                 return json.loads(canonical(v))
         raise WireError('history_accepted_revision_unavailable_or_expired')
-    async def _fetch(self,url,query,transport,permission):
+    async def _fetch(self,url,query,transport,permission,*,source_scope=None):
         def require_current():
             if self.transport is not transport or self.permission!=permission:
                 raise WireError('history_source_configuration_changed')
             self._require(query['feed'])
+            if source_scope is not None:source_scope()
         for attempt in range(3):
             now=self.monotonic()
             if self.last_request is not None:
@@ -187,14 +188,15 @@ class HistoricalClient:
         result,_=await self._acquire(query)
         return result
 
-    async def acquire_backfill(self,query,gap_id,after_revision=None):
+    async def acquire_backfill(self,query,gap_id,after_revision=None,*,source_scope=None):
         """Continue one admitted gap by a local receipt, keeping wire tokens private."""
         if (type(gap_id)is not str or not re.fullmatch('[0-9a-f]{64}',gap_id) or
             after_revision is not None and (type(after_revision)is not str or not re.fullmatch('[0-9a-f]{64}',after_revision))):
             raise WireError('iex_backfill_continuation_identity')
-        return await self._acquire(query,scope=gap_id,after_revision=after_revision)
+        if source_scope is not None and not callable(source_scope):raise WireError('iex_backfill_source_scope')
+        return await self._acquire(query,scope=gap_id,after_revision=after_revision,source_scope=source_scope)
 
-    async def _acquire(self,query,*,scope=None,after_revision=None):
+    async def _acquire(self,query,*,scope=None,after_revision=None,source_scope=None):
         now_ns=self.now_ns();q=validate_query(query,now_ns);self._require(q['feed'])
         transport,permission=self.transport,self.permission
         if transport is None:raise WireError('history_provider_transport_disabled')
@@ -207,6 +209,7 @@ class HistoricalClient:
             return {**json.loads(canonical(self.cache[key][1])),'cache_status':'ACCEPTED_MEMORY_REFERENCE'},None
         async with self.lock:
             async with asyncio.timeout(30):
+                if source_scope is not None:source_scope()
                 cursor_key=(scope,after_revision)
                 saved=self.backfill_cursors.get(cursor_key) if after_revision is not None else None
                 if after_revision is not None and (saved is None or saved['query_sha256']!=key or
@@ -229,7 +232,7 @@ class HistoricalClient:
                     if q['kind']=='bars':params.update(timeframe=q['timeframe'],adjustment=q['adjustment'])
                     if token:params['page_token']=token
                     url=BASE+q['kind']+'?'+urlencode(params);validate_plan('GET',url)
-                    payload,digest=await self._fetch(url,q,transport,permission)
+                    payload,digest=await self._fetch(url,q,transport,permission,source_scope=source_scope)
                     if type(payload)is not dict or type(payload.get(q['kind']))is not dict or set(payload[q['kind']])-{q['symbol']} or type(payload[q['kind']].get(q['symbol'],[]))is not list or len(payload[q['kind']].get(q['symbol'],[]))>64:raise WireError('history_page_identity_or_budget')
                     rows=payload[q['kind']].get(q['symbol'],[])
                     for raw in rows:
@@ -267,6 +270,7 @@ class HistoricalClient:
                     self.cache[key]=(self.monotonic(),result)
                     while len(self.cache)>16:self.cache.popitem(last=False)
                 else:
+                    if source_scope is not None:source_scope()
                     count=consumed+len(receipts)
                     if after_revision is not None:self.backfill_cursors.pop(cursor_key,None)
                     if result['has_more'] and count<MAX_BACKFILL_PAGES:
