@@ -62,6 +62,22 @@ def inspect_observed_binary_source(source, admission):
     return _checked(_native.inspect_observed_itch_binary(source, metadata))
 
 
+def inspect_observed_gzip_source(source,admission,*,container_sha256):
+    """Inspect a verified single gzip member and its independently pinned BinaryFile."""
+    if type(admission) is not ObservedItchContextAdmission:raise ValueError('itch_observed_admission_required')
+    if type(source) is not bytes or not 0 < len(source) <= MAX_BYTES:raise ValueError('itch_observed_byte_budget')
+    if type(container_sha256)is not str or not re.fullmatch('[0-9a-f]{64}',container_sha256):
+        raise ValueError('itch_observed_container_digest_required')
+    decode=getattr(_native,'decode_observed_itch_gzip',None)
+    if decode is None:raise ValueError('itch_source_sdk_streaming_disabled')
+    decoded=_checked(decode(source,container_sha256))
+    result=inspect_observed_binary_source(decoded,admission)
+    result['container']={'profile':'SINGLE_GZIP_MEMBER_V1','container_sha256':container_sha256,
+                         'container_bytes':str(len(source)),'decoded_sha256':admission.source_sha256,
+                         'decoded_bytes':str(len(decoded)),'member_trailer_verified':True}
+    return result
+
+
 @dataclass(frozen=True)
 class ItchSourceAdmission:
     source_sha256:str
