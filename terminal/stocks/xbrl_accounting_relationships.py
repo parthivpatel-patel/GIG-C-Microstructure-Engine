@@ -6,7 +6,7 @@ from urllib.parse import urljoin
 from .xbrl_instance import X,L,XL,tag,parse_xml,canonical,digest,XBRLError
 from .xbrl_dts import uri,EMBEDDED_PROFILE,_supplied_documents
 from .xbrl_dts_source_audit import audit_dts_sources
-from .xbrl_relationships import number,rational
+from .xbrl_relationships import arc_priority,number,rational
 from .xbrl_types import _resolve,_value_check,BOUNDS_PROFILE
 
 PROFILE='SOURCE_ACCOUNTING_RELATIONSHIPS_V1';SCHEMA='gig.sec.xbrl.accounting_relationships.v1'
@@ -177,13 +177,13 @@ def _extract(parsed,dts,documents,audit,*,embedded_profile=None):
      exclude(source,'dimensional-definition-arc');continue
     if arcrole not in DEFINITION_KINDS:raise XBRLError('accounting_definition_arcrole_unsupported')
     if set(a)-({tag(XL,k)for k in('type','from','to','arcrole')}|{'priority','use','order'}):raise XBRLError('accounting_definition_attribute_unsupported')
-    priority=a.get('priority','0');use=a.get('use','optional')
-    if not re.fullmatch(r'\+?[0-9]{1,6}',priority)or use not in('optional','prohibited'):raise XBRLError('accounting_definition_priority_or_use')
+    use=a.get('use','optional')
+    priority=arc_priority(a.get('priority','0'),use,'accounting_definition_priority_or_use')
     order=number(a.get('order','1'),'accounting_definition_order');arcrole=a[tag(XL,'arcrole')];kind=DEFINITION_KINDS[arcrole]
     group=groups.setdefault((role,arcrole),{'kind':kind,'role':role,'arcrole':arcrole,'link_qname':tag(L,'definitionLink'),'arc_qname':tag(L,'definitionArc'),'records':[]})
     count+=1
     if count>MAX_ARCS or len(groups)>MAX_NETWORKS:raise XBRLError('accounting_relationship_budget')
-    group['records'].append({'from':labels[a[tag(XL,'from')]],'to':labels[a[tag(XL,'to')]],'order':rational(order),'provenance':{'source_uri':source,'source_sha256':supplied[source]['sha256'],'link_node_ordinal':link.source_ordinal,'arc_node_ordinal':node.source_ordinal,'priority':int(priority),'use':use,'order_lexical':a.get('order','1')}})
+    group['records'].append({'from':labels[a[tag(XL,'from')]],'to':labels[a[tag(XL,'to')]],'order':rational(order),'provenance':{'source_uri':source,'source_sha256':supplied[source]['sha256'],'link_node_ordinal':link.source_ordinal,'arc_node_ordinal':node.source_ordinal,'priority':priority,'use':use,'order_lexical':a.get('order','1')}})
  networks=[];check_count=0;output_size=len(canonical(audit))
  for _,group in sorted(groups.items()):
   equivalents={};arcs=[];suppressed=[]
