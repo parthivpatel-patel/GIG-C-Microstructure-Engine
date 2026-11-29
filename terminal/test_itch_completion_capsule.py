@@ -117,3 +117,27 @@ from gig_microstructure.itch_recovery import ItchRecovery,ItchAdmission,ItchSour
 p=Path(sys.argv[1]);v=json.loads((p/'admission').read_text());a=ItchCompletionAdmission(v['capsule_sha256'],ItchAdmission(**v['checkpoint']),ItchSourceAdmission(**v['source']));o=ItchRecovery.restore_completion_capsule((p/'capsule').read_bytes(),a);print(json.dumps({'status':o.status(),'canonical':o.canonical()}))
 """
    out=subprocess.run([sys.executable,'-c',script,str(p)],env=os.environ.copy(),capture_output=True,text=True,check=True,timeout=30);value=json.loads(out.stdout);self.assertEqual(value['canonical'],ItchRecovery.restore_completion_capsule(raw,a).canonical());self.assertTrue(value['status']['finished']);self.assertEqual(value['status']['source_records'],'10')
+ def test_operator_migration_publishes_new_private_capsule_and_admission(self):
+  from terminal.itch_completed_product import load_completed
+  raw,admission=self.create(compressed=True)
+  receipt=json.dumps(dataclasses.asdict(admission)).encode()
+  with tempfile.TemporaryDirectory() as directory:
+   root=Path(directory);original=root/'capsule';metadata=root/'admission'
+   target=root/'new-capsule';target_metadata=root/'new-admission'
+   for path,content in ((original,raw),(metadata,receipt)):
+    path.write_bytes(content);path.chmod(0o600)
+   cmd=[sys.executable,'scripts/manage_itch_session.py','migrate-completed-source',
+        '--input',str(original),'--expected-sha256',fixtures.digest(raw),'--admission-input',str(metadata),
+        '--admission-sha256',fixtures.digest(receipt),'--output',str(target),'--admission-output',str(target_metadata)]
+   result=subprocess.run(cmd,capture_output=True,text=True,check=True,timeout=30)
+   info=json.loads(result.stdout)
+   self.assertEqual(info['status'],'COMPLETED_SOURCE_PUBLISHED')
+   self.assertEqual(info['from_capsule_sha256'],fixtures.digest(raw))
+   self.assertFalse(info['provider_connected'])
+   restored=load_completed(str(target),str(target_metadata),info['admission_sha256'])
+   self.assertEqual(restored.owner.canonical(),ItchRecovery.restore_completion_capsule(raw,admission).canonical())
+   self.assertEqual((original.read_bytes(),metadata.read_bytes()),(raw,receipt))
+   self.assertEqual((target.stat().st_mode&0o777,target_metadata.stat().st_mode&0o777),(0o600,0o600))
+   before=(target.read_bytes(),target_metadata.read_bytes())
+   self.assertEqual(subprocess.run(cmd,capture_output=True,timeout=30).returncode,1)
+   self.assertEqual((target.read_bytes(),target_metadata.read_bytes()),before)

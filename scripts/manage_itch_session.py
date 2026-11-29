@@ -71,8 +71,9 @@ def open_finished_frame(args):
 def main(argv=None):
  p=argparse.ArgumentParser()
  source_actions=('continue-source','continue-partial-source','complete-source','seal-partial-source')
+ migration_actions=('migrate-completed-source','migrate-partial-source')
  capsule_actions=('open-partial-source','finish-partial-frame')
- p.add_argument('action',choices=['inspect','migrate','open-finished-frame',*capsule_actions,*source_actions])
+ p.add_argument('action',choices=['inspect','migrate','open-finished-frame',*migration_actions,*capsule_actions,*source_actions])
  p.add_argument('--input',required=True);p.add_argument('--expected-sha256',required=True)
  p.add_argument('--output');p.add_argument('--admission-output')
  p.add_argument('--admission-input');p.add_argument('--admission-sha256')
@@ -82,10 +83,10 @@ def main(argv=None):
  if a.action not in source_actions:
   if any(v is not None for v in (a.container,a.first_frame,a.first_ordinal)) or a.action!='finish-partial-frame' and any(v is not None for v in (a.source,a.source_sha256)):
    p.error('source arguments require a continuation action')
- if a.admission_output is not None and a.action not in ('complete-source','seal-partial-source','finish-partial-frame'):
+ if a.admission_output is not None and a.action not in ('complete-source','seal-partial-source','finish-partial-frame',*migration_actions):
   p.error('--admission-output requires an immutable capsule operation')
- if a.action not in (*capsule_actions,'open-finished-frame') and any(v is not None for v in (a.admission_input,a.admission_sha256)):
-  p.error('admission input requires a partial capsule action')
+ if a.action not in (*capsule_actions,*migration_actions,'open-finished-frame') and any(v is not None for v in (a.admission_input,a.admission_sha256)):
+  p.error('admission input requires a capsule or continuation action')
  try:
   if a.action=='inspect':
    if a.output:p.error('inspect does not write an output')
@@ -116,6 +117,28 @@ def main(argv=None):
   elif a.action=='migrate':
    if not a.output:p.error('migrate requires a new immutable output path')
    raw=read_private(a.input);new=migrate(raw,a.expected_sha256);sha=digest(new);save_new(a.output,new,sha);result={'schema':'gig.itch.product_operation.v1','status':'MIGRATED','output_sha256':sha,'source_sha256':a.expected_sha256,'provider_connected':False}
+  elif a.action in migration_actions:
+   if not all((a.admission_input,a.admission_sha256,a.output,a.admission_output)):
+    p.error('capsule migration requires pinned admission and new capsule and admission paths')
+   from gig_microstructure.itch_recovery import ItchCompletionAdmission,ItchPartialCapsuleAdmission,ItchRecovery
+   from terminal.itch_completed_product import _read_admission,publish_completed,publish_partial
+   from terminal.itch_product import implementation_identity
+   partial=a.action=='migrate-partial-source'
+   admission_type=ItchPartialCapsuleAdmission if partial else ItchCompletionAdmission
+   admission=_read_admission(a.admission_input,a.admission_sha256,admission_type)
+   if admission.capsule_sha256!=a.expected_sha256:
+    raise ValueError('itch_capsule_digest')
+   target=implementation_identity()
+   if target==admission.checkpoint.implementation_sha256:
+    raise ValueError('itch_product_no_migration_needed')
+   migrate_capsule=ItchRecovery.migrate_partial_source_capsule if partial else ItchRecovery.migrate_completion_capsule
+   publish=publish_partial if partial else publish_completed
+   capsule,trust=migrate_capsule(read_private(a.input,limit=MAX_BYTES),admission,target)
+   result=publish(a.output,capsule,trust,admission_path=a.admission_output)
+   result.update(schema='gig.itch.product_operation.v1',from_capsule_sha256=a.expected_sha256,
+                 from_admission_sha256=a.admission_sha256,provider_connected=False)
+   print(json.dumps(result,sort_keys=True))
+   return 0 if result['status'] in ('COMPLETED_SOURCE_PUBLISHED','PARTIAL_SOURCE_PUBLISHED') else 1
   else:
    if not a.output or any(v is None for v in(a.source,a.source_sha256,a.container,a.first_frame,a.first_ordinal)):p.error('continue-source requires source/hash/container/boundary and a new output')
    raw=read_private(a.input)
