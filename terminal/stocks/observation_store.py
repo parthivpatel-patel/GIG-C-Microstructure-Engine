@@ -40,6 +40,7 @@ class ObservationStore:
     db.execute('PRAGMA user_version=1')
     db.execute('PRAGMA application_id=1195984719');initialized=True
    elif (version,app)!=(1,1195984719):raise ValueError('observation_schema')
+   self._require_schema(db)
    opened_token=self._write_token(db,self._metadata(db))
   self.writer_token=opened_token
   if initialized:
@@ -74,6 +75,23 @@ class ObservationStore:
      self._check_location()
    finally:db.close()
   except (OSError,sqlite3.Error):raise ValueError('observation_storage_failure') from None
+ @staticmethod
+ def _require_schema(db):
+  base={('table','records','records'),('table','meta','meta'),('table','sqlite_sequence','sqlite_sequence'),
+        ('index','sqlite_autoindex_records_1','records'),('index','sqlite_autoindex_meta_1','meta')}
+  objects=set(db.execute('SELECT type,name,tbl_name FROM sqlite_master LIMIT 7'))
+  control=('table','live_checkpoint','live_checkpoint')
+  if objects not in (base,base|{control}):raise ValueError('observation_schema')
+  columns={
+   'records':[('ordinal','INTEGER',1),('capture','TEXT',0),('receipt','INTEGER',0),('created','REAL',0),
+              ('expires','REAL',0),('payload','BLOB',0),('previous','TEXT',0),('digest','TEXT',0)],
+   'meta':[('key','TEXT',1),('value','TEXT',0)],
+  }
+  if control in objects:columns['live_checkpoint']=[('singleton','INTEGER',1),('payload','BLOB',0),('digest','TEXT',0)]
+  for name,expected in columns.items():
+   actual=[(row[1],row[2],row[5])for row in db.execute('PRAGMA table_info('+name+')')]
+   if actual!=expected:raise ValueError('observation_schema')
+
  @staticmethod
  def encode(v):return json.dumps(v,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
  @staticmethod
@@ -115,6 +133,7 @@ class ObservationStore:
   return (meta['anchor'],meta['tail'],meta.get('capture'),meta.get('receipt'),
           None if control is None else control['checkpoint_sha256'])
  def _writer(self,db):
+  self._require_schema(db)
   meta=self._metadata(db)
   if self._write_token(db,meta)!=self.writer_token:
    raise ValueError('observation_stale_writer')
@@ -123,7 +142,7 @@ class ObservationStore:
  def _payload(self,raw,capture,receipt,created,expires):
   if type(raw)is not bytes or not 1<=len(raw)<=MAX_RECORD_BYTES:raise ValueError('observation_record_budget')
   value=decode(raw)
-  if set(value)!={'schema','capture','created_seconds','expires_seconds','retention_policy','event'} or value['schema']!='gig.iex.observation.v1':raise ValueError('observation_corrupt_record')
+  if type(value)is not dict or set(value)!={'schema','capture','created_seconds','expires_seconds','retention_policy','event'} or value['schema']!='gig.iex.observation.v1':raise ValueError('observation_corrupt_record')
   if (type(capture)is not str or not re.fullmatch('[0-9a-f]{32}',capture) or type(receipt)is not int or not 1<=receipt<=2**63-1
       or any(type(v)not in(int,float)or type(v)is float and not math.isfinite(v)for v in(created,expires,value['created_seconds'],value['expires_seconds']))):raise ValueError('observation_corrupt_record')
   policy=value['retention_policy'];event=value['event']
@@ -168,7 +187,7 @@ class ObservationStore:
     new_cached=self._summary(db)
     token=self._write_token(db,self._metadata(db))
    self.cached=new_cached;self.writer_token=token
- def append(self,capture,events,*,control=None):
+ def append(self,capture,events,*,control=None,before_publish=None):
   if type(capture) is not str or not re.fullmatch('[0-9a-f]{32}',capture) or not 1<=len(events)<=128:raise ValueError('observation_batch')
   rows=[];prior=None
   for event in events:
@@ -194,12 +213,13 @@ class ObservationStore:
     elif live_checkpoint.exists(db):db.execute('DELETE FROM live_checkpoint')
     token=self._write_token(db,self._metadata(db))
     if self.before_commit:self.before_commit()
+    if before_publish is not None:before_publish()
    self.cached=new_cached;self.writer_token=token
  def recover(self):
   with self.connect() as db:
    db.execute('BEGIN')
    return self._recover_rows(db)
- def save_control(self,control):
+ def save_control(self,control,*,before_publish=None):
   from . import live_checkpoint
   with self.lock:
    with self.connect() as db:
@@ -207,6 +227,7 @@ class ObservationStore:
     live_checkpoint.write(db,control,meta)
     token=self._write_token(db,meta)
     if self.before_commit:self.before_commit()
+    if before_publish is not None:before_publish()
    self.writer_token=token
  def recover_control(self,*,visit=None):
   from . import live_checkpoint
@@ -222,6 +243,7 @@ class ObservationStore:
    self._recover_rows(db,materialize=False,visit=visit_capture if envelope and visit is not None else None)
    return envelope
  def _recover_rows(self,db,*,materialize=True,visit=None):
+  self._require_schema(db)
   self._admit_rows(db);meta=self._metadata(db);previous=meta['anchor'];result=[]
   seen=set();last_capture=None;last_receipt=None;now=self.clock()
   for row in db.execute('SELECT capture,receipt,created,expires,payload,previous,digest FROM records ORDER BY ordinal LIMIT ?',(MAX_RECORDS+1,)):

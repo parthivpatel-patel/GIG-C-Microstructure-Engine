@@ -141,9 +141,12 @@ class LiveIEX:
         except (TypeError,ValueError,KeyError,UnicodeError):
             return False
 
+    def _retention_fence(self):
+        if not self.retention_current():raise ProtocolError('observation_retention_permission_changed')
+
     def persist_control(self):
         if self.retention_current():
-            try:self.store.save_control(self.control())
+            try:self.store.save_control(self.control(),before_publish=self._retention_fence)
             except (ValueError,OSError):raise ProtocolError('recovery_checkpoint_rejected') from None
     def restore_control(self):
         # No socket,task,credential serialization,observed-data replay or automatic start.
@@ -337,13 +340,22 @@ class LiveIEX:
                 out.append(event)
             else:raise ProtocolError('unsupported_message_type')
         prepared=(phase,latest,seen,count,dups,last,history,late_count,evicted,symbols,channels,generation,pending)
-        if self.store and not self.retention_current():raise ProtocolError('observation_retention_permission_changed')
-        if out and self.store:
-            try:self.store.append(self.capture_id,out,control=self.control(symbols=symbols,channels=channels,generation=generation,receipt=count,phase=phase,pending=pending or {}))
-            except (ValueError,OSError):raise ProtocolError('observation_storage_rejected_frame') from None
-        if self.store and not out:
-            try:self.store.save_control(self.control(symbols=symbols,channels=channels,generation=generation,receipt=count,phase=phase,pending=pending or {}))
-            except (ValueError,OSError):raise ProtocolError('observation_storage_rejected_frame') from None
+        if self.store:
+            def before_publish():
+                self._retention_fence()
+                if self.connector is None:
+                    try:active_keys=self.require()
+                    except ValueError:raise ProtocolError('provider_permission_changed')from None
+                    if (self.socket is not socket_owner or not self.current_observation_scope(active_keys) or
+                        not self._socket_scope_current(active_keys)):
+                        raise ProtocolError('provider_permission_changed')
+            before_publish()
+            control=self.control(symbols=symbols,channels=channels,generation=generation,receipt=count,phase=phase,pending=pending or {})
+            try:
+                if out:self.store.append(self.capture_id,out,control=control,before_publish=before_publish)
+                else:self.store.save_control(control,before_publish=before_publish)
+            except ProtocolError:raise
+            except (ValueError,OSError):raise ProtocolError('observation_storage_rejected_frame')from None
         self.phase,self.latest,self.seen,self.receipts,self.duplicates,self.last_data,self.history,self.out_of_order,self.evicted,self.symbols,self.channels,self.generation,self.pending=prepared
         self.backfill_anchors=anchors
         self.trade_history=trade_history;self.trade_seen=trade_seen
