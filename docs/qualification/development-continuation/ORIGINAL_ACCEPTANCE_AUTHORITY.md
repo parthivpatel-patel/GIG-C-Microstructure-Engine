@@ -6,6 +6,11 @@ This review changes no requirement, status, exclusion, permission or acceptance
 criterion. Runtime work proceeding in parallel has separate source-bound evidence;
 the implementation evidence below refers to the protected baseline unless stated.
 
+On November 29 the owner recovered H08 from the original file library. The
+[H08 trace](H08_REQUIREMENT_TRACE.md) records the new source fingerprint and
+requirement mapping. The November 20 availability findings below remain a
+record of that review. H02 and A19 estimator authority remain open.
+
 ## What was recovered, and what remains unavailable
 
 A read-only fetch of the exact retained audit commit succeeded:
