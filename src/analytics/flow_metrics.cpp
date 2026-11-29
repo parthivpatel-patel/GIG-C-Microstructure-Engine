@@ -202,4 +202,46 @@ Result<FlowMetrics> calculate_flow_with_sources(std::span<const FlowQuote> quote
                                                FlowConfig config,EventTimestamp asof,std::pmr::memory_resource* resource) noexcept {
     return calculate_flow_impl(quotes,trades,config,asof,resource,true);
 }
+
+Result<QuoteCoverage> calculate_quote_coverage(std::span<const FlowQuote> quotes,FlowConfig config,
+                                               EventTimestamp as_of) noexcept {
+    using ResultType=Result<QuoteCoverage>;
+    if(auto error=validate_inputs(quotes,{},config,as_of))
+        return ResultType::failure(error.code,error.field,error.index);
+    const auto gap=unavailable(Unavailable::gap_or_reset);
+    if(!config.continuity_complete||!config.complete_top_updates)
+        return ResultType::success({gap,gap,gap,gap});
+
+    const Wide end=as_of.value(),start=end-config.window.value();
+    Wide covered=0;
+    exact::Unsigned spread=0,bid=0,ask=0;
+    for(std::size_t i=0;i<quotes.size();++i) {
+        const auto& quote=quotes[i];
+        if(!quote.bid||!quote.ask)continue;
+        const Wide time=quote.timestamp.value();
+        const Wide next=i+1<quotes.size()?static_cast<Wide>(quotes[i+1].timestamp.value()):end;
+        const Wide from=std::max(start,time);
+        const Wide to=std::min({end,next,time+config.max_quote_age.value()});
+        if(to<=from)continue;
+        const auto duration=static_cast<exact::Unsigned>(to-from);
+        covered+=to-from;
+        const auto ticks=static_cast<exact::Unsigned>(static_cast<Wide>(quote.ask->price_ticks.value())-
+                                                     quote.bid->price_ticks.value());
+        // Each nonnegative value and the total disjoint duration fit uint64_t.
+        spread+=ticks*duration;
+        bid+=static_cast<exact::Unsigned>(quote.bid->quantity.value())*duration;
+        ask+=static_cast<exact::Unsigned>(quote.ask->quantity.value())*duration;
+    }
+    const auto fraction=Metric::known(Fraction::ratio(covered,config.window.value()));
+    const auto absent=unavailable(Unavailable::missing_observation);
+    if(!covered)return ResultType::success({fraction,absent,absent,absent});
+    const auto average=[covered](exact::Unsigned sum) {
+        const auto time=static_cast<exact::Unsigned>(covered);
+        const auto common=static_cast<exact::Unsigned>(exact::gcd(static_cast<Wide>(sum%time),covered));
+        const auto numerator=sum/common;
+        if(numerator>static_cast<exact::Unsigned>(exact::maximum))return unavailable(Unavailable::arithmetic_capacity);
+        return Metric::known(Fraction::ratio(static_cast<Wide>(numerator),static_cast<Wide>(time/common)));
+    };
+    return ResultType::success({fraction,average(spread),average(bid),average(ask)});
+}
 } // namespace gig::analytics

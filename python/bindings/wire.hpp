@@ -126,6 +126,7 @@ RECORD(analytics::FlowConfig,F(utc_clock),F(window),F(quote_lag),F(horizon),F(ma
 RECORD(analytics::SignedTrade,F(source),F(sign),F(effective_spread),F(realized_spread),F(price_impact))
 RECORD(analytics::FlowTradeSources,F(trade_prefix),F(signing_quote_prefix),F(contemporaneous_quote_prefix),F(horizon_quote_prefix),F(tick_previous_trade_prefix),F(tick_change_prefix))
 RECORD(analytics::FlowSummary,F(ofi),F(trade_intensity),F(quote_intensity),F(window_return),F(realized_variance),F(realized_volatility))
+RECORD(analytics::QuoteCoverage,F(fresh_fraction),F(mean_spread),F(mean_bid_quantity),F(mean_ask_quantity))
 RECORD(simulation::SimOrder,F(id),F(side),F(limit),F(quantity),F(tif),F(post_only))
 RECORD(simulation::TimedOrder,F(decision_time),F(order))
 RECORD(simulation::Latency,F(base),F(jitter))

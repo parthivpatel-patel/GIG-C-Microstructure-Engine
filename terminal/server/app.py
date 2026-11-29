@@ -326,15 +326,16 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     async def native_quote_flow(request):
         from .engine import authored_quote_flow
         data=await bounded_json(request)
-        if (not {'position'}<=data.keys()<={'position','source_references'} or type(data['position'])is not int
-                or type(data.get('source_references',False))is not bool):
+        options=('source_references','quote_coverage')
+        if (not {'position'}<=data.keys()<={'position',*options} or type(data['position'])is not int
+                or any(type(data.get(key,False))is not bool for key in options)):
             return error('NATIVE_FLOW_POSITION','Select an admitted authored replay position',422)
         async with lock:
             if (native.mode!='HISTORICAL_REPLAY' or native.dataset!='terminal-authored-v2' or
                 data['position']>native.position):
                 return error('NATIVE_FLOW_SOURCE','Current authored native replay source required',409)
         try:
-            report=await analysis.run(authored_quote_flow,data['position'],data.get('source_references',False))
+            report=await analysis.run(authored_quote_flow,data['position'],*(data.get(key,False) for key in options))
             async with lock:
                 if (native.mode!='HISTORICAL_REPLAY' or native.dataset!='terminal-authored-v2'
                         or data['position']>native.position):

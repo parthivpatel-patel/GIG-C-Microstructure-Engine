@@ -46,7 +46,7 @@ def _simulation_volumes(profile,algorithm,slices):
     return {name:profile[name] for name in fields}
 
 
-def authored_quote_flow(position, source_references=False):
+def authored_quote_flow(position, source_references=False, quote_coverage=False):
     if type(position)is not int or not 2<=position<=len(EVENTS):
         raise ControlError('NATIVE_FLOW_POSITION','At least two admitted authored observations are required')
     replay=gig.Replay(rules(),replay_config(),limits={'max_orders':'128','max_levels':'32','max_snapshot_depth':'20'},
@@ -78,6 +78,7 @@ def authored_quote_flow(position, source_references=False):
             'parents':result['parents'],
             'trade_observations_used':False,'provider_requested':False}
     if sources is not None:report['source_references']=sources
+    if quote_coverage:report['quote_coverage']=gig.quote_coverage(quotes,config,as_of).to_dict()['data']
     return report
 
 

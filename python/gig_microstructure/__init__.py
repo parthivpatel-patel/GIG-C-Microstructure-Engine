@@ -276,6 +276,10 @@ def flow_analytics_with_sources(quotes, trades, config, as_of):
     """Return native flow analytics and the exact quote and tick input prefixes."""
     return ResearchDocument(_checked(_native.flow_analytics_with_sources(quotes, trades, config, as_of)))
 
+def quote_coverage(quotes, config, as_of):
+    """Return exact elapsed-time coverage and means over fresh two-sided quotes."""
+    return ResearchDocument(_checked(_native.quote_coverage(quotes, config, as_of)))
+
 class AggregateDepth:
     """Bounded absolute price-level state with exact aggregate metrics.
 

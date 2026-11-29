@@ -24,6 +24,10 @@ struct FlowSummary {
     Metric ofi,trade_intensity,quote_intensity,window_return,realized_variance;
     std::optional<long double> realized_volatility; // explicitly approximate sqrt(variance)
 };
+struct QuoteCoverage {
+    Metric fresh_fraction;
+    Metric mean_spread,mean_bid_quantity,mean_ask_quantity;
+};
 struct FlowTradeSources {
     std::size_t trade_prefix{};
     std::optional<std::size_t> signing_quote_prefix,contemporaneous_quote_prefix,horizon_quote_prefix;
@@ -58,4 +62,7 @@ Result<FlowMetrics> calculate_flow(std::span<const FlowQuote>,std::span<const Fl
 // quotes are represented by an absent prefix. Tick evidence is reported only
 // when the direction decision actually used the last nonzero price change.
 Result<FlowMetrics> calculate_flow_with_sources(std::span<const FlowQuote>,std::span<const FlowTrade>,FlowConfig,EventTimestamp as_of,std::pmr::memory_resource* resource=std::pmr::get_default_resource()) noexcept;
+// Weighted by positive elapsed time until the next update, expiration or window end.
+// The means cover only fresh two-sided intervals and never fill missing time.
+Result<QuoteCoverage> calculate_quote_coverage(std::span<const FlowQuote>,FlowConfig,EventTimestamp as_of) noexcept;
 } // namespace gig::analytics

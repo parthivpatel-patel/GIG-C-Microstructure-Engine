@@ -77,6 +77,14 @@ PYBIND11_MODULE(_native,m){
                 q,t,read<analytics::FlowConfig>(config),read<EventTimestamp>(asof))));
         });
     });
+    m.def("quote_coverage",[](py::handle quotes,py::handle config,py::handle asof){
+        return api([&](){
+            auto observations=read<std::vector<analytics::FlowQuote>>(quotes);
+            auto coverage=take(analytics::calculate_quote_coverage(observations,read<analytics::FlowConfig>(config),
+                                                                    read<EventTimestamp>(asof)));
+            return envelope("gig.quote_coverage",write(coverage));
+        });
+    });
     m.def("twap",[](py::handle c){return api([&](){return schedule_wire(take(execution::twap(read<execution::PlanConfig>(c))));});});
     m.def("vwap",[](py::handle c,py::handle w,py::handle artifact,py::handle available,py::handle kind){return api([&](){auto weights=read<std::vector<std::uint64_t>>(w);return schedule_wire(take(execution::vwap(read<execution::PlanConfig>(c),weights,read<Identity>(artifact),read<SimulationTime>(available),read<execution::VolumeProfile>(kind))));});});
     m.def("pov",[](py::handle c,py::handle v,py::handle n,py::handle d){return api([&](){auto volume=read<std::vector<execution::VolumePoint>>(v);return schedule_wire(take(execution::pov(read<execution::PlanConfig>(c),volume,read<std::uint64_t>(n),read<std::uint64_t>(d))));});});
