@@ -492,7 +492,11 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         if stocks.history_store is None:return error('DATASET_DISABLED','private history storage required',409)
         if set(data)!={'revisions','weights'}:return error('DATASET_QUERY','explicit revision aliases and weights required',422)
         if analysis.busy:return error('DATASET_ANALYSIS_BUSY','one bounded analytical request at a time',429)
-        try:return await analysis.run(analyze_revisions,stocks.history_store,data['revisions'],data['weights'])
+        try:
+            store=stocks.history_store
+            result=await analysis.run(analyze_revisions,store,data['revisions'],data['weights'])
+            if result['classification']=='HISTORICAL':store.require_observed()
+            return result
         except (ValueError,KeyError,TypeError):return error('DATASET_INELIGIBLE','verified raw compatible revisions and20–64 exact matched intervals required',422)
 
     @route('/api/v1/stocks/garch-optimization',methods=['POST'])
@@ -696,6 +700,7 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                 revision=request.query_params.get('revision')
                 if revision:
                     snapshot=await asyncio.to_thread(store.read,revision)
+                    if snapshot['source']['origin']!='HISTORICAL_SYNTHETIC':store.require_observed()
                     from terminal.stocks.risk import analyze
                     from terminal.stocks.price_research import describe
                     return {'schema':'gig.history.store.v1','revision':revision,'storage_completeness':'bounded_snapshot_not_complete_market_history','snapshot':snapshot,'analysis':{'source_revision':revision,'descriptive':describe(snapshot['bars']),'risk':analyze(snapshot['bars'])}}

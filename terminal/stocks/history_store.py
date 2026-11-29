@@ -44,10 +44,11 @@ def verify(value):
 
 
 class HistoryStore:
-    def __init__(self,directory,*,allow_observed=False,clock=time.time):
+    def __init__(self,directory,*,allow_observed=False,clock=time.time,observe_scope=None):
         if type(allow_observed) is not bool:raise ValueError('history_observed_retention_boolean_required')
+        if observe_scope is not None and not callable(observe_scope):raise ValueError('history_observed_retention_scope')
         self.lock=threading.RLock()
-        self.clock=clock;self.allow_observed=allow_observed
+        self.clock=clock;self._allow_observed=allow_observed;self._observe_scope=observe_scope
         root=Path(directory).absolute()
         if any(p.is_symlink() for p in (root,*root.parents)):raise ValueError('history_storage_symlink')
         root.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -84,6 +85,14 @@ class HistoryStore:
     def connect(self):
         with self.lock:
             with self._connect() as db:yield db
+    @property
+    def allow_observed(self):
+        return self._allow_observed and (self._observe_scope is None or self._observe_scope())
+
+    def require_observed(self):
+        if not self.allow_observed:
+            raise ValueError('history_observed_retention_not_approved')
+
     def _check_location(self):
         directory=self.path.parent.lstat()
         file=self.path.lstat()
@@ -113,7 +122,8 @@ class HistoryStore:
             raise ValueError('history_storage_unavailable') from None
     def save(self,value):
         core=verify(value)
-        if core['source']['origin']!='HISTORICAL_SYNTHETIC' and not self.allow_observed:raise ValueError('history_observed_retention_not_approved')
+        observed=core['source']['origin']!='HISTORICAL_SYNTHETIC'
+        if observed:self.require_observed()
         raw=canonical(core)
         if type(raw) is not bytes or len(raw)>MAX_PAYLOAD:raise ValueError('history_storage_payload_budget')
         revision=hashlib.sha256(raw).hexdigest();now=self.clock()
@@ -126,6 +136,7 @@ class HistoryStore:
             if existing is None:
                 if db.execute('SELECT count(*) FROM snapshots').fetchone()[0]>=MAX_SNAPSHOTS:raise ValueError('history_storage_capacity_delete_explicitly')
                 db.execute('INSERT INTO snapshots VALUES(?,?,?,?,?)',(revision,core['symbol'],core['timeframe'],now,raw))
+            if observed:self.require_observed()
         return {'revision':revision,'record_count':core['record_count'],'retention_seconds':RETENTION_SECONDS}
     def read(self,revision):
         with self.connect() as db:
@@ -146,8 +157,10 @@ class HistoryStore:
         if value['source']['origin']!='HISTORICAL_SYNTHETIC' and not self.allow_observed:raise ValueError('history_observed_retention_not_approved')
         return value
     def list(self):
+        if self._allow_observed and not self.allow_observed:return []
         with self.connect() as db:
             rows=db.execute('SELECT revision,symbol,timeframe,created FROM snapshots WHERE created>=? ORDER BY created DESC,revision LIMIT 32',(self.clock()-RETENTION_SECONDS,)).fetchall()
+        if self._allow_observed and not self.allow_observed:return []
         return [{'revision':r,'symbol':s,'timeframe':t,'retained_at_unix':c} for r,s,t,c in rows]
     def delete(self,revision):
         self.key(revision)
@@ -161,4 +174,8 @@ def configured(environment):
     if environment.get('GIG_HISTORY_STORE_ENABLED')!='1':return None
     directory=environment.get('GIG_HISTORY_STORE_DIRECTORY')
     if not directory:raise ValueError('history_storage_directory_required')
-    return HistoryStore(directory,allow_observed=environment.get('GIG_HISTORY_OBSERVED_RETENTION_APPROVED')=='1')
+    def observe_scope():
+        return (environment.get('GIG_HISTORY_STORE_ENABLED')=='1' and
+                environment.get('GIG_HISTORY_STORE_DIRECTORY')==directory and
+                environment.get('GIG_HISTORY_OBSERVED_RETENTION_APPROVED')=='1')
+    return HistoryStore(directory,allow_observed=observe_scope(),observe_scope=observe_scope)
