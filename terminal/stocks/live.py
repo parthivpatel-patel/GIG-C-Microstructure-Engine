@@ -439,14 +439,22 @@ class LiveIEX:
     def health(self):
         ready,_,durable,allowed,live_eligible=self._visibility()
         now=self.clock();states={}
+        channel_states={symbol:{channel:('WAITING_OR_UNAVAILABLE' if channel in self.channels else 'NOT_SUBSCRIBED')
+                                for channel in ('quotes','trades','bars')} for symbol in self.symbols}
+        observed_kinds={'quote':'quotes','trade':'trades','bar':'bars'}
         if live_eligible:
             for row in self.latest.values():
-                states.setdefault(row['symbol'],set()).add(self._observation_state(row,now))
+                state=self._observation_state(row,now)
+                states.setdefault(row['symbol'],set()).add(state)
+                channel=observed_kinds.get(row['kind'])
+                if channel in self.channels and row['symbol'] in channel_states and row['generation']==self.generation:
+                    channel_states[row['symbol']][channel]='WAITING_OR_UNAVAILABLE' if state=='UNAVAILABLE' else state
         return {'schema':'gig.iex.live_health.v1','state':self.state,'phase':self.phase,'reason':self.reason,
                 'generation':self.generation,'connection_count':self.connection_count,
                 'accepted_observations':self.receipts,'retention_evictions':self.evicted,
                 'readiness':ready,'durable_observations':durable,
                 'symbol_health':self._symbol_health(self.history if allowed else (),states),
+                'channel_health':channel_states,
                 'provider_requested':False}
 
     def view(self):
