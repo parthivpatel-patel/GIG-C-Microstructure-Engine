@@ -964,10 +964,13 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     @json_endpoint
     async def stock_models(request):
         from terminal.stocks.models import fit
+        from terminal.stocks.advanced_models import filter_after_training
         data=await bounded_json(request)
-        if set(data)!={'returns'}:return error('MODELS_INPUT','bounded authored decimal returns required',422)
+        following=set(data)=={'returns','filter_returns'}
+        if not following and set(data)!={'returns'}:return error('MODELS_INPUT','bounded authored decimal returns required',422)
         if analysis.busy:return error('MODELS_BUSY','one diagnostic fit at a time',429)
         try:
+            if following:return await analysis.run(filter_after_training,data['returns'],data['filter_returns'])
             return await analysis.run(fit,data['returns'])
         except (ValueError,OverflowError,TypeError):return error('MODELS_INVALID','invalid bounded diagnostic model input',422)
 

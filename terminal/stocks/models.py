@@ -2,11 +2,19 @@
 import math,re
 
 
+RETURN_LEXICAL=re.compile(r'-?(?:0|1)(?:\.[0-9]{1,12})?\Z')
+
+
+def observation(value):
+    if type(value)is not str or not RETURN_LEXICAL.fullmatch(value):raise ValueError('model_sample')
+    result=float(value)
+    if not math.isfinite(result) or abs(result)>1:raise ValueError('model_range')
+    return result
+
+
 def observations(values):
-    if type(values) is not list or not 20<=len(values)<=256 or any(type(v) is not str or not re.fullmatch(r'-?(?:0|1)(?:\.\d{1,12})?',v) for v in values):raise ValueError('model_sample')
-    x=[float(v) for v in values]
-    if any(not math.isfinite(v) or abs(v)>1 for v in x):raise ValueError('model_range')
-    return x
+    if type(values) is not list or not 20<=len(values)<=256 or any(type(v) is not str or not RETURN_LEXICAL.fullmatch(v) for v in values):raise ValueError('model_sample')
+    return [observation(value) for value in values]
 
 
 def logsum(v):

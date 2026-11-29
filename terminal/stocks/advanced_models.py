@@ -1,6 +1,6 @@
 """Deterministic constrained conditional GARCH optimization;fixed missing-data HMM inference."""
 import hashlib,json,math
-from .models import observations,fit_garch,garch_likelihood,fit_hmm,normalized_weights,logsum
+from .models import observation,observations,fit_garch,garch_likelihood,fit_hmm,normalized_weights,logsum
 
 def optimize_garch(values):
     x=observations(values);base=fit_garch(x)
@@ -38,7 +38,7 @@ def missing_hmm(values,means,variances,transition,prior):
     for i,v in enumerate(values):
         if i:p=[sum(p[k]*transition[k][j] for k in range(2)) for j in range(2)]
         if v is not None:
-            r=observations([v]*20)[0];terms=[]
+            r=observation(v);terms=[]
             for j in range(2):
                 standardized=(r-means[j])/math.sqrt(variances[j])
                 # Separate logs avoid overflowing2*pi*variance;scaled products can
@@ -50,3 +50,32 @@ def missing_hmm(values,means,variances,transition,prior):
             p=normalized_weights(terms)
         result.append({'probabilities':p.copy(),'observed':v is not None})
     return {'states':result,'observed_log_likelihood':likelihood,'method':'Fixed-parameter filtering;missing emission integrated out with likelihood1;transition still advances;no imputation or missing-data parameter estimation'}
+
+
+def filter_after_training(training,following):
+    """Fit on an authored prefix, then filter a separate sequence with missing emissions."""
+    x=observations(training)
+    if type(following)is not list or not 1<=len(following)<=256:
+        raise ValueError('hmm_missing_budget')
+    # Admit the entire continuation before fitting, even if the training sample
+    # proves unidentifiable. Missing inputs retain their position in the clock.
+    for value in following:
+        if value is not None:observation(value)
+    source={'training':training,'following':following}
+    result={'schema':'gig.models.missing_hmm.v1','classification':'USER_AUTHORED_RESEARCH_INPUT',
+            'training_count':len(training),'following_count':len(following),
+            'missing_count':sum(value is None for value in following),
+            'input_sha256':hashlib.sha256(json.dumps(source,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+            'status':'UNIDENTIFIABLE_TRAINING_PREFIX','states':[],'observed_log_likelihood':None,
+            'parameters':None,'initial_following_prior':None,
+            'method':'Training-only Gaussian HMM fit. The last training posterior advances one transition '
+                     'before the first following emission. A missing emission contributes likelihood one.'}
+    fit=fit_hmm(x)
+    if not fit['fitted']:return result
+    transition=fit['transition']
+    last=fit['filtered_probabilities'][-1]
+    prior=[math.fsum(last[k]*transition[k][j]for k in range(2))for j in range(2)]
+    filtered=missing_hmm(following,fit['means'],fit['variances'],transition,prior)
+    result.update(status='FILTERED',parameters={key:fit[key]for key in ('means','variances','transition')},
+                  initial_following_prior=prior,states=filtered['states'],observed_log_likelihood=filtered['observed_log_likelihood'])
+    return result
