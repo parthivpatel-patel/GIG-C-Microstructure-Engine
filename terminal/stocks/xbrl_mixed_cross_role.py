@@ -25,11 +25,13 @@ TYPED_EFFECTIVE_PROFILE='ORIGINAL_DTS_TYPED_EFFECTIVE_HYPERCUBES_V20'
 TYPED_EFFECTIVE_SCOPE='Original-DTS effective explicit and typed open/closed alternatives with bounded primary inheritance, consecutive role traversal and source scalar validation;no typed value equality or dimensional fact promotion'
 MULTIPLE_CONTEXT_PROFILE='ORIGINAL_DTS_SEPARATE_CONTEXT_HYPERCUBES_V21'
 MULTIPLE_CONTEXT_SCOPE='Original-DTS effective typed and explicit hypercubes evaluate each assigned segment or scenario separately;cross-placement default interpretation and typed equality remain unsupported'
+EMPTY_CUBE_PROFILE='ORIGINAL_DTS_LOCAL_EMPTY_HYPERCUBES_V22'
+EMPTY_CUBE_SCOPE=MULTIPLE_CONTEXT_SCOPE+';empty cubes require a local assignment without targetRole and no supplied axis arcs for that cube'
 MAX_OUTPUT=8*1024*1024;MAX_ASSIGNMENTS=64;MAX_FACT_ASSIGNMENTS=16
 MAX_DOMAIN_STATES=32768;MAX_PRIMARY_STATES=32768
 
 
-def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False,calculation_concepts=None):
+def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False,calculation_concepts=None,source_axis_cubes=None):
  """Evaluate the supported conjunction without changing any reported source fact."""
  if type(arcs)is not list or not 1<=len(arcs)<=4096:raise XBRLError('drs_mixed_cross_arc_budget')
  by={};seen=set();defaults={};parents={}
@@ -91,8 +93,14 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
   domain_cache[key]=(usable_members,default,members);return checked(domain_cache[key])
  def shape(a):
   key=(a['from'],a['to'],next_role(a))
-  if key in shape_cache:return shape_cache[key]
   axes=by.get((next_role(a),'hypercube-dimension',a['to']),[])
+  if not axes and source_axis_cubes is not None:
+   # Dimensions 1.0 §2.2 allows zero axes. This profile admits a local empty
+   # cube only when the complete supplied originals never attach an axis to it.
+   if a['target_role'] is not None or a['to'] in source_axis_cubes:
+    raise XBRLError('drs_empty_cube_source_scope')
+   return {}
+  if key in shape_cache:return shape_cache[key]
   if not 1<=len(axes)<=32 or len({v['to']for v in axes})!=len(axes):raise XBRLError('drs_mixed_cross_dimension_budget_or_missing')
   result={}
   for axis in axes:
@@ -339,7 +347,7 @@ def _typed_member_index(parsed,proof):
  return {row['context_id']:{m['dimension']:m for m in row['typed_members']} for row in checked['contexts']}
 
 
-def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_uri,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False):
+def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_uri,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False):
  supplied=_originals(parsed,dts,documents,allow_observed,instance_uri)
  schema_sources=_schema_sources(supplied,dts['documents']);schemas=_validate_schema_sources(schema_sources,dts['documents'])
  arcs,refs=_read(parsed,dts,supplied,effective=True,negative=True,allow_unusable=allow_unusable);_endpoint_sources(arcs,dts['concepts'],schemas);effective,resolution=_effective(arcs,negative=True,allow_unusable=allow_unusable)
@@ -353,10 +361,12 @@ def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_ur
   scalar_proof={'type_sources':types,'domain_sources':domains}
   if not domains and not separate_context_elements:raise XBRLError('drs_typed_effective_members_required')
   member_index=_typed_member_index(parsed,{'schema_sources':schema_sources,**scalar_proof})
- records=_records(parsed,dts['concepts'],effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements)
+ source_axis_cubes={a['from'] for a in arcs if a['kind']=='hypercube-dimension'} if allow_empty else None
+ records=_records(parsed,dts['concepts'],effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes)
  result=copy.deepcopy(parsed);result.pop('canonical_sha256')
  form='inline_set' if parsed['schema']=='gig.sec.xbrl.inline_set.v1' else 'instance'
- if separate_context_elements:version,profile,scope=21,MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
+ if allow_empty:version,profile,scope=22,EMPTY_CUBE_PROFILE,EMPTY_CUBE_SCOPE
+ elif separate_context_elements:version,profile,scope=21,MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
  elif typed:version,profile,scope=20,TYPED_EFFECTIVE_PROFILE,TYPED_EFFECTIVE_SCOPE
  elif allow_negative_only:version,profile,scope=19,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_SCOPE
  elif allow_unusable:version,profile,scope=18,USABLE_DOMAIN_PROFILE,USABLE_DOMAIN_SCOPE
@@ -370,11 +380,12 @@ def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_ur
  result['canonical_sha256']=digest(result);return result
 
 
-def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False):
+def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False):
  fail=lambda:XBRLError('xbrl_dimensional_result_contract')
  try:
   p=parsed['dts_corroboration']['dimensional_validation']
-  if separate_context_elements:profile,scope=MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
+  if allow_empty:profile,scope=EMPTY_CUBE_PROFILE,EMPTY_CUBE_SCOPE
+  elif separate_context_elements:profile,scope=MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
   elif typed:profile,scope=TYPED_EFFECTIVE_PROFILE,TYPED_EFFECTIVE_SCOPE
   elif allow_negative_only:profile,scope=NEGATIVE_ONLY_CROSS_ROLE_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_SCOPE
   elif allow_unusable:profile,scope=USABLE_DOMAIN_PROFILE,USABLE_DOMAIN_SCOPE
@@ -392,5 +403,6 @@ def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=Fa
   if p['relationships']!=sorted(p['relationships'],key=lambda a:(a['source_uri'],a['arc_node_ordinal'])):raise fail()
   member_index=_typed_member_index(parsed,p) if typed else None
   if typed and not separate_context_elements and not p['domain_sources']:raise fail()
-  if canonical(effective)!=canonical(p['effective_relationships'])or canonical(resolution)!=canonical(p['resolution'])or canonical(_records(parsed,concepts,effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements))!=canonical(p['facts']):raise fail()
+  source_axis_cubes={a['from'] for a in p['relationships'] if a['kind']=='hypercube-dimension'} if allow_empty else None
+  if canonical(effective)!=canonical(p['effective_relationships'])or canonical(resolution)!=canonical(p['resolution'])or canonical(_records(parsed,concepts,effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes))!=canonical(p['facts']):raise fail()
  except (XBRLError,KeyError,TypeError,ValueError,OverflowError):raise fail()from None

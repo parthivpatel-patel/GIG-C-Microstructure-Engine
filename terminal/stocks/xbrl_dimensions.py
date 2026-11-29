@@ -25,7 +25,8 @@ USABLE_DOMAIN_PROFILE='ORIGINAL_DTS_EXPLICIT_DOMAIN_USABILITY_V18'
 NEGATIVE_ONLY_CROSS_ROLE_PROFILE='ORIGINAL_DTS_NEGATIVE_ONLY_EXPLICIT_V19'
 TYPED_EFFECTIVE_PROFILE='ORIGINAL_DTS_TYPED_EFFECTIVE_HYPERCUBES_V20'
 MULTIPLE_CONTEXT_PROFILE='ORIGINAL_DTS_SEPARATE_CONTEXT_HYPERCUBES_V21'
-PROFILES=(PROFILE,OPEN_PROFILE,INHERITED_PROFILE,NEGATIVE_PROFILE,NEGATIVE_ONLY_PROFILE,TYPED_PROFILE,CROSS_ROLE_PROFILE,INHERITED_CROSS_ROLE_PROFILE,EFFECTIVE_CROSS_ROLE_PROFILE,MIXED_CROSS_ROLE_PROFILE,TYPED_BOUND_PROFILE,TYPED_QNAME_NIL_PROFILE,ALTERNATIVE_CROSS_ROLE_PROFILE,TYPED_TEMPORAL_PROFILE,TYPED_OPEN_PROFILE,PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE)
+EMPTY_CUBE_PROFILE='ORIGINAL_DTS_LOCAL_EMPTY_HYPERCUBES_V22'
+PROFILES=(PROFILE,OPEN_PROFILE,INHERITED_PROFILE,NEGATIVE_PROFILE,NEGATIVE_ONLY_PROFILE,TYPED_PROFILE,CROSS_ROLE_PROFILE,INHERITED_CROSS_ROLE_PROFILE,EFFECTIVE_CROSS_ROLE_PROFILE,MIXED_CROSS_ROLE_PROFILE,TYPED_BOUND_PROFILE,TYPED_QNAME_NIL_PROFILE,ALTERNATIVE_CROSS_ROLE_PROFILE,TYPED_TEMPORAL_PROFILE,TYPED_OPEN_PROFILE,PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE)
 ROLES={'all','notAll','hypercube-dimension','dimension-domain','domain-member','dimension-default'}
 
 def networks(linkbases,locators,*,node_provenance=False):
@@ -70,16 +71,17 @@ def corroborate(parsed,dts,*,profile=PROFILE,documents=None,allow_observed=False
  if profile in (TYPED_BOUND_PROFILE,TYPED_QNAME_NIL_PROFILE,TYPED_TEMPORAL_PROFILE,TYPED_OPEN_PROFILE):
   from .xbrl_typed_bounds import corroborate_typed_bounds
   return corroborate_typed_bounds(parsed,dts,documents,allow_observed,instance_uri,profile=profile)
- if profile in(MIXED_CROSS_ROLE_PROFILE,ALTERNATIVE_CROSS_ROLE_PROFILE,PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE):
+ if profile in(MIXED_CROSS_ROLE_PROFILE,ALTERNATIVE_CROSS_ROLE_PROFILE,PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE):
   from .xbrl_mixed_cross_role import corroborate_mixed_cross_role
   return corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_uri,
                                       alternative=profile!=MIXED_CROSS_ROLE_PROFILE,
-                                      cross_primary=profile in(PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE),
-                                      open_cubes=profile in(OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE),
-                                      allow_unusable=profile in(USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE),
-                                      allow_negative_only=profile in(NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE),
-                                      typed=profile in(TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE),
-                                      separate_context_elements=profile==MULTIPLE_CONTEXT_PROFILE)
+                                      cross_primary=profile in(PRIMARY_TARGET_ROLE_PROFILE,OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      open_cubes=profile in(OPEN_CROSS_ROLE_PROFILE,USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      allow_unusable=profile in(USABLE_DOMAIN_PROFILE,NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      allow_negative_only=profile in(NEGATIVE_ONLY_CROSS_ROLE_PROFILE,TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      typed=profile in(TYPED_EFFECTIVE_PROFILE,MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      separate_context_elements=profile in(MULTIPLE_CONTEXT_PROFILE,EMPTY_CUBE_PROFILE),
+                                      allow_empty=profile==EMPTY_CUBE_PROFILE)
  if profile==EFFECTIVE_CROSS_ROLE_PROFILE:
   from .xbrl_effective_cross_role import corroborate_effective_cross_role
   return corroborate_effective_cross_role(parsed,dts,documents,allow_observed,instance_uri)
@@ -259,9 +261,6 @@ def corroborate(parsed,dts,*,profile=PROFILE,documents=None,allow_observed=False
    assignment=assignments[0];cube,defaults,extras,_=validate_assignment(fact,assignment)
    record={'source_fact_id':fact['source_fact_id'],'role':nets[0]['role'],'hypercube':cube,'context_element':assignment['context_element'],'used_defaults':defaults,'status':'VALIDATED_RESTRICTED_EXPLICIT_CONTEXT'}
    if profile==OPEN_PROFILE:record.update(closed=assignment['closed'],extra_dimensions=sorted(extras))
-  if open_cube:
-   record.update(status='VALIDATED_RESTRICTED_OPEN_TYPED_CONTEXT',closed=False,extra_dimensions=sorted(extras))
-   typed.sort(key=lambda member:member['dimension'])
   size+=len(canonical(record))+1
   if size>8*1024*1024:raise XBRLError('drs_output_budget')
   records.append(record)
@@ -405,6 +404,9 @@ def _typed_records(parsed,dts,diagnostics,supplied,*,open_cube=False):
     if member['member']not in members:raise XBRLError('drs_member_outside_domain')
     if default and member['member']==default[0]:raise XBRLError('drs_explicit_default_member')
   record={'source_fact_id':fact['source_fact_id'],'role':nets[0]['role'],'hypercube':cube,'context_element':placement,'used_defaults':defaults,'typed_dimensions':typed,'status':'VALIDATED_RESTRICTED_TYPED_CONTEXT'}
+  if open_cube:
+   record.update(status='VALIDATED_RESTRICTED_OPEN_TYPED_CONTEXT',closed=False,extra_dimensions=sorted(extras))
+   typed.sort(key=lambda member:member['dimension'])
   size+=len(canonical(record))+1
   if size>8*1024*1024:raise XBRLError('drs_output_budget')
   records.append(record)

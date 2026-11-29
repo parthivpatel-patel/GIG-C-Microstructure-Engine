@@ -8,7 +8,7 @@ from .test_xbrl_instance import NS,manifest
 from .xbrl_instance import parse_instance,selected_financials,digest,canonical,XBRLError
 from .xbrl_dts import discover
 from .xbrl_binding import bind_declarations
-from .xbrl_dimensions import corroborate,TYPED_PROFILE,PROFILE,OPEN_PROFILE,INHERITED_PROFILE,NEGATIVE_PROFILE,NEGATIVE_ONLY_PROFILE
+from .xbrl_dimensions import corroborate,TYPED_PROFILE,TYPED_OPEN_PROFILE,PROFILE,OPEN_PROFILE,INHERITED_PROFILE,NEGATIVE_PROFILE,NEGATIVE_ONLY_PROFILE
 
 def fixture(text='7',kind='s:integer',*,explicit=False,default=False,member_attrs='',extra_types='',domain_body='',axis_ref='#typed'):
  e=entry(None if default else'North',default=default)
@@ -33,6 +33,19 @@ def proof(p):return p['dts_corroboration']['dimensional_validation']
 def rehash(p):p.pop('canonical_sha256',None);p['canonical_sha256']=digest(p)
 
 class TypedHypercubes(unittest.TestCase):
+ def test_open_typed_profile_records_validated_extra_dimensions(self):
+  e=fixture(explicit=True)
+  raw=e['documents'][1]['raw'].replace(b'xd:closed="true"',b'xd:closed="false"')
+  edited(e,1,raw.replace(arc('hypercube-dimension','cube','axis').encode(),b''))
+  parsed,dts=inputs(e)
+  result=corroborate(parsed,dts,profile=TYPED_OPEN_PROFILE,documents=e['documents'],instance_uri=e['instance_uri'])
+  self.assertEqual(result['schema'],'gig.sec.xbrl.dimensional_instance.v15')
+  record=proof(result)['facts'][0]
+  self.assertEqual(record['status'],'VALIDATED_RESTRICTED_OPEN_TYPED_CONTEXT')
+  self.assertIs(record['closed'],False)
+  self.assertEqual(record['extra_dimensions'],['{'+NS+'}RegionAxis'])
+  self.assertFalse(selected_financials(result)['history']['assets'])
+
  def test_valid_typed_cube_retains_source_fact_context_value_receipts_and_inputs(self):
   e=fixture();before=copy.deepcopy(e);p,g=inputs(e);out=derive(e);r=proof(out)['facts'][0];t=r['typed_dimensions'][0]
   self.assertEqual(out['schema'],'gig.sec.xbrl.dimensional_instance.v6');self.assertEqual(proof(out)['profile'],TYPED_PROFILE);self.assertFalse(proof(out)['complete_drs_validation']);self.assertEqual(r['status'],'VALIDATED_RESTRICTED_TYPED_CONTEXT');self.assertEqual(r['used_defaults'],{})
