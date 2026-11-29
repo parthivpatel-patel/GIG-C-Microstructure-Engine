@@ -60,6 +60,7 @@ export function SourceCalculations({symbol,cik}:{symbol:string;cik:string|null})
  }
  return <section aria-label="Source-bound calculation report" aria-busy={busy}>
   <h4>Source-bound calculation diagnostics</h4>
+  <p>Diagnostics do not select reported facts. Document hashes bind the export to its supplied bytes. Issuer source authentication requires separate evidence.</p>
   <label>Open calculation report<input type="file" accept="application/json,.json" disabled={busy||!cik}
    onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void load(file)}}/></label>
   {busy&&<p role="status">Validating calculation sources and exact intervals…</p>}

@@ -1,6 +1,6 @@
-import {validateState} from './contracts';import type {TerminalState} from './contracts';
-import {decoded} from './response';
-import {parseBoundedOfflineJson,parseLiveMarketJson,parseOfflineJson,parseTerminalStateJson} from './offlineJson';
+import {validateState} from './contracts.ts';import type {TerminalState} from './contracts.ts';
+import {decoded} from './response.ts';
+import {parseBoundedOfflineJson,parseLiveMarketJson,parseOfflineJson,parseTerminalStateJson} from './offlineJson.ts';
 export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=10000,signal?:AbortSignal):Promise<T>{
  const controller=new AbortController(),cancel=()=>controller.abort();
  const timer=setTimeout(cancel,Math.min(30000,Math.max(1000,timeoutMs)));

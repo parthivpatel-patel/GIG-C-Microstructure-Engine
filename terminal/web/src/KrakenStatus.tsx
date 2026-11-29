@@ -41,7 +41,7 @@ export function KrakenStatus({value}:{value:unknown}){
    <h3>Scheduled maintenance</h3>
    {receipt.upcoming_maintenance.length?<ul>{receipt.upcoming_maintenance.map(window=><li key={window.event_id}>
     {window.title} · {window.phase} · <time dateTime={window.expected_start_utc}>{window.expected_start_utc}</time>
-    {window.expected_end_utc&&<> to <time dateTime={window.expected_end_utc}>{window.expected_end_utc}</>} · {window.affected_services.join(', ')}
+    {window.expected_end_utc&&<> to <time dateTime={window.expected_end_utc}>{window.expected_end_utc}</time></>} · {window.affected_services.join(', ')}
    </li>)}</ul>:<p>No windows in this receipt.</p>}
    <h3>Reported incidents</h3>
    {receipt.emergency?.length?<ul>{receipt.emergency.map(incident=><li key={incident.event_id}>

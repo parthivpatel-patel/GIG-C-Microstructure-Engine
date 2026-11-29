@@ -9,13 +9,15 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createSourceImportGuard} from './sourceImportGuard.ts';
 import {parseOfflineJson} from './offlineJson.ts';
 import {verifySourceAccounting,verifyInlineAudit} from './financialSourceContract.ts';
-const comparisonSource=new URL('./StatementComparison.tsx',import.meta.url);
-const comparisonJs=ts.transpileModule(readFileSync(comparisonSource,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const comparisonModule='data:text/javascript;base64,'+Buffer.from(comparisonJs.replace(/from (["'])([^"']+)\1/g,(_,_q:string,name:string)=>`from ${JSON.stringify(import.meta.resolve(name.startsWith('.')&&!name.endsWith('.ts')?name+'.ts':name))}`)).toString('base64');
-const source=new URL('./SourceAccounting.tsx',import.meta.url);
-const jsx=ts.transpileModule(readFileSync(source,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const compiled=jsx.replace(/from (["'])([^"']+)\1/g,(_,_q:string,name:string)=>`from ${JSON.stringify(name==='./StatementComparison'?comparisonModule:import.meta.resolve(name.startsWith('.')&&!name.endsWith('.ts')?name+'.ts':name))}`);
-const {SourceAccounting,SourceAccountingView,InlineAuditView,SourceImportFeedback,readSourceEvidence}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+function componentModule(component:string,children:Record<string,string>={}){
+ const source=new URL(component+'.tsx',import.meta.url);
+ const jsx=ts.transpileModule(readFileSync(source,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ const compiled=jsx.replace(/from (["'])([^"']+)\1/g,(_,_q:string,name:string)=>`from ${JSON.stringify(children[name]??import.meta.resolve(name.startsWith('.')&&!name.endsWith('.ts')?name+'.ts':name))}`);
+ return 'data:text/javascript;base64,'+Buffer.from(compiled).toString('base64');
+}
+const {SourceAccounting,SourceAccountingView,InlineAuditView,SourceImportFeedback,readSourceEvidence}=await import(componentModule('./SourceAccounting',{
+ './StatementComparison':componentModule('./StatementComparison'),'./SourceCalculations':componentModule('./SourceCalculations'),
+}));
 const generated=JSON.parse(execFileSync(process.env.GIG_TEST_PYTHON||'python3',[fileURLToPath(new URL('../../tests/source_accounting_ui_fixtures.py',import.meta.url))],{encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024})) as {accounting:[string,unknown][];inline:[string,unknown][]};
 
 test('actual offline panel names all three file controls and leaves financial data absent until admission',()=>{

@@ -18,7 +18,7 @@ function ComparisonPeriods({packet}:{packet:StatementComparisonPacket}){
  const [index,setIndex]=useState(0);
  const comparison=packet.comparisons[index];
  return <section aria-label="Admitted statement-vintage comparison">
-  <p>Reported values are compared only when their original aspects and relationships agree. Missing values remain unavailable.</p>
+  <p>Reported values are compared only when their original aspects and relationships agree. Missing values remain unavailable. These comparisons do not independently authenticate the issuer, and restatements are not established by value changes alone.</p>
   <p>Collection SHA-256 <code>{packet.collection_sha256}</code> · comparison SHA-256 <code>{packet.sha256}</code></p>
   <ol aria-label="Exact supplied acceptance cutoffs">{packet.entries.map(entry=><li key={entry.cutoff_ns}>
    <time dateTime={entry.as_of}>{entry.as_of}</time> · cutoff ns <code>{entry.cutoff_ns}</code> · {entry.status}
@@ -38,7 +38,8 @@ function ComparisonPeriods({packet}:{packet:StatementComparisonPacket}){
  </section>;
 }
 
-type Statement=StatementComparisonPacket['comparisons'][number]['statements'][string];
+type Statements=StatementComparisonPacket['comparisons'][number]['statements'];
+type Statement=Statements[keyof Statements];
 const PAGE=32;
 function ComparisonTable({label,statement}:{label:string;statement:Statement}){
  const [offset,setOffset]=useState(0);

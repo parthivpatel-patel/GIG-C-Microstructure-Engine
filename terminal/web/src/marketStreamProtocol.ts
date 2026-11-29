@@ -19,5 +19,5 @@ export class MarketEventDecoder {
  }
  finish(){this.buffer+=this.decoder.decode();if(this.buffer.trim())throw Error('Truncated stock push frame')}
 }
-import {parseLiveMarketJson} from './offlineJson';
+import {parseLiveMarketJson} from './offlineJson.ts';
 
