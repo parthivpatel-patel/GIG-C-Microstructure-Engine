@@ -309,12 +309,21 @@ def _admit_source_successor(product,source,source_admission):
         raise ItchProductError(reason)
 
 
-def complete_product_source(raw,expected_sha256,source,source_admission):
+def _product_source_capsule(raw,expected_sha256,source,source_admission,*,partial):
     product=ItchProduct.restore(raw,expected_sha256)
     _admit_source_successor(product,source,source_admission)
     image=product.owner.checkpoint()
     admission=dataclasses.replace(product.owner.admission,artifact_sha256=digest(image))
-    return ItchRecovery.create_completion_capsule(image,admission,source,source_admission)
+    seal=ItchRecovery.create_partial_source_capsule if partial else ItchRecovery.create_completion_capsule
+    return seal(image,admission,source,source_admission)
+
+
+def complete_product_source(raw,expected_sha256,source,source_admission):
+    return _product_source_capsule(raw,expected_sha256,source,source_admission,partial=False)
+
+
+def persist_product_partial_source(raw,expected_sha256,source,source_admission):
+    return _product_source_capsule(raw,expected_sha256,source,source_admission,partial=True)
 
 
 def _resume_product_source(raw,expected_sha256,source,source_admission,*,partial=False):

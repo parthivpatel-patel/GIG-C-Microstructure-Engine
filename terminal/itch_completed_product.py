@@ -2,7 +2,7 @@
 import dataclasses
 import os
 from pathlib import Path
-from gig_microstructure.itch_recovery import ItchAdmission,ItchCompletionAdmission,ItchRecovery,ItchSourceAdmission
+from gig_microstructure.itch_recovery import ItchAdmission,ItchCompletionAdmission,ItchPartialCapsuleAdmission,ItchRecovery,ItchSourceAdmission
 from terminal.itch_product import ItchProduct,ItchProductError,digest,read_private,encoded
 from terminal.itch_recovery import publish_new
 from terminal.verification.artifacts import decode
@@ -57,8 +57,8 @@ class ItchCompletedProduct(ItchProduct):
         return result
 
 
-def load_completed(capsule_path,admission_path,expected_admission_sha256):
-    if not all(type(v)is str and v for v in (capsule_path,admission_path,expected_admission_sha256)):
+def _read_admission(admission_path,expected_admission_sha256,admission_type):
+    if not all(type(v)is str and v for v in (admission_path,expected_admission_sha256)):
         raise ItchProductError('itch_completed_source_pinned_configuration_required')
     raw=read_private(admission_path,limit=8192)
     if digest(raw)!=expected_admission_sha256:
@@ -70,14 +70,27 @@ def load_completed(capsule_path,admission_path,expected_admission_sha256):
         if type(fields)is not dict or set(fields)!={field.name for field in dataclasses.fields(cls)}:
             raise ItchProductError('itch_completed_source_admission')
         return cls(**fields)
-    admission=ItchCompletionAdmission(packet['capsule_sha256'],typed(ItchAdmission,packet['checkpoint']),
-                                      typed(ItchSourceAdmission,packet['source']))
+    admission=admission_type(packet['capsule_sha256'],typed(ItchAdmission,packet['checkpoint']),
+                             typed(ItchSourceAdmission,packet['source']))
     admission.validate()
+    return admission
+
+
+def load_completed(capsule_path,admission_path,expected_admission_sha256):
+    if type(capsule_path)is not str or not capsule_path:
+        raise ItchProductError('itch_completed_source_pinned_configuration_required')
+    admission=_read_admission(admission_path,expected_admission_sha256,ItchCompletionAdmission)
     owner=ItchRecovery.restore_completion_capsule_file(capsule_path,admission)
     return ItchCompletedProduct(owner,admission)
 
 
-def publish_completed(capsule_path,capsule,admission,*,admission_path=None):
+def load_partial(capsule_path,admission_path,expected_admission_sha256,expected_capsule_sha256):
+    admission=_read_admission(admission_path,expected_admission_sha256,ItchPartialCapsuleAdmission)
+    if admission.capsule_sha256!=expected_capsule_sha256:raise ItchProductError('itch_partial_source_capsule_digest')
+    return ItchRecovery.restore_partial_source_capsule_file(capsule_path,admission)
+
+
+def _publish_capsule(capsule_path,capsule,admission,*,admission_path,partial):
     payload=dataclasses.asdict(admission)
     raw=encoded(payload)
     receipt={'capsule_sha256':admission.capsule_sha256,'admission_sha256':digest(raw),'admission':payload}
@@ -85,7 +98,8 @@ def publish_completed(capsule_path,capsule,admission,*,admission_path=None):
     sidecar=Path(admission_path).absolute() if admission_path is not None else None
     if sidecar is not None and (sidecar==target or sidecar.exists() or sidecar.is_symlink()):
         raise ItchProductError('itch_completed_source_admission_output_exists')
-    capsule_file=ItchRecovery.persist_completion_capsule_file(os.fspath(target),capsule,admission)
+    persist=ItchRecovery.persist_partial_source_capsule_file if partial else ItchRecovery.persist_completion_capsule_file
+    capsule_file=persist(os.fspath(target),capsule,admission)
     receipt['capsule_file']=dataclasses.asdict(capsule_file)
     receipt['admission_published']=False
     if sidecar is not None:
@@ -94,5 +108,13 @@ def publish_completed(capsule_path,capsule,admission,*,admission_path=None):
             receipt['status']='CAPSULE_PUBLISHED_ADMISSION_OUTPUT_UNAVAILABLE'
             return receipt
         receipt['admission_published']=True
-    receipt['status']='COMPLETED_SOURCE_PUBLISHED'
+    receipt['status']='PARTIAL_SOURCE_PUBLISHED' if partial else 'COMPLETED_SOURCE_PUBLISHED'
     return receipt
+
+
+def publish_completed(capsule_path,capsule,admission,*,admission_path=None):
+    return _publish_capsule(capsule_path,capsule,admission,admission_path=admission_path,partial=False)
+
+
+def publish_partial(capsule_path,capsule,admission,*,admission_path=None):
+    return _publish_capsule(capsule_path,capsule,admission,admission_path=admission_path,partial=True)
