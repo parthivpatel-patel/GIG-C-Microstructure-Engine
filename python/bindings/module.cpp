@@ -1,3 +1,4 @@
+#include "gig/lobster/adapter.hpp"
 #include "results.hpp"
 #include "gig_python_build_info.hpp"
 #include "gig/detail/canonical.hpp"
@@ -75,6 +76,37 @@ PYBIND11_MODULE(_native,m){
             auto t=read<std::vector<analytics::FlowTrade>>(trades);
             return sourced_flow_metrics_wire(take(analytics::calculate_flow_with_sources(
                 q,t,read<analytics::FlowConfig>(config),read<EventTimestamp>(asof))));
+        });
+    });
+    m.def("lobster_reference_pairs",[](py::handle messages,py::handle references){
+        return api([&](){
+            if(!PyList_CheckExact(messages.ptr())||!PyList_CheckExact(references.ptr())||
+               py::len(messages)==0||py::len(messages)>256||py::len(messages)!=py::len(references))
+                bad(ErrorCode::capacity,"lobster.paired_rows");
+            auto validator=take(lobster::PairedValidator::create({524288,256,4096,5000,1}));
+            const auto mrows=py::reinterpret_borrow<py::list>(messages);
+            const auto rrows=py::reinterpret_borrow<py::list>(references);
+            py::list output;
+            for(std::size_t i=0;i<py::len(mrows);++i){
+                const auto pair=take(validator.accept(text(mrows[i],4096),text(rrows[i],4096)));
+                const auto side=[](const auto& levels){
+                    py::list rows;
+                    for(const auto& level:levels)if(!level.missing&&level.quantity.value){
+                        py::dict row;
+                        row["price_ticks"]=write(level.price.value);row["quantity"]=write(level.quantity.value);
+                        rows.append(std::move(row));
+                    }
+                    return rows;
+                };
+                py::dict row;
+                row["bids"]=side(pair.reference.bids);row["asks"]=side(pair.reference.asks);
+                row["source_timestamp_ns"]=write(pair.message.time.value);
+                row["message_code"]=write(pair.message.code);row["crossed"]=pair.reference.crossed;
+                row["locked"]=pair.reference.locked;
+                output.append(std::move(row));
+            }
+            require(validator.finish(true,true));
+            return output;
         });
     });
     m.def("quote_coverage",[](py::handle quotes,py::handle config,py::handle asof){

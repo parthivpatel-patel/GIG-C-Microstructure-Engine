@@ -280,6 +280,13 @@ def quote_coverage(quotes, config, as_of):
     """Return exact elapsed-time coverage and means over fresh two-sided quotes."""
     return ResearchDocument(_checked(_native.quote_coverage(quotes, config, as_of)))
 
+def lobster_reference_pairs(messages,references):
+    """Decode aligned LOBSTER-format rows without inferring order-level state."""
+    if type(messages) not in (list,tuple) or type(references) not in (list,tuple) or not 1<=len(messages)==len(references)<=256:
+        raise SchemaError('lobster.paired_rows')
+    return _checked(_native.lobster_reference_pairs(list(messages),list(references)))
+
+
 class AggregateDepth:
     """Bounded absolute price-level state with exact aggregate metrics.
 

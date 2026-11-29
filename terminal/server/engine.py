@@ -265,6 +265,16 @@ class NativeSession:
                 self.select_itch_partial();return
             if value=='itch-checkpoint-v1' and self._itch_selection is not None:
                 self.select_itch_checkpoint(*self._itch_selection);return
+            from terminal.lobster_playback import DATASET as lobster_dataset
+            if value==lobster_dataset:
+                from terminal.lobster_playback import AuthoredLobsterPlayback
+                if not hasattr(gig._native,'lobster_reference_pairs'):
+                    raise ControlError('NATIVE_CAPABILITY_UNAVAILABLE','Native paired-reference playback is unavailable')
+                candidate=AuthoredLobsterPlayback()
+                self.itch_session=None;self.recorded_session=candidate;self.recorded_read_authorized=None
+                self.replay=None;self.aggregate=None;self.adapter=None
+                self.dataset=value;self.mode='HISTORICAL_REPLAY';self.position=0;self.playing=False
+                return
             if value not in ('terminal-authored-v2', 'kraken-authored-profile-v1'):
                 raise ControlError('DATASET_UNAVAILABLE', 'only authored native or provider-shaped fixtures may be selected')
             if value == 'kraken-authored-profile-v1' and not hasattr(gig._native, 'AggregateDepth'):
@@ -369,6 +379,7 @@ class NativeSession:
         }
 
         if self._itch_partial is not None:result['capabilities']['itch_partial_available']=True
+        if hasattr(gig._native,'lobster_reference_pairs'):result['capabilities']['lobster_reference_available']=True
         if recorded:
             result.update(self.recorded_session.view(self.position,self.playing,self.speed))
             result['diagnostics']['native_status']={'recorded_native_prefix_cache':True,'prefixes':len(self.recorded_session.frames),'encoded_bytes':self.recorded_session.cache_bytes}
@@ -479,6 +490,9 @@ class NativeSession:
              'status': 'AVAILABLE', 'records': len(EVENTS), 'sha256': FIXTURE_SHA256,
              'initialization': 'authored complete empty state', 'format': 'gig.event/1.0'},
             {'id':'kraken-authored-profile-v1','origin':'HISTORICAL_SYNTHETIC','status':'AVAILABLE','format':'provisional provider-shaped L2;not observed','records':5},
+            {'id':'lobster-authored-reference-v1','origin':'HISTORICAL_SYNTHETIC',
+             'status':'AVAILABLE' if hasattr(gig._native,'lobster_reference_pairs') else 'NATIVE_CAPABILITY_UNAVAILABLE',
+             'format':'Paired authored LOBSTER L2 reference rows','records':4},
             {'id': 'lobster-authored-fixtures', 'origin': 'HISTORICAL_SYNTHETIC', 'status': 'CLI_AVAILABLE',
              'format': 'LOBSTER 6/20-column authored CSV', 'reason': 'Validated offline adapter; not loaded into browser replay.'},
             {'id':'itch-checkpoint-v1','origin':'HISTORICAL_SYNTHETIC','status':'EXPLICIT_PRIVATE_CONFIGURATION','format':'gig.itch.product_session/1','reason':'Owner-pinned authored full ITCH checkpoints;no browser file paths,provider activation or raw upload.'},
