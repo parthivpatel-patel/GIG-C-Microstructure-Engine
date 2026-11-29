@@ -455,15 +455,12 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         result=native.catalog()
         result['providers'].append({'id':'coinbase','instrument':'BTC/USD','capabilities':['L2_AGGREGATE','TRADES'],
             'status':'BLOCKED_UNVERIFIED','live_connected':False,'reason':'Current protocol and usage review required;separate provider gates;recording unsupported.'})
-        provider=next(p for p in result['providers'] if p['id']==feed.provider)
-        provider['instruments']=['BTC/USD','ETH/USD'];provider['depth']=10
-        provider['runtime_state']=feed.state
-        provider['live_connected']=feed.state=='LIVE_VERIFIED'
-        for p in result['providers']:p['instruments']=['BTC/USD','ETH/USD'];p['display_depth']=10
-        if feed.permission is not None:
-            provider['status']='OPERATOR_CONFIGURED'
-            provider['reason']='Server-side protocol/usage attestation; runtime state reports actual connectivity separately.'
-        result['recording']={'enabled':bool(feed.capture and feed.capture.state=='RECORDING'),'observed_permission':bool(feed.provider=='kraken' and feed.permission and feed.permission.recording_approved)}
+        for p in result['providers']:
+            p.update(instruments=['BTC/USD','ETH/USD'],display_depth=10,**feed.catalog_state(p['id']))
+        kraken=next(p for p in result['providers'] if p['id']=='kraken')
+        result['recording']={'enabled':bool(kraken['live_connected'] and feed.capture and feed.capture.state=='RECORDING'),
+            'observed_permission':bool(kraken['live_connected'] and feed.permission and feed.permission.recording_approved
+                                       and feed.environment.get('GIG_LIVE_RECORDING_ENABLED')=='1')}
         return result
 
     @route('/api/v2/companies/{symbol}', methods=['GET'])

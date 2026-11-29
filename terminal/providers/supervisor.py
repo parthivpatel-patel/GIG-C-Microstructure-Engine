@@ -261,6 +261,30 @@ class FeedSupervisor:
         except ProviderError:
             raise ProviderError('provider_permission_changed')from None
 
+    def catalog_state(self,provider):
+        prefix='GIG_LIVE_' if provider=='kraken' else 'GIG_COINBASE_'
+        try:
+            permission=configured_permission(self.environment,provider)
+            if self.environment.get(prefix+'ENABLED')!='1':raise ProviderError('source_disabled')
+            permission.require_live()
+            if provider=='kraken':
+                from .kraken_coordinator import PROFILE
+                profile=self.environment.get('GIG_LIVE_KRAKEN_SESSION_PROFILE')
+                if profile not in (None,PROFILE):raise ProviderError('coordinator_profile')
+                self._configured_joint_depth(profile)
+        except ProviderError as exc:
+            return {'status':'BLOCKED_UNVERIFIED','reason':exc.code,'live_connected':False}
+        result={'status':'OPERATOR_CONFIGURED','reason':'Explicit connection required','live_connected':False}
+        if provider==self.provider:
+            result.update(runtime_state=self.state,depth=self.depth)
+            if self.observed_transport and self.state=='LIVE_VERIFIED':
+                try:
+                    self._require_active_permission()
+                    result['live_connected']=self.adapter is not None and self.adapter.status(self.clock())['state'] in ('LIVE','CANDIDATE_READY')
+                except ProviderError:
+                    result.update(runtime_state='ERROR',reason='provider_permission_changed')
+        return result
+
     async def _run(self,epoch):
         attempt=0
         while epoch==self.epoch and not self.stop_event.is_set():
