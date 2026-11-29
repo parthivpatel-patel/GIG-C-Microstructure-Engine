@@ -1,4 +1,4 @@
-import {acceptanceNanoseconds} from './xbrlVintages';
+import {acceptanceNanoseconds} from './acceptanceContract';
 import {verifyXbrlDigest} from './xbrlStatements';
 
 type Source={schema:string;manager_cik:string;report_date:string;filed:string;accession:string;form:'13F-HR'|'13F-HR/A';
