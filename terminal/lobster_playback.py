@@ -23,9 +23,9 @@ class AuthoredLobsterPlayback:
         pairs=gig.lobster_reference_pairs(MESSAGES,REFERENCES)
         native=gig.AggregateDepth(max_levels=5)
         self.frames=[(native.state(),None)]
-        for pair in pairs:
+        for index,pair in enumerate(pairs,1):
             native.snapshot(pair['bids'],pair['asks'])
-            event={key:pair[key] for key in ('message_code','source_timestamp_ns','locked','crossed')}
+            event={'source_row':index,**{key:value for key,value in pair.items()if key not in ('bids','asks')}}
             self.frames.append((native.state(),event))
         self.cache_bytes=len(json.dumps(self.frames,separators=(',',':')).encode())
         self.manifest={'origin':'HISTORICAL_SYNTHETIC'}

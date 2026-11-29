@@ -103,6 +103,10 @@ PYBIND11_MODULE(_native,m){
                 row["source_timestamp_ns"]=write(pair.message.time.value);
                 row["message_code"]=write(pair.message.code);row["crossed"]=pair.reference.crossed;
                 row["locked"]=pair.reference.locked;
+                row["message_order_reference"]=write(pair.message.order);
+                row["message_price_ticks"]=write(pair.message.price.value);
+                row["message_shares"]=write(pair.message.quantity.value);
+                row["message_direction"]=write(pair.message.direction);
                 output.append(std::move(row));
             }
             require(validator.finish(true,true));
