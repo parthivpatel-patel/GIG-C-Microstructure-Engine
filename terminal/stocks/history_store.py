@@ -1,6 +1,6 @@
 """Opt-in private SQLite snapshots:bounded immutable revisions,not an exchange archive."""
 import hashlib,json,os,re,sqlite3,stat,time,threading
-from terminal.verification.artifacts import decode
+from terminal.verification.artifacts import decode,sync_private_parent
 from pathlib import Path
 from contextlib import contextmanager
 from .history import HistorySource,normalize
@@ -38,39 +38,75 @@ class HistoryStore:
         root=Path(directory).absolute()
         if any(p.is_symlink() for p in (root,*root.parents)):raise ValueError('history_storage_symlink')
         root.mkdir(parents=True,exist_ok=True,mode=0o700)
-        info=root.stat()
-        if info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:raise ValueError('history_storage_private_directory_required')
+        info=root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
+            raise ValueError('history_storage_private_directory_required')
+        self.directory_identity=info.st_dev,info.st_ino
         self.path=root/'history.sqlite3'
         fd=os.open(self.path,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         try:
             s=os.fstat(fd)
             if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or s.st_uid!=os.getuid() or stat.S_IMODE(s.st_mode)&0o077:raise ValueError('history_storage_private_file_required')
+            self.database_identity=s.st_dev,s.st_ino
         finally:os.close(fd)
+        initialized=False
         with self.connect() as db:
-            db.execute('PRAGMA max_page_count=8192') # 32MiB at4096-byte pages
-            db.execute('CREATE TABLE IF NOT EXISTS snapshots(revision TEXT PRIMARY KEY,symbol TEXT,timeframe TEXT,created REAL,payload BLOB)')
+            db.execute('BEGIN IMMEDIATE')
             version=db.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0,1):raise ValueError('history_storage_schema_version')
-            db.execute('PRAGMA application_id=1195984712')
-            db.execute('PRAGMA user_version=1')
+            application=db.execute('PRAGMA application_id').fetchone()[0]
+            if (version,application)==(0,0):
+                if db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone():
+                    raise ValueError('history_storage_schema_version')
+                db.execute('CREATE TABLE snapshots(revision TEXT PRIMARY KEY,symbol TEXT,timeframe TEXT,created REAL,payload BLOB)')
+                db.execute('PRAGMA application_id=1195984712')
+                db.execute('PRAGMA user_version=1')
+                initialized=True
+            elif (version,application)!=(1,1195984712):
+                raise ValueError('history_storage_schema_version')
+            columns=db.execute('PRAGMA table_info(snapshots)').fetchall()
+            if [(r[1],r[2],r[5])for r in columns]!=[
+                ('revision','TEXT',1),('symbol','TEXT',0),('timeframe','TEXT',0),('created','REAL',0),('payload','BLOB',0),
+            ]:
+                raise ValueError('history_storage_schema_version')
+            objects=db.execute('SELECT type,name,tbl_name FROM sqlite_master ORDER BY type,name LIMIT 3').fetchall()
+            if objects!=[('index','sqlite_autoindex_snapshots_1','snapshots'),('table','snapshots','snapshots')]:
+                raise ValueError('history_storage_schema_objects')
             db.execute('DELETE FROM snapshots WHERE created<?',(self.clock()-RETENTION_SECONDS,))
+        if initialized:
+            try:sync_private_parent(self.path,self.directory_identity)
+            except (OSError,ValueError,NotImplementedError):
+                raise ValueError('history_storage_directory_sync_failed') from None
     @contextmanager
     def connect(self):
         with self.lock:
             with self._connect() as db:yield db
+    def _check_location(self):
+        directory=self.path.parent.lstat()
+        file=self.path.lstat()
+        if ((directory.st_dev,directory.st_ino)!=self.directory_identity or not stat.S_ISDIR(directory.st_mode)
+                or directory.st_uid!=os.getuid() or directory.st_mode&0o077
+                or (file.st_dev,file.st_ino)!=self.database_identity or not stat.S_ISREG(file.st_mode)
+                or file.st_uid!=os.getuid() or file.st_mode&0o077 or file.st_nlink!=1):
+            raise ValueError('history_storage_identity_changed')
+        if file.st_size>32*1024*1024:raise ValueError('history_storage_disk_budget')
+
     @contextmanager
     def _connect(self):
-        if self.path.stat().st_size>32*1024*1024:raise ValueError('history_storage_disk_budget')
-        db=sqlite3.connect(self.path,timeout=2)
         try:
-            version=db.execute('PRAGMA user_version').fetchone()[0]
-            app=db.execute('PRAGMA application_id').fetchone()[0]
-            tables=db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
-            if version not in (0,1) or app not in (0,1195984712) or (app==0 and tables) or db.execute('PRAGMA page_size').fetchone()[0]!=4096:raise ValueError('history_storage_schema_version')
-            db.execute('PRAGMA journal_mode=DELETE');db.execute('PRAGMA synchronous=FULL')
-            db.execute('PRAGMA secure_delete=ON');db.execute('PRAGMA max_page_count=8192')
-            with db:yield db
-        finally:db.close()
+            self._check_location()
+            db=sqlite3.connect(self.path.as_uri()+'?mode=rw',uri=True,timeout=2)
+            try:
+                self._check_location()
+                db.execute('PRAGMA trusted_schema=OFF')
+                if db.execute('PRAGMA page_size').fetchone()[0]!=4096:raise ValueError('history_storage_schema_version')
+                db.execute('PRAGMA journal_mode=DELETE');db.execute('PRAGMA synchronous=FULL')
+                db.execute('PRAGMA secure_delete=ON');db.execute('PRAGMA max_page_count=8192')
+                with db:
+                    yield db
+                    self._check_location()
+            finally:db.close()
+        except (OSError,sqlite3.Error):
+            raise ValueError('history_storage_unavailable') from None
     def save(self,value):
         core=verify(value)
         if core['source']['origin']!='HISTORICAL_SYNTHETIC' and not self.allow_observed:raise ValueError('history_observed_retention_not_approved')
@@ -87,13 +123,21 @@ class HistoryStore:
                 db.execute('INSERT INTO snapshots VALUES(?,?,?,?,?)',(revision,core['symbol'],core['timeframe'],now,raw))
         return {'revision':revision,'record_count':core['record_count'],'retention_seconds':RETENTION_SECONDS}
     def read(self,revision):
-        self.key(revision)
         with self.connect() as db:
-            row=db.execute('SELECT created,payload FROM snapshots WHERE revision=?',(revision,)).fetchone()
-        if row is None or row[0]<self.clock()-RETENTION_SECONDS:raise ValueError('history_revision_missing_or_expired')
-        raw=row[1]
-        if type(raw) is not bytes or len(raw)>MAX_PAYLOAD or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_storage_digest')
-        value=decode(raw);verify(value)
+            return self.read_revision(db,revision,self.clock())
+
+    def read_revision(self,db,revision,now):
+        self.key(revision)
+        row=db.execute("""SELECT symbol,timeframe,created,
+                CASE WHEN typeof(payload)='blob' AND length(payload)<=? THEN payload ELSE NULL END
+                FROM snapshots WHERE revision=?""",(MAX_PAYLOAD,revision)).fetchone()
+        if row is None or type(row[2]) not in (int,float) or not now-RETENTION_SECONDS<=row[2]<=now:
+            raise ValueError('history_revision_missing_or_expired')
+        raw=row[3]
+        if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_storage_digest')
+        value=verify(decode(raw,numeric_policy='exact-integer'))
+        if canonical(value)!=raw or (value['symbol'],value['timeframe'])!=(row[0],row[1]):
+            raise ValueError('history_storage_revision_scope')
         if value['source']['origin']!='HISTORICAL_SYNTHETIC' and not self.allow_observed:raise ValueError('history_observed_retention_not_approved')
         return value
     def list(self):
