@@ -6,7 +6,7 @@ XML Schema validation,extension semantics or complete financial statements.
 import hashlib,re
 from collections import deque
 from fractions import Fraction
-from urllib.parse import urljoin,urlsplit
+from urllib.parse import urldefrag,urljoin,urlsplit
 from .xbrl_instance import X,L,XL,tag,parse_xml,qname,digest,canonical,XBRLError,instance_linkbase_references,LINKBASE_ROLES,linkbase_href
 EMBEDDED_PROFILE='SCHEMA_APPINFO_LINKBASE_V1'
 XS='http://www.w3.org/2001/XMLSchema';PARENT='http://www.xbrl.org/2003/arcrole/parent-child'
@@ -76,6 +76,32 @@ def _supplied_documents(documents):
   supplied[key]=doc
  return supplied
 
+def _linkbase_dependencies(source,root):
+ # XBRL 2.1 §3.2 discovery via standard concept locators and direct
+ # linkbase role references. Only simple ID fragments are supported.
+ concept_links={tag(L,kind+'Link')for kind in ('presentation','calculation','definition')}
+ ref_names={tag(L,'roleRef'):'role',tag(L,'arcroleRef'):'arcrole'}
+ for node in root.children:
+  if node.name in ref_names:
+   kind=ref_names[node.name];href=node.attrs.get(tag(XL,'href'));role=node.attrs.get(kind+'URI')
+   if (node.attrs.get(tag(XL,'type'))!='simple' or not href or node.children or node.text().strip() or
+       not role or len(role)>512 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9+.-]*:[^\s]+',role)):
+    raise XBRLError('dts_linkbase_role_reference')
+   target=uri(urljoin(source,href),fragment=True)
+   document,fragment=urldefrag(target)
+   if not re.fullmatch('[A-Za-z_][A-Za-z0-9_.-]{0,127}',fragment):raise XBRLError('dts_linkbase_reference_fragment')
+   yield document,fragment,kind,role
+  elif node.name in concept_links:
+   for locator in node.children:
+    if locator.name!=tag(L,'loc'):continue
+    href=locator.attrs.get(tag(XL,'href'))
+    if locator.attrs.get(tag(XL,'type'))!='locator' or not href:raise XBRLError('dts_linkbase_locator')
+    target=uri(urljoin(source,href),fragment=True)
+    document,fragment=urldefrag(target)
+    if not re.fullmatch('[A-Za-z_][A-Za-z0-9_.-]{0,127}',fragment):raise XBRLError('dts_linkbase_reference_fragment')
+    yield document,fragment,'concept',None
+
+
 def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None,instance_uri=None,instance_references=(),inline_references=()):
  imports=namespace_imports(namespace_locations);used_imports=set()
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
@@ -95,6 +121,16 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
   requests.append((destination,0,None,'linkbase'))
   edges.append({'from':reference.get('document_uri',instance_uri),'to':destination,'kind':'linkbase'})
  loaded={};unresolved=[];namespaces={};concepts={};locators={};linkbases=[];unsupported=[];types={}
+ extended_discovery=bool(instance_references or inline_references)
+ role_declarations={};dependency_targets=set()
+ def extend(source,root,depth):
+  for target,fragment,kind,role in _linkbase_dependencies(source,root):
+   edge={'from':source,'to':target,'kind':'linkbase_'+kind,'fragment':fragment}
+   if role is not None:edge['role_uri']=role
+   edges.append(edge)
+   if len(edges)>4096:raise XBRLError('dts_edge_budget')
+   dependency_targets.add((target,fragment,kind,role))
+   if target not in loaded:requests.append((target,depth+1,None,'schema'))
  while requests:
   if len(edges)>4096:raise XBRLError('dts_edge_budget')
   key,depth,namespace,kind=requests.popleft()
@@ -113,6 +149,20 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
    if type(target)is not str or not 1<=len(target)<=512:raise XBRLError('dts_chameleon_or_missing_namespace_unsupported')
    if namespace is not None and target!=namespace:raise XBRLError('dts_import_namespace_conflict')
    namespaces[key]=target
+   if extended_discovery:
+    for annotation in node.children:
+     if annotation.name!=tag(XS,'annotation'):continue
+     for appinfo in annotation.children:
+      if appinfo.name!=tag(XS,'appinfo'):continue
+      for declaration in appinfo.children:
+       if declaration.name not in(tag(L,'roleType'),tag(L,'arcroleType')):continue
+       kind='role' if declaration.name==tag(L,'roleType') else 'arcrole'
+       identifier=declaration.attrs.get('id')
+       if identifier is None:continue
+       identity=(key,identifier)
+       if identity in role_declarations:raise XBRLError('dts_role_declaration_duplicate')
+       role_declarations[identity]=(kind,declaration.attrs.get(kind+'URI'))
+       if len(role_declarations)>512:raise XBRLError('dts_role_declaration_budget')
    embedded=[]
    for annotation in node.children:
     if annotation.name!=tag(XS,'annotation'):continue
@@ -128,6 +178,7 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
      embedded_records.append({'uri':key,'source_sha256':doc['sha256'],'root_node_ordinal':container.source_ordinal})
      if len(embedded_records)>32:raise XBRLError('dts_embedded_budget')
      linkbases.append((key,container))
+     if extended_discovery:extend(key,container,depth)
     if any(id(n)not in covered for n in markers):unsupported.append({'uri':key,'feature':'EMBEDDED_LINKBASE_UNSUPPORTED'})
    direct={id(child)for child in node.children}
    for child in items:
@@ -201,7 +252,13 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
          roles and roles!={link.name}):
       raise XBRLError('dts_instance_linkbase_role_content')
    linkbases.append((key,node))
+   if extended_discovery:extend(key,node,depth)
   else:raise XBRLError('dts_document_root')
+ for target,fragment,kind,role in dependency_targets:
+  if target not in loaded:continue
+  if loaded[target]['kind']!='schema' or (target+'#'+fragment not in locators if kind=='concept' else
+      role_declarations.get((target,fragment))!=(kind,role)):
+   raise XBRLError('dts_linkbase_dependency_target')
  if imports:
   if not unresolved and used_imports!=set(imports):raise XBRLError('dts_unused_namespace_import_location')
   metadata={**metadata,'namespace_import_locations':imports}
