@@ -17,6 +17,7 @@ export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=100
   await fetch('/api/v1'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal}),
   controller.signal,path==='/stocks/live'?parseLiveMarketJson:
    path==='/stocks/live-backfill'?(text:string)=>parseBoundedOfflineJson(text,1024*1024,160000):
+   path==='/research/itch-executions'?parseOfflineJson:
    path==='/state'?parseTerminalStateJson:undefined,
  ) as T;
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}}

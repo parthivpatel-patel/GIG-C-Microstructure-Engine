@@ -120,12 +120,16 @@ class ItchSourceBoundary:
     decoded_sha256:str
 
 
-def _execution_receipts(owner,index,limit):
+def _execution_receipts(owner,index,limit,before_record):
     if type(index) is not int or not 0<=index<2 or type(limit) is not int or not 1<=limit<=64:
         raise ValueError('itch_execution_receipt_scope')
     if not hasattr(owner,'recent_executions'):
         raise ValueError('itch_execution_receipt_binding_unavailable')
-    return _checked(owner.recent_executions(str(index),str(limit)))
+    if before_record is None:
+        return _checked(owner.recent_executions(str(index),str(limit)))
+    if type(before_record) is not int or not 1<=before_record<=100000:
+        raise ValueError('itch_execution_receipt_boundary')
+    return _checked(owner.recent_executions(str(index),str(limit),str(before_record)))
 
 
 class ItchRecovery:
@@ -294,9 +298,9 @@ class ItchRecovery:
     def book(self,index,depth=10):
         if type(index)is not int or not 0<=index<2 or type(depth)is not int or not 1<=depth<=4096:raise ValueError('itch_book_depth')
         return _checked(self._owner.book(str(index),str(depth)))
-    def recent_executions(self,index,limit=40):
+    def recent_executions(self,index,limit=40,*,before_record=None):
         """Return raw execution-related receipts newest first, with no tape inference."""
-        return _execution_receipts(self._owner,index,limit)
+        return _execution_receipts(self._owner,index,limit,before_record)
 
     @classmethod
     def migrate(cls,payload,admission,target_implementation_sha256):
@@ -332,7 +336,7 @@ class ItchSourceCompletion:
     def book(self,index,depth=10):
         if type(index)is not int or not 0<=index<2 or type(depth)is not int or not 1<=depth<=4096:raise ValueError('itch_book_depth')
         return _checked(self._owner.book(str(index),str(depth)))
-    def recent_executions(self,index,limit=40):
+    def recent_executions(self,index,limit=40,*,before_record=None):
         """Return raw execution-related receipts newest first, with no tape inference."""
-        return _execution_receipts(self._owner,index,limit)
+        return _execution_receipts(self._owner,index,limit,before_record)
 

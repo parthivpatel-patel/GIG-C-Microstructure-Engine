@@ -344,6 +344,33 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         except gig.EngineError:return error('NATIVE_FLOW_SOURCE','Native quote source or arithmetic unavailable',422)
         except ValueError:return error('NATIVE_FLOW_BUSY','Native analytics worker unavailable',409)
 
+    @route('/api/v1/research/itch-executions', methods=['POST'])
+    @json_endpoint
+    async def itch_executions(request):
+        data=await bounded_json(request)
+        if (set(data)!={'capture','generation','position','book_index','before_record'} or
+            type(data['capture']) is not str or not re.fullmatch('[!-~]{1,128}',data['capture']) or
+            type(data['generation']) is not str or not re.fullmatch('0|[1-9][0-9]{0,19}',data['generation']) or
+            type(data['book_index']) is not int or data['book_index'] not in (0,1) or
+            any(type(data[key]) is not int for key in ('position','before_record')) or
+            not 1<=data['before_record']<=data['position']<=100000):
+            return error('ITCH_EXECUTION_SCOPE','Exact authored replay and source boundary required',422)
+        async with lock:
+            product=native.itch_session
+            if (native.mode!='HISTORICAL_REPLAY' or native.playing or product is None or
+                product.position!=data['position'] or product.selected_book!=data['book_index']):
+                return error('ITCH_EXECUTION_SCOPE','Pause on the selected authored source and book',409)
+            status=product._view_status()
+            if (status['capture'],status['generation'])!=(data['capture'],data['generation']):
+                return error('ITCH_EXECUTION_SCOPE','The selected source boundary changed',409)
+            try:
+                window=product.owner.recent_executions(product.selected_book,before_record=data['before_record'])
+            except (ValueError,gig.EngineError):
+                return error('ITCH_EXECUTIONS_UNAVAILABLE','Bounded original execution receipts unavailable',422)
+            return {'schema':'gig.itch.execution_page.v1','origin':'HISTORICAL_SYNTHETIC',
+                    'capture':status['capture'],'generation':status['generation'],
+                    'book_index':product.selected_book,'complete_tape':False,**window}
+
     @route('/api/v2/research/concentration', methods=['GET'])
     @json_endpoint
     async def research_concentration(request):

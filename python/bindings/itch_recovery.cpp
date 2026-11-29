@@ -211,16 +211,19 @@ public:
   out["journal_size"]=write(native->journal_size());
   return out;
  });}
- py::dict recent_executions(py::handle index,py::handle limit){return api([&](){
+ py::dict recent_executions(py::handle index,py::handle limit,py::handle before_record){return api([&](){
   const auto book_index=read<std::size_t>(index),count=read<std::size_t>(limit);
   if(book_index>=engine_.config().book_count||count==0||count>64)bad(ErrorCode::invalid_range,"itch.execution_receipt_scope");
   const auto locate=engine_.config().bindings[book_index]->locate;
   const auto receipts=engine_.receipts();
-  const auto scan=std::min(receipts.size(),std::size_t{256});
+  const bool paged=!before_record.is_none();
+  const auto before=paged?read<std::size_t>(before_record):receipts.size();
+  if(before>receipts.size() || (paged && before==0))bad(ErrorCode::invalid_range,"itch.execution_receipt_boundary");
+  const auto scan=std::min(before,std::size_t{256});
   py::list rows;
-  std::size_t accepted=0;
-  for(std::size_t offset=0;offset<scan&&accepted<count;++offset){
-   const auto& receipt=receipts[receipts.size()-offset-1];
+  std::size_t accepted=0,scanned=0;
+  for(;scanned<scan&&accepted<count;++scanned){
+   const auto& receipt=receipts[before-scanned-1];
    const auto& record=receipt.source;
    const bool unassigned_break=record.type=='B'&&record.header.stock_locate.value()==0;
    if(!unassigned_break&&record.header.stock_locate!=locate)continue;
@@ -258,8 +261,12 @@ public:
    row["native_book_committed"]=receipt.disposition==itch::SourceDisposition::native_committed;
    rows.append(std::move(row));++accepted;
   }
-  py::dict out;out["rows"]=std::move(rows);out["scanned_records"]=write(scan);
+  py::dict out;out["rows"]=std::move(rows);out["scanned_records"]=write(paged?scanned:scan);
   out["source_records"]=write(receipts.size());out["selected_locate"]=write(locate.value());
+  if(paged){
+   out["before_record"]=write(before);
+   out["next_before_record"]=before==scanned?py::none():write(before-scanned);
+  }
   return out;
  });}
  py::dict rebind(py::handle target){return api([&]()->py::object{const auto code=read<Digest>(target);auto state=take(engine_.hot_checkpoint(&memory_));auto b=take(itch::encode_hot_checkpoint(state,admission_.capture,admission_.generation,code,&memory_));return py::bytes(reinterpret_cast<const char*>(b.data()),b.size());});}
@@ -290,7 +297,10 @@ void bind_itch_recovery(py::module_&m){
  m.def("inspect_observed_itch_binary",[](py::handle payload,py::handle metadata){
   return api([&](){return inspect_observed_binary(payload,metadata);});
  });
- py::class_<ItchRecovery>(m,"_ItchRecovery").def("describe",&ItchRecovery::describe).def("book",&ItchRecovery::book).def("recent_executions",&ItchRecovery::recent_executions).def("rebind",&ItchRecovery::rebind).def("status",&ItchRecovery::status).def("completion",&ItchRecovery::completion).def("canonical",&ItchRecovery::canonical).def("checkpoint",&ItchRecovery::checkpoint).def("process",&ItchRecovery::process);
+ py::class_<ItchRecovery>(m,"_ItchRecovery").def("describe",&ItchRecovery::describe).def("book",&ItchRecovery::book)
+  .def("recent_executions",&ItchRecovery::recent_executions,py::arg("index"),py::arg("limit"),py::arg("before_record")=py::none())
+  .def("rebind",&ItchRecovery::rebind).def("status",&ItchRecovery::status).def("completion",&ItchRecovery::completion)
+  .def("canonical",&ItchRecovery::canonical).def("checkpoint",&ItchRecovery::checkpoint).def("process",&ItchRecovery::process);
  m.def("restore_itch_checkpoint",[](py::handle bytes,py::handle artifact,py::handle contract,py::handle code,py::handle capture,py::handle generation,py::handle budget){return api([&](){auto n=read<std::size_t>(budget);if(n==0||n>256U*1024U*1024U)bad(ErrorCode::capacity,"itch.resource_budget");itch::DurableAdmission a{digest(artifact),digest(contract),read<Digest>(code),capture_id(capture),read<std::uint64_t>(generation)};return py::cast(std::make_unique<ItchRecovery>(blob(bytes,itch::durable_max_bytes),a,n));});});
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
  m.def("resume_itch_source",[](py::handle bytes,py::handle artifact,py::handle contract,py::handle code,py::handle capture,py::handle generation,py::handle budget,py::handle source,py::handle source_hash,py::handle container,py::handle frame,py::handle ordinal){return api([&](){
