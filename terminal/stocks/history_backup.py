@@ -3,6 +3,7 @@ import hashlib,json,os,sqlite3,tempfile,time,shutil,stat,math
 from terminal.verification.artifacts import decode,read_bytes,sync_private_parent
 from pathlib import Path
 from .history_store import MAX_PAYLOAD,MAX_SNAPSHOTS,RETENTION_SECONDS,canonical,require_schema,verify
+from terminal.session_recovery import _publish_revision
 
 MAX_BACKUP_BYTES=32*1024*1024
 
@@ -28,13 +29,16 @@ def _validate(db,store):
             db.execute("SELECT 1 FROM snapshots WHERE typeof(payload)!='blob' OR length(payload)>? LIMIT 1",(MAX_PAYLOAD,)).fetchone()):
         raise ValueError('history_backup_payload_budget')
     rows=db.execute('SELECT revision,symbol,timeframe,created,payload FROM snapshots').fetchall()
+    uses_observed=False
     for revision,symbol,timeframe,created,raw in rows:
         if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_backup_revision')
         core=verify(decode(raw,numeric_policy='exact-integer'))
         if canonical(core)!=raw:raise ValueError('history_backup_revision')
         if (symbol,timeframe)!=(core['symbol'],core['timeframe']) or type(created) not in (int,float) or not math.isfinite(created) or not 0<=created<=store.clock()+1:raise ValueError('history_backup_index_metadata')
-        if core['source']['origin']!='HISTORICAL_SYNTHETIC' and not store.allow_observed:raise ValueError('history_observed_retention_not_approved')
-    return len(rows)
+        if core['source']['origin']!='HISTORICAL_SYNTHETIC':
+            store.require_observed()
+            uses_observed=True
+    return len(rows),uses_observed
 
 
 def _staging(store):
@@ -51,23 +55,27 @@ def backup(store):
         stage=_staging(store)
         try:
             with store.connect() as source:
-                count=_validate(source,store)
+                _validate(source,store)
                 target=sqlite3.connect(stage)
                 try:
-                    _copy(source,target);count=_validate(target,store)
+                    _copy(source,target);count,uses_observed=_validate(target,store)
                 finally:target.close()
             _private(stage)
             fd=os.open(stage,os.O_RDONLY|os.O_NOFOLLOW)
             try:os.fsync(fd)
             finally:os.close(fd)
             raw=read_bytes(stage,MAX_BACKUP_BYTES,private=True);digest=hashlib.sha256(raw).hexdigest()
-            # link is atomic no-replace;an existing backup is never overwritten.
-            os.link(stage,final);stage.unlink()
+            # Commit marker is published only after staging and syncing the
+            # SQLite bytes. Neither artifact can replace a prior revision.
             record={'schema':'gig.history.backup.v1','sha256':digest,'bytes':len(raw),'revisions':count,'database_version':1}
-            fd=os.open(manifest,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-            with os.fdopen(fd,'w') as f:json.dump(record,f,sort_keys=True);f.flush();os.fsync(f.fileno())
-            try:sync_private_parent(store.path,store.directory_identity)
-            except OSError:raise OSError('history_backup_publication_uncertain') from None
+            if uses_observed:store.require_observed()
+            os.link(stage,final);stage.unlink()
+            try:
+                _publish_revision(manifest,canonical(record),maximum_size=4096,
+                    exists='history_backup_exists_delete_explicitly',uncertain='history_backup_publication_uncertain',
+                    error_type=ValueError,before_publish=store.require_observed if uses_observed else None)
+            except (OSError,ValueError,RuntimeError):
+                raise OSError('history_backup_publication_uncertain') from None
             return record
         finally:
             if stage.exists():stage.unlink()
@@ -96,13 +104,20 @@ def restore(store):
                 if stream.write(raw)!=len(raw):raise OSError('history_backup_short_copy')
             candidate=sqlite3.connect(stage)
             try:
-                if _validate(candidate,store)!=record['revisions']:raise ValueError('history_backup_revision_count')
+                if _validate(candidate,store)[0]!=record['revisions']:raise ValueError('history_backup_revision_count')
                 candidate.execute('PRAGMA secure_delete=ON')
                 candidate.execute('DELETE FROM snapshots WHERE created<?',(store.clock()-RETENTION_SECONDS,))
                 candidate.commit()
-                count=_validate(candidate,store)
-                # Backup publication uses SQLite's destination write transaction.
-                with store.connect() as destination:_copy(candidate,destination)
+                count,uses_observed=_validate(candidate,store)
+                # Restore rows under the destination transaction so a grant
+                # change can roll back the entire replacement before commit.
+                with store.connect() as destination:
+                    destination.execute('BEGIN IMMEDIATE')
+                    require_schema(destination)
+                    destination.execute('DELETE FROM snapshots')
+                    rows=candidate.execute('SELECT revision,symbol,timeframe,created,payload FROM snapshots')
+                    destination.executemany('INSERT INTO snapshots VALUES(?,?,?,?,?)',rows)
+                    if uses_observed:store.require_observed()
             finally:candidate.close()
             return {'schema':'gig.history.restore.v1','restored_revisions':count,'source_backup_sha256':record['sha256'],'policy':'expired rows excluded;observed retention gates rechecked'}
         finally:
