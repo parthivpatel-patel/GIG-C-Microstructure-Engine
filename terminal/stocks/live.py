@@ -598,7 +598,12 @@ class LiveIEX:
                     elif phase=='SUBSCRIBED':category='PROVIDER_RUNTIME_REJECTION'
                     else:category='PROVIDER_CONNECT_REJECTION'
                     self.failure_context={'category':category,'phase':phase,'provider_code':exc.provider_code,'code':str(exc)[:80]}
-                    self.state='FAILED';self.reason=str(exc)[:64];self.phase='DISCONNECTED';return
+                    self.phase='DISCONNECTED';self.reason=str(exc)[:64]
+                    # Slow-consumer and upstream internal failures can be retried on
+                    # a fresh generation. Re-admission does not restore missed events.
+                    if exc.provider_code not in ('407','500'):
+                        self.state='FAILED';return
+                    self.state='BACKOFF';self.failures+=1
                 except (ValueError,KeyError,TypeError,OverflowError):
                     self.state='FAILED';self.reason='protocol_or_authorization_rejected';self.phase='DISCONNECTED';return
                 except (OSError,TimeoutError,ConnectionError):

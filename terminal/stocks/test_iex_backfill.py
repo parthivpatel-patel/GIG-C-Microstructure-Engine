@@ -2,7 +2,6 @@ import asyncio
 import copy
 import tempfile
 import unittest
-from types import SimpleNamespace
 import msgpack
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,8 +18,9 @@ def quote(timestamp):
 
 
 def fixture_live(store=None):
-    workspace = SimpleNamespace(environment={'GIG_ALPACA_LIVE_ENABLED': '1'}, catalog=None,
-                                permission=lambda _: {}, market_identity=lambda symbol: {'symbol': symbol})
+    from .service import StockWorkspace
+    from .test_workspace import ALPACA_ENV
+    workspace = StockWorkspace(environment={**ALPACA_ENV, 'GIG_ALPACA_LIVE_ENABLED': '1'})
     live = LiveIEX(workspace, connector=lambda: None, clock=lambda: 100., wall=lambda: 1704205801., store=store)
     live.phase = 'SUBSCRIBED'
     live.symbols = ('AAPL',)

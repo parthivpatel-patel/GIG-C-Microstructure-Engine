@@ -240,6 +240,11 @@ class ObservationStore:
     if (control['accepted_receipt']>0 and value['capture']==envelope['capture']==control['source_session_id'] and
         value['event']['receipt_index']<=control['accepted_receipt']):
      visit(control,value)
+    elif (control['accepted_receipt']==0 and value['capture']==envelope['capture'] and
+          value['event'].get('origin')=='HISTORICAL_SYNTHETIC'):
+     # An intent-only checkpoint still pins the ledger tail. Without the prior
+     # capture's grant, only authored events can supply a backfill endpoint.
+     visit(control,value)
    self._recover_rows(db,materialize=False,visit=visit_capture if envelope and visit is not None else None)
    return envelope
  def _recover_rows(self,db,*,materialize=True,visit=None):

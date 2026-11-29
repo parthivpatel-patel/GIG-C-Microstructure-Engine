@@ -110,9 +110,9 @@ def decode(raw,*,numeric_policy='finite-float'):
             if type(item)is str:
                 item.encode('utf-8')  # Escaped unpaired surrogate code points are not Unicode text.
             if type(item)is dict:
-                for key,value in item.items():
+                for key,child in item.items():
                     key.encode('utf-8')
-                    pending.append((value,depth+1))
+                    pending.append((child,depth+1))
             elif type(item)is list:pending.extend((v,depth+1)for v in item)
         if type(value)is not dict:raise EvidenceError('expected_json_object')
         return value

@@ -5,6 +5,25 @@ from .test_final import client,ready
 from .test_reconnect_stability import FakeSocket
 
 class LiveRecovery(unittest.IsolatedAsyncioTestCase):
+ async def test_transient_provider_errors_reconnect_with_a_fresh_generation(self):
+  from .test_final import packet
+  c=client();attempts=[];fences=[];initial=c.generation
+  class Refused:
+   async def __aenter__(self):
+    attempts.append(c.generation);return self
+   async def __aexit__(self,*_):pass
+   async def recv(self):
+    return packet({'T':'error','code':(407,500,406)[len(attempts)-1]})
+  def backoff(*_args,**_kwargs):
+   fences.append((c.state,c.phase,c.socket,c.failure_context['provider_code']))
+   return .001
+  c.connector=lambda *_args,**_kwargs:Refused()
+  with patch('terminal.stocks.retry.retry_delay',side_effect=backoff):
+   await c.run()
+  self.assertEqual(attempts,[initial+1,initial+2,initial+3])
+  self.assertEqual(fences,[('BACKOFF','DISCONNECTED',None,'407'),('BACKOFF','DISCONNECTED',None,'500')])
+  self.assertEqual((c.state,c.reason,c.failures),('FAILED','provider_error_406',2))
+  self.assertEqual(c.view()['recovery']['source_loss'],'UNKNOWN_NO_EXCHANGE_SEQUENCE')
  async def test_finished_worker_with_stale_subscription_can_be_explicitly_restarted(self):
   c=client();ready(c)
   async def done():pass
