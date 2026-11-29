@@ -399,7 +399,7 @@ void bind_itch_recovery(py::module_&m){
  });});
  m.def("decode_observed_itch_gzip",[](py::handle bytes,py::handle expected){return api([&](){
   auto result=decode_observed_gzip(bytes,expected,false);
-  return py::reinterpret_borrow<py::object>(result[0]);
+  return py::reinterpret_borrow<py::object>(PyTuple_GET_ITEM(result.ptr(),0));
  });});
  m.def("decode_observed_itch_gzip_members",[](py::handle bytes,py::handle expected){return api([&](){
   return decode_observed_gzip(bytes,expected,true);
