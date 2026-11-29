@@ -92,7 +92,7 @@ class L2Writer:
             self.abort();raise
     def _decode_source(self,raw):
         return decode(raw)
-    def finish(self,reason='operator_stopped'):
+    def finish(self,reason='operator_stopped',*,before_publish=None):
         if self.closed:raise ValueError('recording_closed')
         if self.clock()>self.created+self.retention:
             self.abort();raise ValueError('recording_expired')
@@ -106,6 +106,8 @@ class L2Writer:
             with os.fdopen(fd,'wb') as stream:stream.write(canonical(manifest));stream.flush();os.fsync(stream.fileno())
             (self.stage/'pending.json').unlink()
             sync_directory(self.stage)
+            if self.clock()>self.created+self.retention:raise ValueError('recording_expired')
+            if before_publish is not None:before_publish()
             try:
                 publish_directory(self.stage,self.target)
             except DirectoryPublicationUncertain:

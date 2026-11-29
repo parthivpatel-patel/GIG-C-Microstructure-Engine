@@ -93,9 +93,9 @@ class JointL2Writer(L2Writer):
   # worker only; no live native objects are transferred between threads.
   body=read_bytes(self.stage/'events.jsonl',MAX_BYTES)
   validate_log(self.identity,manifest,body,clock=self.clock)
- def finish(self,reason='operator_stopped'):
+ def finish(self,reason='operator_stopped',*,before_publish=None):
   if self.closed:raise ValueError('recording_closed')
-  try:return super().finish(reason)
+  try:return super().finish(reason,before_publish=before_publish)
   except BaseException as error:
    self.abort()
    if self._published:raise JointPublicationUncertain(self.identity)from error

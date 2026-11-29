@@ -1119,8 +1119,17 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                     if feed.state!='LIVE_VERIFIED' or native.mode!='LIVE':raise ValueError('verified_production_feed_required')
                     if feed.capture and not feed.capture.task.done():raise ValueError('capture_busy')
                     capture_options={'depth':feed.subscribed_depth} if feed.session_profile else {}
+                    recording_profile=feed.session_profile;recording_depth=feed.subscribed_depth
+                    def publication_scope():
+                        current=configured_permission(os.environ)
+                        current.require_live()
+                        if (current!=permission or os.environ.get('GIG_LIVE_ENABLED')!='1' or
+                                os.environ.get('GIG_LIVE_RECORDING_ENABLED')!='1' or
+                                os.environ.get('GIG_LIVE_KRAKEN_SESSION_PROFILE')!=recording_profile or
+                                feed._configured_joint_depth(recording_profile)!=recording_depth):
+                            raise ProviderError('recording_permission_changed')
                     capture=await Capture.create(l2_directory,'capture-'+uuid.uuid4().hex,enabled=True,
-                        origin='LIVE_OBSERVED',permission=permission,symbol=feed.symbol,version=2,writer_type=writer_type,**capture_options)
+                        origin='LIVE_OBSERVED',permission=permission,symbol=feed.symbol,version=2,writer_type=writer_type,publication_scope=publication_scope,**capture_options)
                     try:
                         async with lock:
                             await feed.start(feed.symbol)  # Fresh observed source snapshot, never an invented seed.
