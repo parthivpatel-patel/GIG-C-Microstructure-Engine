@@ -82,9 +82,11 @@ Stop after staging while that scope remains unresolved. Leave
 ## Independent Nasdaq comparisons
 
 A zero-cost candidate for **independent software comparison** is
-[itch-book](https://github.com/groovg/itch-book), which reports running against
-the same-date Nasdaq main-market sample. Before using it, review its source and
-license, pin a revision and validate it on small authored fixtures. Run it
+[itch-book](https://github.com/groovg/itch-book/tree/b502b002abf650760b79c010b3ae3a8f82896ae8),
+an MIT-licensed implementation whose project reports running against the same
+Nasdaq main-market sample. The linked revision was the public repository HEAD
+when checked. Before using it, review its source and validate it on small
+authored fixtures. Run it
 locally on the same pinned bytes. Compare per-symbol and per-boundary order IDs,
 FIFO priority, side, price and remaining quantity where exported. Compare
 separately the message counts, trades, and top/depth snapshots. Keep mismatches
