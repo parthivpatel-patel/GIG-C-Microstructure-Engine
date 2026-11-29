@@ -1,6 +1,8 @@
 """Bounded paper-account asset reference. Identity is not a market-data entitlement."""
 import asyncio
+from copy import deepcopy
 import datetime
+import hashlib
 import re
 import uuid
 from .alpaca_transport import ASSETS
@@ -58,12 +60,43 @@ def parse(batches, origin):
         'excluded':excluded,'coverage':'Provider account asset universe,including inactive/OTC if supplied;not complete current exchange listings,SEC identity,feed entitlement or trading permission'}
     return catalog
 
+def reconcile_assets(previous, candidate):
+    """Compare only exact provider IDs within the same accepted account scope."""
+    if (previous.source.get('authority')!='ALPACA_ACCOUNT_ASSET_REFERENCE'
+            or previous.source.get('classification')!=candidate.source.get('classification')
+            or not previous.source.get('snapshot_sha256')):
+        return None
+    before={row['asset_id']:row for row in previous.rows.values()}
+    after={row['asset_id']:row for row in candidate.rows.values()}
+    counts={key:0 for key in ('added','absent','symbol_changed','listing_status_changed','exchange_changed')}
+    examples=[]
+    for asset in sorted(before.keys()|after.keys()):
+        old,new=before.get(asset),after.get(asset)
+        if old is None:
+            counts['added']+=1
+        elif new is None:
+            counts['absent']+=1
+        else:
+            changes=[label for field,label in (
+                ('symbol','symbol_changed'),('listing_status','listing_status_changed'),('exchange','exchange_changed'),
+            ) if old[field]!=new[field]]
+            for label in changes:counts[label]+=1
+            if changes and len(examples)<20:
+                examples.append({'asset_id':asset,'changes':changes,
+                                 'before':{key:old[key] for key in ('symbol','listing_status','exchange')},
+                                 'after':{key:new[key] for key in ('symbol','listing_status','exchange')}})
+    return {'schema':'gig.alpaca.asset_reference_reconciliation.v1',
+            'previous_snapshot_sha256':previous.source['snapshot_sha256'],
+            'snapshot_sha256':candidate.source['snapshot_sha256'],
+            'counts':counts,'examples':examples,'scope':'SAME_PROVIDER_ASSET_ID_ONLY'}
+
 class AssetReference:
     def __init__(self, workspace):
         self.workspace = workspace
         self.status = 'NOT_REQUESTED'
         self.last_attempt = None
         self.last_error = None
+        self.reconciliation = None
 
     def enabled(self):
         mode = self.workspace.environment.get('GIG_ALPACA_ASSET_REFERENCE_ENABLED')
@@ -82,13 +115,16 @@ class AssetReference:
         if status=='ACCEPTED' and not active:
             status=('PERMISSION_SCOPE_CHANGED' if w._catalog.source.get('authority')=='ALPACA_ACCOUNT_ASSET_REFERENCE'
                     else 'SUPERSEDED')
-        return {'schema':'gig.alpaca.asset-reference.v1','status':status,'ready':ready,
+        result={'schema':'gig.alpaca.asset-reference.v1','status':status,'ready':ready,
             'automatic_enabled':self.enabled(),'last_error':self.last_error,
             'accepted_count':len(catalog.rows) if active else 0,
             'observed_provider_count':len(catalog.rows) if active and catalog.source.get('classification') == 'OBSERVED_OFFICIAL_RESPONSE' else 0,
             'source':catalog.source if active else None,
             'retention':'Process-lifetime reference only;no source files persisted',
             'boundary':'GET paper /v2/assets only;no account/order/position or trading operations'}
+        if active and self.reconciliation and self.reconciliation['snapshot_sha256']==catalog.source.get('snapshot_sha256'):
+            result['reconciliation']=deepcopy(self.reconciliation)
+        return result
 
     async def refresh(self):
         w = self.workspace
@@ -115,6 +151,12 @@ class AssetReference:
                     if w._catalog is not parent or w.catalog is not previous:
                         raise ValueError('listing_catalog_superseded')
                     catalog.source['sources'] = receipts
+                    catalog.source['snapshot_sha256']=hashlib.sha256(
+                        b''.join(bytes.fromhex(receipt['sha256']) for receipt in receipts),
+                    ).hexdigest()
+                    comparison=await asyncio.to_thread(reconcile_assets,previous,catalog)
+                    if w._catalog is not parent or w.catalog is not previous:
+                        raise ValueError('listing_catalog_superseded')
                     # Do not relabel retained observations after provider symbol reuse.
                     protected = set(w.cache) | {key[0] for key in w.market_history_cache}
                     for symbol in protected:
@@ -123,6 +165,7 @@ class AssetReference:
                             raise ValueError('alpaca_cached_asset_identity_changed')
                     if grant is None:w.catalog=catalog
                     else:w.install_observed_catalog(catalog,'alpaca',grant)
+                    self.reconciliation=comparison
                     self.status, self.last_error = 'ACCEPTED', None
             except asyncio.CancelledError:
                 raise

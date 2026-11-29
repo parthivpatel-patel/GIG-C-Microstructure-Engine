@@ -99,7 +99,8 @@ def reconcile_catalog(previous,candidate):
           'previous_snapshot_sha256':None,'status':'FIRST_COMPARABLE_SNAPSHOT',
           'added':0,'no_longer_reported':0,'changed':0,'unchanged':0,
           'example_symbols':{'added':[],'no_longer_reported':[],'changed':[]}}
- if base.get('classification')!=source['classification'] or not base.get('snapshot_sha256'):
+ if (base.get('authority')!=source['authority'] or base.get('classification')!=source['classification']
+     or not base.get('snapshot_sha256')):
   return receipt
  receipt['previous_snapshot_sha256']=base['snapshot_sha256']
  for old,new in zip(base['sources'],source['sources']):

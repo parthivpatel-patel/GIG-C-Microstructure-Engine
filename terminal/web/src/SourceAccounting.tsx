@@ -46,7 +46,7 @@ export function SourceAccounting({symbol,cik}:{symbol:string;cik:string|null}){
   }catch{if(active())set({packet:null,busy:false,error:kind==='accounting'?'Source-accounting export unavailable: issuer, cutoff, original source, relationships or integrity did not pass.':'Inline-source audit unavailable: issuer, cutoff, original set, immutable profiles or integrity did not pass.'})}
  }
  return <section aria-label="Original-source accounting and inline audit"><h4>Original-source accounting and inline audit</h4>
-  <p>Open separately supplied private exports, up to 256 KiB each. Imports are read only and make no provider request. Caller-designated statement roles do not establish GAAP classifications. Missing and conflicting values remain unavailable.</p>
+  <p>Open private accounting exports up to 1 MiB and inline audit exports up to 256 KiB. Imports are read only and make no provider request. Caller-designated statement roles do not establish GAAP classifications. Missing and conflicting values remain unavailable.</p>
   {!cik&&<p role="status">An exact SEC issuer identity is required to admit these exports.</p>}
   <section aria-label="Private source-accounting import" aria-busy={accounting.busy}><label>Open source-accounting export<input type="file" accept="application/json,.json" disabled={!cik||accounting.busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void load('accounting',file)}}/></label>
    <SourceImportFeedback kind="accounting" busy={accounting.busy} error={accounting.error}/>
