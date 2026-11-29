@@ -127,10 +127,10 @@ bool GzipReader::member_verified()const noexcept{return state_&&state_->verified
 GzipError GzipReader::error()const noexcept{return state_?state_->error:GzipError{GzipCode::moved_from,0,0,0};}
 std::size_t GzipReader::output_buffer_bytes()const noexcept{return state_?state_->output.size():0;}
 
-Result<GzipContainerReceipt> visit_gzip_container(
+gig::Result<GzipContainerReceipt> visit_gzip_container(
     std::span<const std::byte> input,GzipLimits limits,std::size_t member_limit,
     GzipOutputVisitor visitor,void* state,std::pmr::memory_resource* resource) noexcept {
-    using R=Result<GzipContainerReceipt>;
+    using R=gig::Result<GzipContainerReceipt>;
     if(!visitor||member_limit==0||member_limit>max_gzip_container_members)
         return R::failure(ErrorCode::invalid_range,"gzip.container_limits");
     if(input.empty())return R::failure(ErrorCode::malformed,"gzip.container_truncated");

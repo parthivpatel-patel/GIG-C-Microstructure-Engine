@@ -79,10 +79,10 @@ struct GzipContainerReceipt {
     std::size_t members{};
     std::array<GzipMemberBoundary,max_gzip_container_members> boundaries{};
 };
-using GzipOutputVisitor=Error(*)(void*,std::span<const std::byte>) noexcept;
+using GzipOutputVisitor=gig::Error(*)(void*,std::span<const std::byte>) noexcept;
 // The visitor receives provisional bytes. Publish derived state only after
 // success, which requires every member's trailer and exact container EOF.
-Result<GzipContainerReceipt> visit_gzip_container(
+gig::Result<GzipContainerReceipt> visit_gzip_container(
     std::span<const std::byte> input,GzipLimits limits,std::size_t member_limit,
     GzipOutputVisitor visitor,void* state,
     std::pmr::memory_resource* =std::pmr::get_default_resource()) noexcept;

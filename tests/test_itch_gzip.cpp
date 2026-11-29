@@ -37,6 +37,31 @@ void valid(){
     std::size_t header_size=0;const auto extended=optional_header(compressed,header_size);GzipLimits exact;exact.max_header_bytes=header_size;const auto header=run(extended,extended.size(),exact);require(header.finish.complete&&header.bytes==original,"optional FEXTRA/FNAME/FCOMMENT/FHCRC exact header bound");
     auto made=GzipReader::create();require(bool(made),"move fixture create");auto first=made.data->feed(std::span<const std::byte>(compressed).first(3));require(first.consumed==3&&!first.error,"partial move prefix");auto moved=std::move(*made.data);require(made.data->feed({}).error.code==GzipCode::moved_from,"moved-from rejected");const auto rest=collect(moved,std::span<const std::byte>(compressed).subspan(3),5);require(rest.bytes==original&&rest.finish.complete,"stable z_stream callbacks across move");require(moved.finish()==rest.finish,"finish idempotent");require(moved.feed({}).error.code==GzipCode::already_finished,"finished feed rejected");
 }
+void container(){
+    const auto payload=plain();
+    const auto member=stored_gzip(payload);
+    auto joined=member;
+    joined.insert(joined.end(),member.begin(),member.end());
+    const auto count=[](void* state,std::span<const std::byte> bytes) noexcept -> gig::Error {
+        *static_cast<std::size_t*>(state)+=bytes.size();
+        return {};
+    };
+    std::size_t bytes=0;
+    const auto decoded=visit_gzip_container(joined,{},2,count,&bytes);
+    require(bool(decoded)&&decoded.data->members==2&&bytes==2*payload.size(),"each verified member is visited");
+    require(decoded.data->boundaries[0].compressed_end==member.size()&&
+            decoded.data->boundaries[1].decompressed_end==bytes,"container boundaries use cumulative coordinates");
+    bytes=0;
+    const auto trailing=visit_gzip_container(joined,{},1,count,&bytes);
+    require(!trailing&&trailing.error.code==gig::ErrorCode::malformed&&bytes==payload.size(),
+            "single-member policy rejects the second member before visiting it");
+    const auto reject=[](void*,std::span<const std::byte>) noexcept -> gig::Error {
+        return {gig::ErrorCode::identity_mismatch,"test.visitor",7};
+    };
+    const auto stopped=visit_gzip_container(joined,{},2,reject,nullptr);
+    require(!stopped&&stopped.error.code==gig::ErrorCode::identity_mismatch&&
+            stopped.error.field=="test.visitor"&&stopped.error.index==7,"visitor error retains its native identity");
+}
 void errors(){
     const auto original=plain();const auto compressed=stored_gzip(original);
     for(std::size_t byte:{std::size_t{0},std::size_t{2},std::size_t{3},compressed.size()-8,compressed.size()-4}){auto invalid=compressed;invalid[byte]^=byte==3?std::byte{0x80}:std::byte{1};std::optional<Run> baseline;for(auto chunk:{std::size_t{1},std::size_t{7},invalid.size()}){const auto result=run(invalid,chunk);require(!result.finish.complete&&result.finish.error.code==GzipCode::corrupt&&!result.finish.member_verified,"invalid magic/method/reserved flags/CRC/ISIZE rejected");if(baseline)require(result.bytes==baseline->bytes&&result.finish.error==baseline->finish.error,"corrupt prefix/error independent of caller fragments");else baseline=result;}}
@@ -64,4 +89,4 @@ void allocation(){
     gig::TrackedResource tiny(std::pmr::get_default_resource(),64);require(!GzipReader::create({},&tiny)&&tiny.stats().live_bytes==0,"hard PMR budget honored");std::cout<<"gzip_reached_allocation_sites="<<sites<<'\n';
 }
 }
-int main(int argc,char** argv){try{const std::string name=argc>1?argv[1]:"all";if(name=="all"||name=="valid")valid();if(name=="all"||name=="errors")errors();if(name=="all"||name=="limits")limits();if(name=="all"||name=="allocation")allocation();std::cout<<"gzip "<<name<<" checks="<<checks<<" passed\n";return 0;}catch(const std::exception& error){std::cerr<<"gzip failure: "<<error.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{const std::string name=argc>1?argv[1]:"all";if(name=="all"||name=="valid"){valid();container();}if(name=="all"||name=="errors")errors();if(name=="all"||name=="limits")limits();if(name=="all"||name=="allocation")allocation();std::cout<<"gzip "<<name<<" checks="<<checks<<" passed\n";return 0;}catch(const std::exception& error){std::cerr<<"gzip failure: "<<error.what()<<'\n';return 1;}}
