@@ -88,6 +88,13 @@ class Workflow(unittest.TestCase):
         m=manifest(messages,reference)
         m['origin']='observed'
         m['permission']['cloud_processing_approved']=True
+        archive.chmod(0o644)
+        with self.assertRaisesRegex(ValueError,'private regular file'):
+            lobster_archive.inspect(archive,m,digest)
+        archive.chmod(0o600)
+        alias=self.root/'archive-link.zip';alias.symlink_to(archive)
+        with self.assertRaises(OSError):
+            lobster_archive.inspect(alias,m,digest)
         result=lobster_archive.inspect(archive,m,digest)
         self.assertEqual(result['validation_pair'],{'messages':'messages.csv','reference':'reference.csv'})
         m['reference_sha256']='0'*64

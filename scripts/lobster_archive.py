@@ -23,7 +23,15 @@ def inspect(path,manifest,expected_sha256,output=None):
     try:
         with tempfile.TemporaryFile() as snapshot:
             archive_hash=hashlib.sha256();compressed=0
-            with Path(path).open('rb') as src:
+            flags=os.O_RDONLY
+            if manifest['origin']=='observed':
+                flags|=os.O_NOFOLLOW|os.O_NONBLOCK
+            with os.fdopen(os.open(path,flags),'rb') as src:
+                if manifest['origin']=='observed':
+                    info=os.fstat(src.fileno())
+                    if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                            or info.st_mode&0o077 or info.st_nlink!=1):
+                        raise ValueError('observed archive requires a private regular file')
                 while block:=src.read(65536):
                     compressed+=len(block)
                     if compressed>32*1024*1024:raise ValueError('archive byte budget')
