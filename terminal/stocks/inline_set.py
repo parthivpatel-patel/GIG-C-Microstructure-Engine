@@ -16,7 +16,9 @@ MAX_DOCUMENTS=8;MAX_SET_BYTES=8*1024*1024;MAX_NODES=60000;MAX_VALUE=16384;MAX_CH
 TRANSFORMS='http://www.xbrl.org/inlineXBRL/transformation/2015-02-26'
 TRANSFORMATION_PROFILE='REGISTRY_2015_NUMERIC_V2'
 SCALAR_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SCALAR_V3'
-TRANSFORMATION_PROFILES=(TRANSFORMATION_PROFILE,SCALAR_TRANSFORMATION_PROFILE)
+SHORT_YEAR_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SCALAR_V4'
+SCALAR_TRANSFORMATION_PROFILES=(SCALAR_TRANSFORMATION_PROFILE,SHORT_YEAR_TRANSFORMATION_PROFILE)
+TRANSFORMATION_PROFILES=(TRANSFORMATION_PROFILE,*SCALAR_TRANSFORMATION_PROFILES)
 MODERN_REGISTRIES=tuple('http://www.xbrl.org/inlineXBRL/transformation/'+version
                         for version in ('2020-02-12','2022-02-16'))
 MONTHS={}
@@ -56,7 +58,19 @@ def _registry_numeric(text,format_name):
  return value.replace('.','').replace(',','.')if local=='numcommadecimal'else value.replace(',','')
 
 # XBRL International, Transformation Registries 3, 4 and 5, sections 3 and 4.
-# Bounded date subset: four-digit years where present, ASCII digits and English month names.
+# Bounded dates use ASCII digits and English month names. V4 also admits the
+# Registry 4/5 short-year rule for the verified Gregorian date functions.
+SHORT_YEAR_DATES={
+ 'date-month-day-year','date-day-month-year','date-year-month-day',
+ 'date-monthname-day-year-en','date-day-monthname-year-en',
+ 'date-month-year','date-year-month','date-monthname-year-en',
+}
+
+
+def _date_year(token):
+ return int(token)+(2000 if len(token)<4 else 0)
+
+
 def _registry_name(format_name):
  namespace,separator,local=format_name.partition('}')
  if not separator or not namespace.startswith('{'):
@@ -66,7 +80,7 @@ def _registry_name(format_name):
 
 def _nonnumeric(text,format_name,profile):
  if format_name is None:return text
- if profile!=SCALAR_TRANSFORMATION_PROFILE or type(format_name)is not str:
+ if profile not in SCALAR_TRANSFORMATION_PROFILES or type(format_name)is not str:
   raise XBRLError('inline_set_nonnumeric_or_nil_transform')
  namespace,local=_registry_name(format_name)
  if namespace==TRANSFORMS:
@@ -82,7 +96,9 @@ def _nonnumeric(text,format_name,profile):
  if local in fixed:return fixed[local]
  value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
  if len(value)>128:raise XBRLError('inline_set_transform_lexical_subset')
- year=r'([0-9]{4})';short=r'([0-9]{1,2})'
+ short_year=profile==SHORT_YEAR_TRANSFORMATION_PROFILE and namespace in MODERN_REGISTRIES and local in SHORT_YEAR_DATES
+ year=r'([0-9]{4}|[0-9]{1,2})' if short_year else r'([0-9]{4})'
+ short=r'([0-9]{1,2})'
  if namespace in MODERN_REGISTRIES and local in PARTIAL_DATES:
   order=PARTIAL_DATES[local]
   fields={'y':year,'m':short,'d':DAY if 'M'in order else short,'M':'('+MONTH_NAME+')'}
@@ -91,7 +107,7 @@ def _nonnumeric(text,format_name,profile):
   components=dict(zip(order,match.groups()))
   month=MONTHS[components['M']] if 'M'in components else int(components['m'])
   try:
-   if 'y'in components:return date(int(components['y']),month,1).isoformat()[:7]
+   if 'y'in components:return date(_date_year(components['y']),month,1).isoformat()[:7]
    # Leap-year validation permits recurring February 29 without assigning a year.
    return '--'+date(2000,month,int(components['d'])).isoformat()[5:]
   except ValueError:raise XBRLError('inline_set_transform_lexical_subset')from None
@@ -111,7 +127,7 @@ def _nonnumeric(text,format_name,profile):
  else:
   raise XBRLError('inline_set_transform_unsupported')
  if day is None:raise XBRLError('inline_set_transform_lexical_subset')
- try:return date(int(y),month,day).isoformat()
+ try:return date(_date_year(y),month,day).isoformat()
  except ValueError:raise XBRLError('inline_set_transform_lexical_subset')from None
 
 
@@ -166,7 +182,7 @@ def _scalar_numeric(text,format_name):
 def _numeric(text,format_name,scale,sign,transformation_profile=None):
  if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
  if format_name is not None and transformation_profile in TRANSFORMATION_PROFILES:
-  value=_scalar_numeric(text,format_name) if transformation_profile==SCALAR_TRANSFORMATION_PROFILE else _registry_numeric(text,format_name)
+  value=_scalar_numeric(text,format_name) if transformation_profile in SCALAR_TRANSFORMATION_PROFILES else _registry_numeric(text,format_name)
   return transformed(value,scale,sign,max_scale=18)
  value=text.strip(' \t\r\n')
  if format_name is not None:
@@ -220,7 +236,7 @@ def _nested_numeric_values(fact_nodes,transformation_profile):
    raise XBRLError('inline_set_nested_numeric_attributes')
   identifier(attrs.get('contextRef'));identifier(attrs.get('unitRef'))
   fmt=qname(attrs['format'],node) if 'format'in attrs else None
-  if fmt is not None and transformation_profile!=SCALAR_TRANSFORMATION_PROFILE:
+  if fmt is not None and transformation_profile not in SCALAR_TRANSFORMATION_PROFILES:
    raise XBRLError('inline_set_nested_numeric_transform_profile')
   scale=attrs.get('scale')
   if scale is not None and (not re.fullmatch('[+-]?[0-9]{1,2}',scale) or abs(int(scale))>18):
@@ -261,7 +277,7 @@ def validate_numeric_nesting(document_set,facts):
           for trace,fact in ((parent,facts[i]),(child,facts[j]))) or
       parent['format']!=child['format'] or int(parent['scale'])!=int(child['scale']) or
       facts[i]['unit_ref']!=facts[j]['unit_ref'] or parent['extracted_text']!=child['extracted_text'] or
-      (parent['format'] is not None and document_set.get('transformation_profile')!=SCALAR_TRANSFORMATION_PROFILE) or
+      (parent['format'] is not None and document_set.get('transformation_profile') not in SCALAR_TRANSFORMATION_PROFILES) or
       not parent['extracted_text'] or (parent['format'] is None and not re.fullmatch(
        r'\+?[0-9]+(?:\.[0-9]+)?',parent['extracted_text'].strip(' \t\r\n')))):
    raise XBRLError('inline_set_retained_numeric_nesting')
@@ -467,6 +483,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   result['document_set']['limitations'][0]=(
    'Bounded Registry3–5 decimal, fixed-value and four-digit date functions only'
    if transformation_profile==SCALAR_TRANSFORMATION_PROFILE else
+   'Bounded Registry3–5 decimal, fixed-value and date functions;Registry4/5 short-year subset'
+   if transformation_profile==SHORT_YEAR_TRANSFORMATION_PROFILE else
    'Bounded Registry3 numeric functions only;not complete registry conformance')
  result['completeness']='BOUNDED_SUPPLIED_INLINE_SET_NOT_COMPLETE_SCHEMA_DRS_STATEMENTS_OR_HISTORY'
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('inline_set_output_budget')

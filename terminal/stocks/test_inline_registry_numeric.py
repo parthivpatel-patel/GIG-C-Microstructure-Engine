@@ -4,7 +4,9 @@ from decimal import localcontext
 from unittest.mock import patch
 from .test_inline_set import doc,html,numeric
 from .test_xbrl_instance import NS
-from .inline_set import parse_document_set,TRANSFORMATION_PROFILE,ZERO_DASHES
+from .inline_set import (parse_document_set, TRANSFORMATION_PROFILE, ZERO_DASHES,
+                         MODERN_REGISTRIES, SCALAR_TRANSFORMATION_PROFILE,
+                         SHORT_YEAR_TRANSFORMATION_PROFILE, TRANSFORMS)
 from .xbrl_instance import selected_concepts,XBRLError
 from .xbrl_collection import FilingCollection
 
@@ -12,6 +14,41 @@ def parse(text,format='ixt:numdotdecimal',attrs='',profile=TRANSFORMATION_PROFIL
  return parse_document_set([doc('a.xhtml',html(numeric(text,format=format,attrs=attrs),resources=True))],selected_concepts(NS),transformation_profile=profile)
 
 class RegistryNumeric(unittest.TestCase):
+ def test_modern_short_year_dates_retain_original_and_exact_normalized_lexical_value(self):
+  cases=[
+   ('date-month-day-year','2/29/00','2000-02-29'),
+   ('date-day-month-year','28-2-1','2001-02-28'),
+   ('date-year-month-day','99/12/31','2099-12-31'),
+   ('date-monthname-day-year-en','February 29th, 4','2004-02-29'),
+   ('date-day-monthname-year-en','31 DEC 99','2099-12-31'),
+   ('date-monthname-year-en','Mar 1','2001-03'),
+   ('date-month-year','3/00','2000-03'),
+   ('date-year-month','9/12','2009-12'),
+  ]
+  for registry in MODERN_REGISTRIES:
+   for transform,lexical,expected in cases:
+    raw=html('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" format="ixt:'+transform+'">'+lexical+'</ix:nonNumeric>',resources=True)
+    raw=raw.replace(TRANSFORMS.encode(),registry.encode())
+    source=[doc('date.xhtml',raw)]
+    with self.subTest(registry=registry,transform=transform):
+     parsed=parse_document_set(source,selected_concepts(NS),transformation_profile=SHORT_YEAR_TRANSFORMATION_PROFILE)
+     trace=parsed['document_set']['facts'][0]
+     self.assertEqual((trace['extracted_text'],trace['transformed_lexical']),(lexical,expected))
+     self.assertEqual(parsed['facts'][0]['lexical_value'],expected)
+     with self.assertRaisesRegex(XBRLError,'lexical_subset'):
+      parse_document_set(source,selected_concepts(NS),transformation_profile=SCALAR_TRANSFORMATION_PROFILE)
+
+ def test_short_year_profile_rejects_invalid_dates_three_digits_and_legacy_short_year(self):
+  for registry,transform,lexical in (
+      (MODERN_REGISTRIES[1],'date-month-day-year','2/29/01'),
+      (MODERN_REGISTRIES[1],'date-month-day-year','1/1/001'),
+      (MODERN_REGISTRIES[1],'date-year-month','0000/2'),
+      (TRANSFORMS,'datemonthdayyear','1/1/23')):
+   raw=html('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" format="ixt:'+transform+'">'+lexical+'</ix:nonNumeric>',resources=True)
+   with self.subTest(lexical=lexical), self.assertRaisesRegex(XBRLError,'lexical_subset'):
+    parse_document_set([doc('date.xhtml',raw.replace(TRANSFORMS.encode(),registry.encode()))],
+                       selected_concepts(NS),transformation_profile=SHORT_YEAR_TRANSFORMATION_PROFILE)
+
  def test_xml_collapse_and_space_nbsp_grouping_preserve_exact_output(self):
   for lexical,format in [(' 1\t234.50\n','ixt:numdotdecimal'),('1\u00a0234.50','ixt:numdotdecimal'),('1\t234,50','ixt:numcommadecimal'),('1\u00a0234,50','ixt:numcommadecimal')]:
    p=parse(lexical,format);self.assertEqual(p['facts'][0]['value'],'1234.50');self.assertEqual(p['document_set']['transformation_profile'],TRANSFORMATION_PROFILE)

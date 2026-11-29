@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {parseOfflineJson} from './offlineJson.ts';
 import {verifySourceAccounting,verifyInlineAudit} from './financialSourceContract.ts';
+import {inlineTraceValue,SHORT_YEAR_TRANSFORMATION_PROFILE} from './inlineTransforms.ts';
 
 type Packet=Record<string,any>;
 const generated=JSON.parse(execFileSync(process.env.GIG_TEST_PYTHON||'python3',[fileURLToPath(new URL('../../tests/source_accounting_ui_fixtures.py',import.meta.url))],{encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024})) as {accounting:[string,Packet][];inline:[string,Packet][]};
@@ -14,6 +15,16 @@ for(const [name,p]of edgeExports)test(`full strict admission of actual Python so
 const clone=(kind:'accounting'|'inline',name:string):Packet=>structuredClone((kind==='accounting'?accounting:inline).get(name)!);
 function canonical(v:any):string{if(v===null||typeof v!=='object')return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}'}
 const digest=(v:any)=>createHash('sha256').update(canonical(v)).digest('hex');
+test('retained short-year transforms use Registry 4/5 rules and remain opt-in',()=>{
+ for(const version of ['2020-02-12','2022-02-16']){
+  const trace={kind:'nonNumeric' as const,extracted_text:'2/29/00',transformed_lexical:'2000-02-29',
+   format:'{http://www.xbrl.org/inlineXBRL/transformation/'+version+'}date-month-day-year',scale:null,sign:null};
+  assert.equal(inlineTraceValue(trace,false,false,SHORT_YEAR_TRANSFORMATION_PROFILE),'2000-02-29');
+  assert.throws(()=>inlineTraceValue(trace,false,false));
+  for(const text of ['2/29/01','1/1/001','2/29/00\u2028'])
+   assert.throws(()=>inlineTraceValue({...trace,extracted_text:text},false,false,SHORT_YEAR_TRANSFORMATION_PROFILE));
+ }
+});
 function replace(root:any,old:string,next:string){if(!root||typeof root!=='object'||old===next)return;for(const k of Object.keys(root)){if(root[k]===old)root[k]=next;else replace(root[k],old,next)}}
 function refresh(root:Packet,obj:Packet|null|undefined,key='sha256'){if(!obj)return;const body={...obj};delete body[key];const next=digest(body),old=obj[key];obj[key]=next;if(typeof old==='string')replace(root,old,next)}
 /** Recompute every affected artifact identity, so rejection cannot rely on stale wrappers. */

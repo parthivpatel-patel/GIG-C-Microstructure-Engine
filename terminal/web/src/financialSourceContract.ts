@@ -1,10 +1,10 @@
-import {xbrlUnitMeasures} from './xbrlUnits';
+import {xbrlUnitMeasures} from './xbrlUnits.ts';
 /** Private original-source exports. Integrity and semantic checks are not issuer authentication. */
 import {verifyXbrlDigest,verifyXbrlValueDigest} from './xbrlStatements.ts';
 import {acceptanceNanoseconds} from './acceptanceContract.ts';
 import {verifyAccountingSourceChecks,accountingNumericValue} from './sourceAccountingChecks.ts';
 import {MAX_OFFLINE_BYTES} from './offlineJson.ts';
-import {inlineTraceValue,SCALAR_TRANSFORMATION_PROFILE} from './inlineTransforms.ts';
+import {inlineTraceValue,scalarTransformationProfile} from './inlineTransforms.ts';
 import type {InlineTraceValue} from './inlineTransforms.ts';
 export const MAX_SOURCE_ACCOUNTING_BYTES=1024*1024;
 export const MAX_SOURCE_ACCOUNTING_NODES=160000;
@@ -291,7 +291,7 @@ async function verifyInlineNesting(source:Parsed,set:NonNullable<Parsed['documen
      (parent.precision===null)===(parent.decimals===null)||(child.precision===null)===(child.decimals===null)||
      outer.format!==inner.format||Number(outer.scale)!==Number(inner.scale)||outer.extracted_text!==inner.extracted_text||
      !outer.extracted_text||(outer.format===null?!/^\+?[0-9]+(?:\.[0-9]+)?$/.test(outer.extracted_text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g,'')):
-      set.transformation_profile!==SCALAR_TRANSFORMATION_PROFILE)||
+      !scalarTransformationProfile(set.transformation_profile))||
      inlineTraceValue(outer,false,true)!==parent.lexical_value||inlineTraceValue(inner,false,true)!==child.lexical_value)bad();
   previous=edge.parent;
  }
@@ -301,7 +301,7 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
  const set=s.document_set;
  if(!set||set.schema!=='gig.sec.xbrl.document_set.v1'||set.profile!=='DEFAULT_TARGET_IX11_SET_V1'||
     set.sha256!==s.source.source_sha256||audit.document_set_sha256!==set.sha256||audit.origin!==s.source.origin||
-    ![null,'REGISTRY_2015_NUMERIC_V2',SCALAR_TRANSFORMATION_PROFILE].includes(audit.transformation_profile)||
+    audit.transformation_profile!==null&&audit.transformation_profile!=='REGISTRY_2015_NUMERIC_V2'&&!scalarTransformationProfile(audit.transformation_profile)||
     (set.transformation_profile??null)!==audit.transformation_profile||
     audit.acquisition_manifest_sha256!==null&&!hash(audit.acquisition_manifest_sha256)||
     !Array.isArray(set.documents)||!set.documents.length||set.documents.length>8||
@@ -334,11 +334,11 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
   if(trace.expanded_concept!==f.concept||trace.transformed_lexical!==f.lexical_value||!Array.isArray(trace.segments)||
      !trace.segments.length||trace.segments.length>33)bad();
   equal(trace.segments,f.inline_source_segments);
-  if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE){
+  if(scalarTransformationProfile(set.transformation_profile)){
    if((f.nil||trace.kind==='nonFraction')&&trace.segments.length!==1||
-      inlineTraceValue(trace,f.nil,f.unit_ref!==null)!==f.lexical_value)bad();
+      inlineTraceValue(trace,f.nil,f.unit_ref!==null,set.transformation_profile)!==f.lexical_value)bad();
   }
-  if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE||set.footnotes!==undefined||set.numeric_nesting!==undefined){
+  if(scalarTransformationProfile(set.transformation_profile)||set.footnotes!==undefined||set.numeric_nesting!==undefined){
    for(const [j,part]of trace.segments.entries()){
     if(!part||(j>0&&part.id===null)||part.id!==null&&(!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(part.id)||sourceIds.has(part.id)))bad();
     const key=canonical([part.document_uri,part.node_ordinal]);
@@ -515,5 +515,5 @@ export async function verifyInlineAudit(raw:unknown,symbol:string,cik:string|nul
  admitInlineNestingSummary(r.numeric_nesting,r.source_fact_ids.length);
  if(!p.lineage?.sources.length)bad();admitInlineFootnoteSummary(r.footnotes);const source=p.lineage.sources[0].source;await lineage(p.lineage,p,source,p.admitted_parsed_sha256);if(source.source_sha256!==r.document_set_sha256||source.form.replace(/\/A$/,'')!==p.form_family)bad();const uris=r.inline_documents.map(d=>d.uri);if(new Set(uris).size!==uris.length||uris.some(u=>typeof u!=='string'||!/^https:\/\//.test(u)||u.length>512))bad();equal(uris,[...uris].sort());equal(r.parsed_document_order,uris);equal([...r.supplied_document_order].sort(),uris);if(new Set(r.supplied_document_order).size!==uris.length)bad();
  for(const d of r.inline_documents){if((d.accepted_at===null?source.accepted_at!==null:source.accepted_at===null||acceptanceNanoseconds(d.accepted_at)!==acceptanceNanoseconds(source.accepted_at))||!hash(d.source_sha256)||d.permission_reference_sha256!==null&&!hash(d.permission_reference_sha256)||d.accepted_at!==null&&acceptanceNanoseconds(d.accepted_at)>BigInt(p.cutoff_ns))bad();if(d.received_at!==null)acceptanceNanoseconds(d.received_at)}
- if(![null,'REGISTRY_2015_NUMERIC_V2',SCALAR_TRANSFORMATION_PROFILE].includes(r.transformation_profile))bad();if(![null,'SCHEMA_APPINFO_LINKBASE_V1'].includes(r.embedded_profile))bad();if(r.acquisition_manifest_sha256!==null&&!hash(r.acquisition_manifest_sha256))bad();const taxonomyUris=new Set<string>();for(const d of r.taxonomy_documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||taxonomyUris.has(d.uri)||uris.includes(d.uri))bad();taxonomyUris.add(d.uri)}importLocations(r.namespace_import_locations,taxonomyUris);for(const mapping of[r.source_context_sha256s,r.source_unit_sha256s])if(!mapping||Object.keys(mapping).length>512||Object.values(mapping).some(v=>!hash(v)))bad();return p;
+ if(r.transformation_profile!==null&&r.transformation_profile!=='REGISTRY_2015_NUMERIC_V2'&&!scalarTransformationProfile(r.transformation_profile))bad();if(![null,'SCHEMA_APPINFO_LINKBASE_V1'].includes(r.embedded_profile))bad();if(r.acquisition_manifest_sha256!==null&&!hash(r.acquisition_manifest_sha256))bad();const taxonomyUris=new Set<string>();for(const d of r.taxonomy_documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||taxonomyUris.has(d.uri)||uris.includes(d.uri))bad();taxonomyUris.add(d.uri)}importLocations(r.namespace_import_locations,taxonomyUris);for(const mapping of[r.source_context_sha256s,r.source_unit_sha256s])if(!mapping||Object.keys(mapping).length>512||Object.values(mapping).some(v=>!hash(v)))bad();return p;
 }

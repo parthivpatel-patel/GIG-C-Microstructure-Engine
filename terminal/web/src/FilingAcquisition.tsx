@@ -135,6 +135,7 @@ export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:st
       <option value="">Legacy inline transformations</option>
       <option value="REGISTRY_2015_NUMERIC_V2">Registry 3 numeric subset</option>
       <option value="REGISTRY_2015_2022_SCALAR_V3">Registry 3–5 decimal, fixed-value and date subset</option>
+      <option value="REGISTRY_2015_2022_SCALAR_V4">Registry 3–5 scalar subset with Registry 4/5 short-year dates</option>
      </select>
    </label>}
    <label>Namespace to approved schema URL map (optional)<input type="file" accept="application/json,.json" disabled={busy}
