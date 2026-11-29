@@ -98,6 +98,7 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
    expected=bound['dts_corroboration']
    for key in ('documents','concept_declarations','type_declarations'):
     if canonical(retained.get(key,{}))!=canonical(expected.get(key,{})):raise XBRLError('dimcalc_numeric_retained_graph_mismatch')
+ if dts.get('instance_linkbase_references'):raise XBRLError('dimcalc_direct_linkbase_reference_unsupported')
  if dts.get('structural_closure')is not True or dts.get('unresolved'):raise XBRLError('dimcalc_dependency_closure')
  allowed_metadata={'NON_PRESENTATION_LINK_NOT_INTERPRETED'}
  if numeric_profile==BOUNDS_PROFILE:

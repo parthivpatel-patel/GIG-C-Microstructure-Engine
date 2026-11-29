@@ -14,6 +14,17 @@ def bind_declarations(parsed,dts):
  if is_set:
   if dts['schema']!='gig.sec.xbrl.dts_set.v1'or parsed['document_set']['sha256']!=dts['document_set_sha256']:raise XBRLError('dts_binding_source_scope')
  elif dts['schema']!='gig.sec.xbrl.dts.v1'or parsed['source']['source_sha256']!=dts['instance_sha256']:raise XBRLError('dts_binding_source_scope')
+ if 'linkbase_references' in parsed or 'instance_linkbase_references' in dts:
+  from urllib.parse import urljoin
+  from .xbrl_dts import uri
+  refs=parsed.get('linkbase_references')
+  instance=dts.get('instance_uri')
+  if (is_set or type(refs)is not list or not 1<=len(refs)<=16 or
+      parsed['source'].get('source_url') not in (None,instance)):
+   raise XBRLError('dts_binding_linkbase_reference_scope')
+  uri(instance)
+  expected=[{**ref,'uri':uri(urljoin(instance,ref['href']))}for ref in refs]
+  if expected!=dts.get('instance_linkbase_references'):raise XBRLError('dts_binding_linkbase_reference_scope')
  if parsed['origin']!=dts['origin']or parsed['source']['origin']!=parsed['origin']:raise XBRLError('dts_binding_source_scope')
  selected=[];unverified=0
  for fact in parsed['facts']:

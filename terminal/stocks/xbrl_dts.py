@@ -7,7 +7,7 @@ import hashlib,re
 from collections import deque
 from fractions import Fraction
 from urllib.parse import urljoin,urlsplit
-from .xbrl_instance import X,L,XL,tag,parse_xml,qname,digest,canonical,XBRLError
+from .xbrl_instance import X,L,XL,tag,parse_xml,qname,digest,canonical,XBRLError,instance_linkbase_references,LINKBASE_ROLES
 EMBEDDED_PROFILE='SCHEMA_APPINFO_LINKBASE_V1'
 XS='http://www.w3.org/2001/XMLSchema';PARENT='http://www.xbrl.org/2003/arcrole/parent-child'
 
@@ -50,8 +50,11 @@ def discover(raw,instance_uri,expected_instance_sha256,documents,*,origin='HISTO
  supplied=_supplied_documents(documents)
  root=parse_xml(raw);schema_roots=[]
  if root.name!=tag(X,'xbrl'):raise XBRLError('dts_original_instance_root')
+ references=[{**ref,'uri':uri(urljoin(instance_uri,ref['href']))}
+             for ref in instance_linkbase_references(root)]
  direct={id(node)for node in root.children}
  for node in walk(root):
+  if node.name==tag(L,'linkbaseRef') and id(node)not in direct:raise XBRLError('dts_linkbase_reference_location')
   if node.name==tag(L,'schemaRef'):
    if id(node)not in direct:raise XBRLError('dts_schema_reference_location')
    href=node.attrs.get(tag(XL,'href'))
@@ -59,7 +62,7 @@ def discover(raw,instance_uri,expected_instance_sha256,documents,*,origin='HISTO
    target=uri(urljoin(instance_uri,href));schema_roots.append(target)
    if len(schema_roots)>32:raise XBRLError('dts_schema_root_budget')
  if not schema_roots:raise XBRLError('dts_schema_reference_required')
- return _discover_roots(schema_roots,supplied,{'schema':'gig.sec.xbrl.dts.v1','origin':origin,'instance_sha256':expected_instance_sha256,'permission_reference_sha256':hashlib.sha256(permission_reference.encode()).hexdigest()if type(permission_reference)is str else None},embedded_profile=embedded_profile,namespace_locations=namespace_locations)
+ return _discover_roots(schema_roots,supplied,{'schema':'gig.sec.xbrl.dts.v1','origin':origin,'instance_sha256':expected_instance_sha256,'permission_reference_sha256':hashlib.sha256(permission_reference.encode()).hexdigest()if type(permission_reference)is str else None},embedded_profile=embedded_profile,namespace_locations=namespace_locations,instance_uri=instance_uri,instance_references=references)
 
 def _supplied_documents(documents):
  if type(documents)is not list or len(documents)>16:raise XBRLError('dts_document_budget')
@@ -73,12 +76,23 @@ def _supplied_documents(documents):
   supplied[key]=doc
  return supplied
 
-def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None):
+def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None,instance_uri=None,instance_references=()):
  imports=namespace_imports(namespace_locations);used_imports=set()
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  embedded_records=[]
  requests=deque((target,0,None,'schema')for target in schema_roots)
  edges=[]
+ reference_roles={}
+ if instance_references:
+  metadata={**metadata,'instance_uri':instance_uri,'instance_linkbase_references':instance_references}
+  for reference in instance_references:
+   destination=reference['uri'];role=reference['role']
+   reference_roles.setdefault(destination,set())
+   if role is not None:
+    reference_roles[destination].add(LINKBASE_ROLES[role])
+    if len(reference_roles[destination])>1:raise XBRLError('dts_instance_linkbase_conflicting_roles')
+   requests.append((destination,0,None,'linkbase'))
+   edges.append({'from':instance_uri,'to':destination,'kind':'linkbase'})
  loaded={};unresolved=[];namespaces={};concepts={};locators={};linkbases=[];unsupported=[];types={}
  while requests:
   if len(edges)>4096:raise XBRLError('dts_edge_budget')
@@ -177,7 +191,15 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
      if ref in locators:raise XBRLError('dts_duplicate_schema_id')
      locators[ref]=concept
     if len(concepts)>2048:raise XBRLError('dts_concept_budget')
-  elif node.name==tag(L,'linkbase'):linkbases.append((key,node))
+  elif node.name==tag(L,'linkbase'):
+   if key in reference_roles:
+    roles=reference_roles[key]
+    for link in node.children:
+     if link.name in (tag(L,'roleRef'),tag(L,'arcroleRef')):continue
+     if (link.attrs.get(tag(XL,'type'))!='extended' or
+         roles and roles!={link.name}):
+      raise XBRLError('dts_instance_linkbase_role_content')
+   linkbases.append((key,node))
   else:raise XBRLError('dts_document_root')
  if imports:
   if not unresolved and used_imports!=set(imports):raise XBRLError('dts_unused_namespace_import_location')

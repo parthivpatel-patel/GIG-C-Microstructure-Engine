@@ -204,6 +204,49 @@ def _validate_fact_accuracy(decimals, precision):
     if decimals is not None and not re.fullmatch(r'INF|-?(?:0|[1-9][0-9]{0,2})',decimals):raise XBRLError('xbrl_decimals')
     if precision is not None and not re.fullmatch(r'INF|[1-9][0-9]{0,2}',precision):raise XBRLError('xbrl_precision')
 
+LINKBASE_ROLES = {
+    'http://www.xbrl.org/2003/role/' + kind + 'LinkbaseRef': tag(L, kind + 'Link')
+    for kind in ('calculation', 'definition', 'label', 'presentation', 'reference')
+}
+
+
+def linkbase_reference(node):
+    attrs = node.attrs
+    href = attrs.get(tag(XL, 'href'))
+    role = attrs.get(tag(XL, 'role'))
+    allowed = {tag(XL, name) for name in ('type', 'href', 'arcrole', 'role', 'title')}
+    if (set(attrs) - allowed or node.children or node.text().strip() or
+            attrs.get(tag(XL, 'type')) != 'simple' or
+            attrs.get(tag(XL, 'arcrole')) != 'http://www.w3.org/1999/xlink/properties/linkbase' or
+            not href or len(href) > 512 or
+            not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:/@-]+", href) or href.startswith('//') or
+            ':' in href.split('/', 1)[0] and not re.match(r'https?://[A-Za-z0-9.-]+/', href)):
+        raise XBRLError('xbrl_linkbase_reference')
+    if role is not None and role not in LINKBASE_ROLES:
+        raise XBRLError('xbrl_linkbase_reference_role_unsupported')
+    return {'href': href, 'role': role, 'source_ordinal': node.source_ordinal}
+
+
+def instance_linkbase_references(root):
+    refs = []
+    seen_schema = False
+    seen_content = False
+    for node in root.children:
+        if node.name == tag(L, 'schemaRef'):
+            if refs:
+                raise XBRLError('xbrl_linkbase_reference_order')
+            seen_schema = True
+        elif node.name == tag(L, 'linkbaseRef'):
+            if not seen_schema or seen_content:
+                raise XBRLError('xbrl_linkbase_reference_order')
+            refs.append(linkbase_reference(node))
+            if len(refs) > 16:
+                raise XBRLError('xbrl_linkbase_reference_budget')
+        else:
+            seen_content = True
+    return refs
+
+
 def _interpret_instance(root,source,concepts):
  if type(concepts)is not dict or len(concepts)>512:raise XBRLError('xbrl_concept_budget')
  for key,spec in concepts.items():
@@ -216,6 +259,7 @@ def _interpret_instance(root,source,concepts):
   if re.fullmatch(r'https?://fasb\.org/us-gaap/[0-9]{4}',ns)and selected_concepts(ns).get(key)!=spec:raise XBRLError('xbrl_selected_concept_contract')
  if root.text().strip():raise XBRLError('xbrl_root_text')
  if root.name!=tag(X,'xbrl'):raise XBRLError('xbrl_instance_only_inline_unsupported')
+ linkbase_refs=instance_linkbase_references(root)
  contexts={};units={};facts=[];unsupported=[];schema_refs=[];ids=set()
  for node in root.children:
   if node.name in (tag(X,'context'),tag(X,'unit')):
@@ -234,7 +278,7 @@ def _interpret_instance(root,source,concepts):
    schema_refs.append({'href':href,'fetched':False})
    if len(schema_refs)>32:raise XBRLError('xbrl_schema_reference_budget')
  for ordinal,node in enumerate(root.children):
-  if node.name in (tag(X,'context'),tag(X,'unit'),tag(L,'schemaRef')):continue
+  if node.name in (tag(X,'context'),tag(X,'unit'),tag(L,'schemaRef'),tag(L,'linkbaseRef')):continue
   if len(facts)+len(unsupported)>=MAX_FACTS:raise XBRLError('xbrl_fact_budget')
   ref=node.attrs.get('contextRef')
   if ref is None:
@@ -273,6 +317,7 @@ def _interpret_instance(root,source,concepts):
    for row in rows:row['admission']='CONFLICTED_EXACT_VALUES'
   else:duplicates+=len(rows)-1
  result={'schema':'gig.sec.xbrl.instance.v1','source':source,'concept_profile_sha256':digest(concepts),'contexts':contexts,'units':units,'facts':facts,'schema_references':schema_refs,'unsupported_nodes':unsupported,'conflicts':conflicts,'consistent_duplicate_facts':duplicates,'completeness':'BOUNDED_INSTANCE_PROFILE_NOT_COMPLETE_DTS_INLINE_PRESENTATION_OR_HISTORY','limits':{'input_bytes':MAX_BYTES,'facts':MAX_FACTS,'contexts':MAX_CONTEXTS,'units':MAX_UNITS},'context_semantic_profile':'DIM_CONTEXT_ELEMENT_V3_ORDERED','taxonomy_authority':'Explicit caller profile,not automatically verified DTS;unknown concepts preserved,never selected','origin':source['origin']}
+ if linkbase_refs:result['linkbase_references']=linkbase_refs
  if len(canonical(result))>8*1024*1024:raise XBRLError('xbrl_output_budget')
  result['canonical_sha256']=digest(result);return result
 
