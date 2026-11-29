@@ -127,6 +127,7 @@ RECORD(analytics::SignedTrade,F(source),F(sign),F(effective_spread),F(realized_s
 RECORD(analytics::FlowTradeSources,F(trade_prefix),F(signing_quote_prefix),F(contemporaneous_quote_prefix),F(horizon_quote_prefix),F(tick_previous_trade_prefix),F(tick_change_prefix))
 RECORD(analytics::FlowSummary,F(ofi),F(trade_intensity),F(quote_intensity),F(window_return),F(realized_variance),F(realized_volatility))
 RECORD(simulation::SimOrder,F(id),F(side),F(limit),F(quantity),F(tif),F(post_only))
+RECORD(simulation::TimedOrder,F(decision_time),F(order))
 RECORD(simulation::Latency,F(base),F(jitter))
 RECORD(simulation::SimConfig,F(run_id),F(rules),F(seed),F(arrival),F(cancel),F(acknowledgment),F(execution),F(max_orders),F(max_events),F(max_fills),F(max_commands),F(max_reports))
 RECORD(simulation::Resting,F(order),F(priority),F(source_command))

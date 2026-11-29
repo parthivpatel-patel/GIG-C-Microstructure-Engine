@@ -11,6 +11,7 @@ struct SimOrder {
     OrderId id;Side side;PriceTicks limit;QuantityLots quantity;TimeInForce tif{TimeInForce::gtc};bool post_only{};
     bool operator==(const SimOrder&) const = default;
 };
+struct TimedOrder {SimulationTime decision_time;SimOrder order;};
 struct Latency {Duration base,jitter;bool operator==(const Latency&)const=default;};
 struct SimConfig {
     Identity run_id;InstrumentRules rules;std::uint64_t seed;
@@ -49,6 +50,8 @@ public:
     ~Simulator();Simulator(Simulator&&) noexcept;Simulator& operator=(Simulator&&) noexcept;
     Simulator(const Simulator&)=delete;Simulator& operator=(const Simulator&)=delete;
     Error submit_at(SimulationTime,const SimOrder&) noexcept;
+    // A failing staged order leaves the simulator and all scheduled events intact.
+    Error submit_batch(std::span<const TimedOrder>) noexcept;
     Error cancel_at(SimulationTime,OrderId) noexcept;
     Error advance_to(SimulationTime) noexcept;
     SimulationTime now()const noexcept;

@@ -105,6 +105,30 @@ struct Simulator::State {
             },event.payload);
         }now=target;
     }
+    Error admit_command(SimulationTime at,const std::optional<SimOrder>& order,const SimConfig& c)const noexcept{
+        if(at<now)return {ErrorCode::ordering_error,"simulation.past_decision"};
+        if(order){
+            if(auto e=valid_order(*order,c.rules))return e;
+            if(std::find(issued.begin(),issued.end(),order->id)!=issued.end())
+                return {ErrorCode::duplicate,"simulation.order_id"};
+        }
+        return {};
+    }
+    void apply_command(SimulationTime at,std::optional<SimOrder> order,std::optional<OrderId> cancel,const SimConfig& c){
+        if(commands.size()>=c.max_commands)fail(ErrorCode::capacity,"simulation.commands");
+        process(at,c);
+        const auto index=commands.size();
+        commands.push_back({at,order,cancel});
+        if(order){
+            const auto pending=std::count_if(queue.begin(),queue.end(),[](const auto& event){
+                return std::holds_alternative<Arrival>(event.payload);
+            });
+            if(static_cast<std::size_t>(pending)+orders.size()>=c.max_orders)fail(ErrorCode::capacity,"simulation.orders");
+            ledger.submitted=add(ledger.submitted,order->quantity.value());
+            issued.push_back(order->id);
+            schedule(after(at,c.arrival),Arrival{*order,index},c);
+        }else if(cancel)schedule(after(at,c.cancel),Cancellation{*cancel},c);
+    }
 };
 void Simulator::Deleter::operator()(State* p)const noexcept{if(p){std::pmr::polymorphic_allocator<State> a(resource);a.delete_object(p);}}
 Simulator::Simulator(SimConfig c,std::pmr::memory_resource* r,StatePtr s)noexcept:config_(c),resource_(r),state_(std::move(s)){}
@@ -118,21 +142,33 @@ Result<Simulator> Simulator::create(SimConfig c,std::pmr::memory_resource* r)noe
     catch(const std::bad_alloc&){return Result<Simulator>::failure(ErrorCode::resource_exhausted,"simulation.create");}
 }
 Error Simulator::command(SimulationTime at,std::optional<SimOrder> order,std::optional<OrderId> cancel)noexcept{
-    if(at<state_->now)return {ErrorCode::ordering_error,"simulation.past_decision"};
-    if(order){if(auto e=valid_order(*order,config_.rules))return e;if(std::find(state_->issued.begin(),state_->issued.end(),order->id)!=state_->issued.end())return {ErrorCode::duplicate,"simulation.order_id"};}
+    if(const auto error=state_->admit_command(at,order,config_))return error;
     try{
         std::pmr::polymorphic_allocator<State> a(resource_);StatePtr staged(a.new_object<State>(*state_,resource_),Deleter{resource_});
-        if(staged->commands.size()>=config_.max_commands)fail(ErrorCode::capacity,"simulation.commands");
-        staged->process(at,config_);const auto index=staged->commands.size();staged->commands.push_back({at,order,cancel});
-        if(order){std::size_t pending=0;for(const auto& e:staged->queue)if(std::holds_alternative<Arrival>(e.payload))++pending;
-            if(pending+staged->orders.size()>=config_.max_orders)fail(ErrorCode::capacity,"simulation.orders");
-            staged->ledger.submitted=add(staged->ledger.submitted,order->quantity.value());staged->issued.push_back(order->id);
-            staged->schedule(staged->after(at,config_.arrival),Arrival{*order,index},config_);
-        }else if(cancel)staged->schedule(staged->after(at,config_.cancel),Cancellation{*cancel},config_);
+        staged->apply_command(at,order,cancel,config_);
         state_.swap(staged);assert(!check_invariants());return {};
     }catch(const Failure& e){return e.error;}catch(const std::bad_alloc&){return {ErrorCode::resource_exhausted,"simulation.stage"};}
 }
 Error Simulator::submit_at(SimulationTime at,const SimOrder& o)noexcept{return command(at,o,{});}
+Error Simulator::submit_batch(std::span<const TimedOrder> orders)noexcept{
+    if(orders.empty())return {};
+    if(orders.size()>config_.max_commands-state_->commands.size())return {ErrorCode::capacity,"simulation.commands"};
+    std::size_t index=0;
+    try{
+        std::pmr::polymorphic_allocator<State> allocator(resource_);
+        StatePtr staged(allocator.new_object<State>(*state_,resource_),Deleter{resource_});
+        for(const auto& submission:orders){
+            if(auto error=staged->admit_command(submission.decision_time,submission.order,config_)){
+                error.index=index;
+                return error;
+            }
+            staged->apply_command(submission.decision_time,submission.order,std::nullopt,config_);
+            ++index;
+        }
+        state_.swap(staged);assert(!check_invariants());return {};
+    }catch(const Failure& error){return {error.error.code,error.error.field,index};}
+     catch(const std::bad_alloc&){return {ErrorCode::resource_exhausted,"simulation.stage",index};}
+}
 Error Simulator::cancel_at(SimulationTime at,OrderId id)noexcept{return command(at,{},id);}
 Error Simulator::advance_to(SimulationTime at)noexcept{return command(at,{},{});}
 SimulationTime Simulator::now()const noexcept{return state_->now;}

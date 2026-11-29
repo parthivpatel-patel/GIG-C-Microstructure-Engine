@@ -89,8 +89,14 @@ Result<ExecutionRun> simulate(const Schedule& plan,simulation::SimConfig config,
         if(!rebuilt)return Result<ExecutionRun>::failure(rebuilt.error.code,rebuilt.error.field);
         if(plan.children()!=rebuilt.data->children() || plan.weights()!=rebuilt.data->weights() || plan.volumes()!=rebuilt.data->volumes() || plan.profile()!=rebuilt.data->profile() || plan.profile_available_at()!=rebuilt.data->profile_available_at() || plan.oracle()!=rebuilt.data->oracle() || plan.participation_numerator()!=rebuilt.data->participation_numerator() || plan.participation_denominator()!=rebuilt.data->participation_denominator())return Result<ExecutionRun>::failure(ErrorCode::inconsistent_state,"execution.plan");
         auto model=simulation::Simulator::create(config,r);if(!model)return Result<ExecutionRun>::failure(model.error.code,model.error.field);
-        for(const auto& o:liquidity)if(auto e=model.data->submit_at(*SimulationTime::make(0).data,o))return Result<ExecutionRun>::failure(e.code,e.field);
-        for(const auto& slice:plan.children())if(auto e=model.data->submit_at(slice.decision_time,slice.order))return Result<ExecutionRun>::failure(e.code,e.field);
+        {
+            std::pmr::vector<simulation::TimedOrder> submissions(r);
+            submissions.reserve(liquidity.size()+plan.children().size());
+            const auto start=*SimulationTime::make(0).data;
+            for(const auto& order:liquidity)submissions.push_back({start,order});
+            for(const auto& slice:plan.children())submissions.push_back({slice.decision_time,slice.order});
+            if(auto e=model.data->submit_batch(submissions))return Result<ExecutionRun>::failure(e.code,e.field,e.index);
+        }
         if(auto e=model.data->advance_to(finish))return Result<ExecutionRun>::failure(e.code,e.field);
         return Result<ExecutionRun>::success(ExecutionRun{std::move(*rebuilt.data),std::move(*model.data)});
     }catch(const std::bad_alloc&){return Result<ExecutionRun>::failure(ErrorCode::resource_exhausted,"execution.run");}

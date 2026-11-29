@@ -340,6 +340,9 @@ class Simulation:
         self._owner = _checked(_native.new_simulation(config, resource_budget_bytes))
     def submit(self, decision_time, order):
         _checked(self._owner.submit(decision_time, order))
+    def submit_batch(self, orders):
+        """Submit timed orders in supplied order. Any rejection rolls back the batch."""
+        _checked(self._owner.submit_batch(orders))
     def cancel(self, decision_time, order_id):
         _checked(self._owner.cancel(decision_time, order_id))
     def advance(self, simulation_time):

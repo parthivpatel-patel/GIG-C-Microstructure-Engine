@@ -35,6 +35,10 @@ class NativeSimulation {
 public:
     NativeSimulation(simulation::SimConfig c,std::size_t budget):memory_(std::pmr::get_default_resource(),budget),model_(take(simulation::Simulator::create(c,&memory_))){}
     py::dict submit(py::handle t,py::handle o){return mutate([&](){return model_.submit_at(read<SimulationTime>(t),read<simulation::SimOrder>(o));});}
+    py::dict submit_batch(py::handle orders){return mutate([&](){
+        const auto input=read<std::vector<simulation::TimedOrder>>(orders);
+        return model_.submit_batch(input);
+    });}
     py::dict cancel(py::handle t,py::handle id){return mutate([&](){return model_.cancel_at(read<SimulationTime>(t),read<OrderId>(id));});}
     py::dict advance(py::handle t){return mutate([&](){return model_.advance_to(read<SimulationTime>(t));});}
     py::dict snapshot(){return api([&](){return simulation_wire(model_);});}
@@ -47,7 +51,7 @@ void bind_itch_recovery(py::module_&);
 PYBIND11_MODULE(_native,m){
     m.attr("__version__")="0.1.1";m.attr("schema_version")="1.0";m.attr("__compiler__")=__VERSION__;m.attr("__build_type__")=GIG_PYTHON_BUILD_TYPE;m.attr("__config_flags__")=GIG_PYTHON_CONFIG_FLAGS;m.attr("__target_flags__")=GIG_PYTHON_TARGET_FLAGS;m.attr("__core_flags__")=GIG_PYTHON_CORE_FLAGS;m.attr("__python__")=PY_VERSION;m.attr("__pybind11__")=std::to_string(PYBIND11_VERSION_MAJOR)+"."+std::to_string(PYBIND11_VERSION_MINOR)+"."+std::to_string(PYBIND11_VERSION_PATCH);
     py::class_<NativeReplay>(m,"_Replay").def("checkpoint",&NativeReplay::checkpoint).def("apply",&NativeReplay::apply).def("reset",&NativeReplay::reset).def("recover",&NativeReplay::recover).def("snapshot",&NativeReplay::snapshot).def("metrics",&NativeReplay::metrics).def("quote_observation",&NativeReplay::quote_observation).def("canonical",&NativeReplay::canonical).def("status",&NativeReplay::status);
-    py::class_<NativeSimulation>(m,"_Simulation").def("submit",&NativeSimulation::submit).def("cancel",&NativeSimulation::cancel).def("advance",&NativeSimulation::advance).def("snapshot",&NativeSimulation::snapshot).def("canonical",&NativeSimulation::canonical).def("queue",&NativeSimulation::queue);
+    py::class_<NativeSimulation>(m,"_Simulation").def("submit",&NativeSimulation::submit).def("submit_batch",&NativeSimulation::submit_batch).def("cancel",&NativeSimulation::cancel).def("advance",&NativeSimulation::advance).def("snapshot",&NativeSimulation::snapshot).def("canonical",&NativeSimulation::canonical).def("queue",&NativeSimulation::queue);
     m.def("new_replay",[](py::handle rules,py::handle config,py::handle limits,py::handle budget){
         return api([&](){
             const auto admitted=read<BookLimits>(limits);
