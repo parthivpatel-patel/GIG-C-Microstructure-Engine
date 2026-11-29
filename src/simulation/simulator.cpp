@@ -29,10 +29,12 @@ void write_report(detail::CanonicalWriter& w,const ClientReport& r){w.token(r.ru
 }
 struct Simulator::State {
     SimulationTime now{*SimulationTime::make(0).data};std::uint64_t rng,ordinal{},priority{};Conservation ledger;
+    std::size_t pending_arrivals{};
     std::pmr::vector<Resting> orders;std::pmr::vector<Scheduled> queue;std::pmr::vector<SimFill> fills;
     std::pmr::vector<ClientReport> reports;std::pmr::vector<OrderId> issued;std::pmr::vector<Command> commands;
     State(std::uint64_t seed,std::pmr::memory_resource* r):rng(seed),orders(r),queue(r),fills(r),reports(r),issued(r),commands(r){}
-    State(const State& s,std::pmr::memory_resource* r):now(s.now),rng(s.rng),ordinal(s.ordinal),priority(s.priority),ledger(s.ledger),orders(s.orders,r),queue(s.queue,r),fills(s.fills,r),reports(s.reports,r),issued(s.issued,r),commands(s.commands,r){}
+    State(const State& s,std::pmr::memory_resource* r):now(s.now),rng(s.rng),ordinal(s.ordinal),priority(s.priority),ledger(s.ledger),
+        pending_arrivals(s.pending_arrivals),orders(s.orders,r),queue(s.queue,r),fills(s.fills,r),reports(s.reports,r),issued(s.issued,r),commands(s.commands,r){}
     SimulationTime after(SimulationTime t,const Latency& latency){
         rng^=rng<<13U;rng^=rng>>7U;rng^=rng<<17U;
         const auto jitter=rng%(static_cast<std::uint64_t>(latency.jitter.value())+1U);
@@ -42,8 +44,10 @@ struct Simulator::State {
     void schedule(SimulationTime at,EventPayload payload,const SimConfig& c){
         if(queue.size()>=c.max_events)fail(ErrorCode::capacity,"simulation.events");
         if(ordinal==UINT64_MAX)fail(ErrorCode::overflow,"simulation.ordinal");
+        const bool arrival=std::holds_alternative<Arrival>(payload);
         queue.push_back({at,ordinal++,std::move(payload)});
         std::push_heap(queue.begin(),queue.end(),later);
+        if(arrival)++pending_arrivals;
     }
     void report(ReportKind kind,RejectReason reason,OrderId id,std::uint64_t quantity,const SimConfig& c,std::optional<std::size_t> index={}){
         const auto at=after(now,kind==ReportKind::fill?c.execution:c.acknowledgment);
@@ -99,7 +103,11 @@ struct Simulator::State {
             const auto event=std::move(queue.back());
             queue.pop_back();now=event.when;
             std::visit([&](const auto& payload){using T=std::decay_t<decltype(payload)>;
-                if constexpr(std::same_as<T,Arrival>)arrive(payload,c);
+                if constexpr(std::same_as<T,Arrival>){
+                    if(!pending_arrivals)fail(ErrorCode::inconsistent_state,"simulation.pending_arrivals");
+                    --pending_arrivals;
+                    arrive(payload,c);
+                }
                 else if constexpr(std::same_as<T,Cancellation>)cancel(payload.id,c);
                 else {if(reports.size()>=c.max_reports)fail(ErrorCode::capacity,"simulation.reports");reports.push_back(payload);}
             },event.payload);
@@ -120,10 +128,7 @@ struct Simulator::State {
         const auto index=commands.size();
         commands.push_back({at,order,cancel});
         if(order){
-            const auto pending=std::count_if(queue.begin(),queue.end(),[](const auto& event){
-                return std::holds_alternative<Arrival>(event.payload);
-            });
-            if(static_cast<std::size_t>(pending)+orders.size()>=c.max_orders)fail(ErrorCode::capacity,"simulation.orders");
+            if(pending_arrivals+orders.size()>=c.max_orders)fail(ErrorCode::capacity,"simulation.orders");
             ledger.submitted=add(ledger.submitted,order->quantity.value());
             issued.push_back(order->id);
             schedule(after(at,c.arrival),Arrival{*order,index},c);
@@ -195,7 +200,8 @@ Error Simulator::check_invariants()const noexcept{
             for(std::size_t j=0;j<i;++j)if(auto other=std::get_if<Arrival>(&s.queue[j].payload);other && other->order.id==p->order.id)return {ErrorCode::duplicate,"simulation.pending"};
             auto sum=types::detail::add(outstanding,p->order.quantity.value());if(!sum)return {ErrorCode::overflow,"simulation.invariant"};outstanding=*sum.data;}
     }
-    if(pending_count+s.orders.size()>config_.max_orders)return {ErrorCode::inconsistent_state,"simulation.pending_limit"};
+    if(pending_count!=s.pending_arrivals || pending_count+s.orders.size()>config_.max_orders)
+        return {ErrorCode::inconsistent_state,"simulation.pending_limit"};
     std::uint64_t executed=0;
     for(const auto& f:s.fills){auto twice=types::detail::add(f.quantity.value(),f.quantity.value());if(!twice)return {ErrorCode::overflow,"simulation.fill_total"};auto sum=types::detail::add(executed,*twice.data);if(!sum)return {ErrorCode::overflow,"simulation.fill_total"};executed=*sum.data;}
     if(executed!=s.ledger.executed_sides)return {ErrorCode::inconsistent_state,"simulation.fill_total"};
