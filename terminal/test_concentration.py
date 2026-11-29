@@ -47,6 +47,10 @@ class Concentration(unittest.TestCase):
                 expected=sum(p*p for p in probabilities)
                 fraction=exact(value['hhi']);actual=Decimal(fraction.numerator)/fraction.denominator
                 self.assertLess(abs(actual-expected),Decimal('1e-58'))
+                # Independent variance identity for the prospective normalization.
+                squared_differences=sum((left-right)**2 for left,right in itertools.combinations(quantities,2))
+                expected_normalized=Fraction(squared_differences,(len(quantities)-1)*sum(quantities)**2)
+                self.assertEqual(exact(value['normalized_hhi']),expected_normalized)
                 self.assertEqual(state,before)
                 self.assertGreaterEqual(fraction,Fraction(1,4));self.assertLessEqual(fraction,1)
 
