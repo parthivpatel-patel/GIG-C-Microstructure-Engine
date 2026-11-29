@@ -67,9 +67,9 @@ def declaration(node):
    if len(result['facets'])>16:raise XBRLError('dts_type_facet_budget')
    continue
   if kind=='whiteSpace':
-   if n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen or n.attrs.get('value')!='collapse'or n.attrs.get('fixed','false')not in('true','false','1','0'):
+   if n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen or n.attrs.get('value')not in('preserve','replace','collapse')or n.attrs.get('fixed','false')not in('true','false','1','0'):
     result['unsupported'].append('WHITESPACE_FACET_UNSUPPORTED');continue
-   seen.add(kind);result['facets'].append({'kind':kind,'value':'collapse','fixed':n.attrs.get('fixed','false')in('true','1')});continue
+   seen.add(kind);result['facets'].append({'kind':kind,'value':n.attrs['value'],'fixed':n.attrs.get('fixed','false')in('true','1')});continue
   if kind not in FACETS or n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen:
    result['unsupported'].append('FACET_OR_STRUCTURE_UNSUPPORTED');continue
   seen.add(kind);value=n.attrs.get('value')
@@ -97,6 +97,8 @@ def _resolve(name,definitions,profile):
   if len(path)>=8:raise XBRLError('dts_type_depth')
   seen.add(current)
   if _built_in_numeric(current):
+   if any(f['kind']=='whiteSpace' and f['value']!='collapse' for row in path for f in row['declaration']['facets']):
+    raise XBRLError('dts_numeric_whitespace_fixed_collapse')
    if profile in(RESTRICTION_PROFILE,BOUNDS_PROFILE):_restriction_constraints(current,path)
    if profile==BOUNDS_PROFILE:_bound_restrictions(current,path)
    return current,path
@@ -278,7 +280,7 @@ def _bound_sources(parsed):
    if kind not in FACETS|{'whiteSpace','enumeration'}or set(f)-allowed or kind!='enumeration'and kind in seen or 'fixed'in f and type(f['fixed'])is not bool:raise XBRLError('dts_bound_facet_contract')
    seen.add(kind)
    if kind=='whiteSpace':
-    if f['value']!='collapse':raise XBRLError('dts_bound_facet_contract')
+    if f['value'] not in ('preserve','replace','collapse'):raise XBRLError('dts_bound_facet_contract')
    elif kind in('totalDigits','fractionDigits'):
     if not re.fullmatch('[0-9]{1,2}',f['value'])or not(1 if kind=='totalDigits'else 0)<=int(f['value'])<=64:raise XBRLError('dts_bound_facet_contract')
    elif not DECIMAL.fullmatch(f['value'].strip(' \t\r\n')if kind=='enumeration'else f['value']):raise XBRLError('dts_bound_facet_contract')

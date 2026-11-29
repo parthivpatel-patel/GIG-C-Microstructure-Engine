@@ -155,10 +155,12 @@ def _binary_value(text,kind):
          'decoded_sha256':hashlib.sha256(data).hexdigest()}
 
 
-def _string_value(text,kind,collapse):
- if collapse or kind not in ('string','normalizedString'):
+def _string_value(text,kind,whitespace=None):
+ if whitespace is None:
+  whitespace={'string':'preserve','normalizedString':'replace'}.get(kind,'collapse')
+ if whitespace=='collapse':
   value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
- elif kind=='normalizedString':
+ elif whitespace=='replace':
   value=re.sub('[\t\r\n]',' ',text)
  else:
   value=text
@@ -171,7 +173,7 @@ def _string_value(text,kind,collapse):
 def _named_string(declared,definitions,types):
  # XSD 1.0 Datatypes 3.3 and 4.3.6. Complex content and other facets
  # keep their unsupported disposition. Never infer a base from a type name.
- current=declared;path=[];seen=set();collapse=False
+ current=declared;path=[];seen=set()
  while current not in STRING_TYPES and current!=tag(XS,'string'):
   if current in seen or len(path)>=8:return None
   seen.add(current)
@@ -180,11 +182,18 @@ def _named_string(declared,definitions,types):
       or entry['declaration']['unsupported'] or 'derivation'in entry['declaration']):
    return None
   record=entry['declaration']
-  if any(f['kind']!='whiteSpace' or f['value']!='collapse' for f in record['facets']):return None
-  collapse=collapse or bool(record['facets'])
+  if any(f['kind']!='whiteSpace' or f['value'] not in ('preserve','replace','collapse') for f in record['facets']):return None
   path.append({'type':current,**entry});current=record['base']
   if current is None:return None
- return current,path,collapse
+ whitespace={'string':'preserve','normalizedString':'replace'}.get(STRING_TYPES.get(current,'string'),'collapse')
+ ranks={'preserve':0,'replace':1,'collapse':2};fixed=False
+ for entry in reversed(path):
+  for facet in entry['declaration']['facets']:
+   value=facet['value']
+   if ranks[value]<ranks[whitespace] or fixed and value!=whitespace:
+    raise XBRLError('typed_string_whitespace_inheritance')
+   whitespace=value;fixed=fixed or facet.get('fixed',False)
+ return current,path,whitespace
 
 
 def _scalar(member,domain,dts,types,*,profile=PROFILE):
@@ -222,15 +231,15 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
    return None,{'resolved_type':declared,**_binary_value(text,BINARY_TYPES[declared])}
   if declared in STRING_TYPES:
    kind=STRING_TYPES[declared]
-   normalized=_string_value(text,kind,False)
+   normalized=_string_value(text,kind)
    return None,{'resolved_type':declared,'validation':'XML_WHITESPACE_NORMALIZED','normalized_value':normalized}
   string_type=_named_string(declared,dts.get('type_declarations',{}),types)
   if string_type is not None:
-   base,path,collapse=string_type
+   base,path,whitespace=string_type
    result={'resolved_type':base,'declared_type':declared,'restrictions':path}
    if nil:result['validation']='DECLARED_NIL_TYPED_SCALAR'
    else:result.update(validation='XML_WHITESPACE_NORMALIZED',normalized_value=_string_value(
-       text,STRING_TYPES.get(base,'string'),collapse))
+       text,STRING_TYPES.get(base,'string'),whitespace))
    return None,result
  if declared==tag(XS,'QName') and expanded:
   return None,{'resolved_type':declared,'validation':'QNAME_LEXICAL_VALIDATED',
