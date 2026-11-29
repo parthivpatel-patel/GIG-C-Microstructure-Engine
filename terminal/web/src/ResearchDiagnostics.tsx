@@ -8,23 +8,29 @@ type Models={schema:string;hmm:{status:string;converged?:boolean;iterations?:num
 type MissingFilter={schema:string;classification:string;status:'FILTERED'|'UNIDENTIFIABLE_TRAINING_PREFIX';
  training_count:number;following_count:number;missing_count:number;input_sha256:string;
  observed_log_likelihood:number|null;states:{probabilities:[number,number];observed:boolean}[]};
+type ExactValue={numerator:string;denominator:string};
+type Scenarios={schema:string;classification:string;exposure:ExactValue;currency:string;
+ cases:{shock:ExactValue;linear_pnl:ExactValue}[];limitations:string[]};
 type HeldOut={status?:string;dataset_sha256?:string;unused_suffix_observations?:number;splits?:{training:number[];validation:number[];test:number[]};test_log_likelihood?:Record<string,number>;folds?:{training_end:number;test_end:number;result:HeldOut}[]};
 function EvaluationScores({value}:{value:Record<string,unknown>}){const x=value as HeldOut,rows=x.folds?.slice(0,4).map((f,i)=>({label:`Fold ${i+1}: training ends ${f.training_end},test ends ${f.test_end}`,score:f.result.test_log_likelihood}))||[{label:x.splits?`Train ${x.splits.training.join('–')};validate ${x.splits.validation.join('–')};test ${x.splits.test.join('–')}`:'No eligible scored split',score:x.test_log_likelihood}];const show=(v:unknown)=>researchNumber(v,'likelihood');return <><p>Held-out test scores,not trading accuracy. Higher total log likelihood is better only for the same observations;different-length samples are not directly comparable.</p><div className="atlas-table-scroll" tabIndex={0} aria-label="Held-out model likelihood scores"><table><caption>Training-only parameters;no predictive significance established</caption><thead><tr><th>Chronological window</th><th>HMM</th><th>Grid GARCH</th><th>Constant Gaussian baseline</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><th scope="row">{r.label}</th><td>{show(r.score?.hmm)}</td><td>{show(r.score?.garch)}</td><td>{show(r.score?.constant_gaussian)}</td></tr>)}</tbody></table></div>{x.unused_suffix_observations!==undefined&&<p>Unscored suffix: {x.unused_suffix_observations} observations(bounded fold budget).</p>}<details><summary>Training identity,holdouts and complete evidence</summary><pre>{JSON.stringify(value,null,2)}</pre></details></>}
 export function ResearchDiagnostics({symbol,returns,source}:{symbol:string;returns:string;source?:{sha256:string;received_at:string}}){
  const sourceHash=source?.sha256,receipt=source?.received_at;
  const riskKey=sourceHash&&receipt?JSON.stringify([symbol,sourceHash,receipt]):null;
- const [boundRisk,setBoundRisk]=useState<{key:string;data?:Risk;error?:string}|null>(null),[boundModels,setBoundModels]=useState<{input:string;data:Models}|null>(null),[evaluation,setEvaluation]=useState<{key:string;data:Record<string,unknown>}|null>(null),[walkForward,setWalkForward]=useState(false),[trainEnd,setTrainEnd]=useState('20'),[validationEnd,setValidationEnd]=useState('30'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[quantity,setQuantity]=useState('1'),[scenarioPrice,setScenarioPrice]=useState('100'),[shocks,setShocks]=useState('-0.1,0.1'),[boundScenario,setBoundScenario]=useState<{key:string;value:unknown}|null>(null);
- const [optimized,setOptimized]=useState<{input:string;value:Record<string,unknown>}|null>(null);
- const evaluationKey=JSON.stringify([returns,trainEnd,validationEnd,walkForward]);
- const evaluationResult=evaluation?.key===evaluationKey?evaluation.data:null;
- const scenarioKey=JSON.stringify([quantity,scenarioPrice,shocks]);
- const scenario=boundScenario?.key===scenarioKey?boundScenario.value:null;
- const models=boundModels?.input===returns?boundModels.data:null;
+ const [boundRisk,setBoundRisk]=useState<{key:string;data?:Risk;error?:string}|null>(null);
+ const [walkForward,setWalkForward]=useState(false),[trainEnd,setTrainEnd]=useState('20'),[validationEnd,setValidationEnd]=useState('30');
+ const [quantity,setQuantity]=useState('1'),[scenarioPrice,setScenarioPrice]=useState('100'),[shocks,setShocks]=useState('-0.1,0.1');
+ const fit=useScopedCalculation<Models>(returns);
+ const evaluation=useScopedCalculation<Record<string,unknown>>(JSON.stringify(walkForward?[returns,true]:[returns,trainEnd,validationEnd]));
+ const optimization=useScopedCalculation<Record<string,unknown>>(returns);
+ const stress=useScopedCalculation<Scenarios>(JSON.stringify([quantity,scenarioPrice,shocks]));
+ const busy=fit.busy||evaluation.busy||optimization.busy;
+ const models=fit.result,evaluationResult=evaluation.result,optimized=optimization.result,scenario=stress.result;
  const riskState=boundRisk?.key===riskKey?boundRisk:null;
  const risk=riskState?.data;
  useEffect(()=>{
   if(!riskKey||!sourceHash||!receipt)return;
   const c=new AbortController(),timer=setTimeout(()=>c.abort('timeout'),10000);
+  let active=true;
   const query=new URLSearchParams({source_sha256:sourceHash,received_at:receipt});
   void fetch('/api/v2/companies/'+encodeURIComponent(symbol)+'/risk?'+query,{signal:c.signal}).then(async response=>{
    const result=await decoded(response,c.signal) as Risk;
@@ -33,26 +39,91 @@ export function ResearchDiagnostics({symbol,returns,source}:{symbol:string;retur
       result.source_sha256.length!==1||result.source_sha256[0]!==sourceHash||result.bar_source_received_at!==receipt){
     throw Error('Risk response disagrees with the selected price source');
    }
-   if(!c.signal.aborted)setBoundRisk({key:riskKey,data:result});
+   if(active&&!c.signal.aborted)setBoundRisk({key:riskKey,data:result});
   }).catch(failure=>{
-   if(!c.signal.aborted||c.signal.reason==='timeout'){
+   if(active&&(!c.signal.aborted||c.signal.reason==='timeout')){
     setBoundRisk({key:riskKey,error:c.signal.aborted?'Cached risk request timed out':(failure as Error).message});
    }
   }).finally(()=>clearTimeout(timer));
-  return()=>{clearTimeout(timer);c.abort()};
+  return()=>{active=false;clearTimeout(timer);c.abort()};
  },[riskKey,symbol,sourceHash,receipt]);
- async function fit(){setBusy(true);setError('');try{const x=await request<Models>('/stocks/models',{returns:returns.split(',').map(v=>v.trim())});if(x.schema!=='gig.models.v1'||!x.hmm||!x.garch||!x.kalman)throw Error('Invalid model contract');setBoundModels({input:returns,data:x})}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ const input=()=>returns.split(',').map(value=>value.trim());
+ const fitModels=()=>fit.run(async signal=>{
+  const result=await request<Models>('/stocks/models',{returns:input()},10000,signal);
+  if(result?.schema!=='gig.models.v1'||!result.hmm||!result.garch||!result.kalman)throw Error('Invalid model contract');
+  return result;
+ });
+ const evaluate=()=>evaluation.run(async signal=>{
+  if(!walkForward&&(!/^\d{1,3}$/.test(trainEnd)||!/^\d{1,3}$/.test(validationEnd)))throw Error('Enter both chronological split indices.');
+  const selection=walkForward?{walk_forward:true}:{train_end:Number(trainEnd),validation_end:Number(validationEnd)};
+  const result=await request<Record<string,unknown>>('/stocks/evaluation',{returns:input(),...selection},10000,signal);
+  if(result?.schema!=='gig.evaluation.v1')throw Error('Invalid evaluation contract');
+  return result;
+ });
+ const optimize=()=>optimization.run(async signal=>{
+  const result=await request<Record<string,unknown>>('/stocks/garch-optimization',{returns:input()},10000,signal);
+  if(result?.schema!=='gig.garch.optimization.v1')throw Error('Invalid GARCH optimization contract');
+  return result;
+ });
+ const calculateStress=()=>stress.run(async signal=>{
+  const values=shocks.split(',').map(value=>value.trim());
+  const result=await request<Scenarios>('/stocks/scenarios',{quantity,price:scenarioPrice,shocks:values},10000,signal);
+  const rational=(value:ExactValue|null|undefined)=>!!value&&typeof value.numerator==='string'&&
+   /^-?\d{1,120}$/.test(value.numerator)&&typeof value.denominator==='string'&&/^[1-9]\d{0,119}$/.test(value.denominator);
+  if(result?.schema!=='gig.scenarios.v1'||result.classification!=='USER_ASSUMPTIONS_NOT_OBSERVED_POSITIONS'||
+    !rational(result.exposure)||typeof result.currency!=='string'||!Array.isArray(result.cases)||result.cases.length!==values.length||
+    result.cases.some(row=>!row||!rational(row.shock)||!rational(row.linear_pnl))||!Array.isArray(result.limitations)||
+    result.limitations.some(value=>typeof value!=='string'))throw Error('Invalid stress scenario contract');
+  return result;
+ });
  const exact=(v?:{numerator:string;denominator:string})=>researchFraction(v,'return');
  return <section className="panel"><header className="panel-header"><h2>Risk & model diagnostics</h2><span className="atlas-badge">IN-SAMPLE RESEARCH · NOT FORECAST QUALIFICATION</span></header><div className="panel-content">
- {error&&<p role="alert">{error}</p>}<h3>Accepted cached observations · {symbol}</h3><p className="panel-note">Price-cache receipt: {receipt||'Unavailable'}. Cached observations are not a live feed.</p><p>{risk?.data_state??(riskKey&&!riskState?'Loading cached risk':'Risk unavailable')} {risk&&<>· {risk.risk.status} · {risk.risk.reason||risk.risk.horizon}</>}</p>
+ <h3>Accepted cached observations · {symbol}</h3><p className="panel-note">Price-cache receipt: {receipt||'Unavailable'}. Cached observations are not a live feed.</p><p>{risk?.data_state??(riskKey&&!riskState?'Loading cached risk':'Risk unavailable')} {risk&&<>· {risk.risk.status} · {risk.risk.reason||risk.risk.horizon}</>}</p>
  {riskState?.error&&<p role="alert">{riskState.error}</p>}
  {risk?.risk.status==='DESCRIPTIVE_RETURNED_INTERVAL'&&<><p>{risk.risk.observations} returns · 95% confidence convention · {risk.risk.units}</p><dl><dt>Historical loss VaR · approximate summary</dt><dd>{exact(risk.risk.historical_var)}</dd><dt>Historical expected shortfall · approximate summary</dt><dd>{exact(risk.risk.historical_expected_shortfall)}</dd><dt>Gaussian loss VaR(approximate)</dt><dd>{researchNumber(risk.risk.normal_parametric_var,'return')}</dd></dl>{risk.risk.limitations?.map(v=><p key={v} className="panel-note">{v}</p>)}<details><summary>Risk source hashes and method</summary><pre>{JSON.stringify(risk,null,2)}</pre></details></>}
- <h3>Diagnostic fits to the authored returns below</h3><p>Uses the editable authored-return input in this workspace. These are not {symbol} observations. Full-sample fitting makes historical probabilities unsuitable as causal trading signals.</p><button disabled={busy} onClick={()=>void fit()}>Fit diagnostic models</button>
+ <h3>Diagnostic fits to the authored returns below</h3><p>Uses the editable authored-return input in this workspace. These are not {symbol} observations. Full-sample fitting makes historical probabilities unsuitable as causal trading signals.</p><button disabled={busy} onClick={()=>void fitModels()}>Fit diagnostic models</button>
+ {fit.busy&&<p role="status">Fitting diagnostic models…</p>}{fit.error&&<p role="alert">{fit.error}</p>}
  {models&&<div className="atlas-financial-grid" data-testid="model-diagnostics"><article><h3>Two-state Gaussian HMM</h3><p>{models.hmm.status} · iterations {models.hmm.iterations??'unavailable'} · converged {String(models.hmm.converged??false)}</p><p>Log likelihood {researchNumber(models.hmm.log_likelihood,'likelihood')}</p><p>{models.hmm.warning}</p></article><article><h3>Bounded-grid GARCH</h3><p>{models.garch.status} · next conditional variance {researchNumber(models.garch.next_variance,'variance')}</p><p>{models.garch.convergence}</p><p>{models.garch.warning}</p></article><article><h3>Kalman local-level filter</h3><p>{models.kalman.method}</p></article><details><summary>Exact configuration and fit diagnostics</summary><pre>{JSON.stringify(models,null,2)}</pre></details></div>}
  <MissingObservationFilter training={returns}/>
- <details><summary>Chronological held-out likelihood evaluation</summary><p>Fits training only. Validation and test update filtering/variance state,never fitted parameters. Supplied index order is not independently verified point-in-time data.</p><label><input type="checkbox" checked={walkForward} onChange={e=>setWalkForward(e.target.checked)}/> Bounded expanding-window walk-forward(max4 folds)</label>{walkForward&&<p className="panel-note">Fixed walk-forward policy:20 initial training,5 validation,5 test observations. Manual split controls are inactive.</p>}<div className="inline-controls"><label>Training end(exclusive index)<input aria-label="Training split index" disabled={walkForward} value={trainEnd} maxLength={3} onChange={e=>setTrainEnd(e.target.value)}/></label><label>Validation end(exclusive index)<input aria-label="Validation split index" disabled={walkForward} value={validationEnd} maxLength={3} onChange={e=>setValidationEnd(e.target.value)}/></label><button disabled={busy} onClick={()=>{setBusy(true);setError('');void request<Record<string,unknown>>('/stocks/evaluation',walkForward?{returns:returns.split(',').map(v=>v.trim()),walk_forward:true}:{returns:returns.split(',').map(v=>v.trim()),train_end:Number(trainEnd),validation_end:Number(validationEnd)}).then(data=>{if(data.schema!=='gig.evaluation.v1')throw Error('Invalid evaluation contract');setEvaluation({key:evaluationKey,data})}).catch(e=>setError(e.message)).finally(()=>setBusy(false))}}>Evaluate chronological holdouts</button></div>{evaluationResult&&<div data-testid="evaluation-result"><p>{String(evaluationResult.status)} · no predictive significance claimed</p><EvaluationScores value={evaluationResult}/></div>}</details>
- <details><summary>Constrained conditional GARCH search</summary><p>Authored returns only. Deterministic continuous coefficient search,with fixed sample mean and initial variance. Grid boundary retained;no global MLE,parameter confidence or predictive claim.</p><button disabled={busy} onClick={()=>{setBusy(true);setError('');void request<Record<string,unknown>>('/stocks/garch-optimization',{returns:returns.split(',').map(v=>v.trim())}).then(value=>setOptimized({input:returns,value})).catch(e=>setError(e.message)).finally(()=>setBusy(false))}}>Optimize conditional GARCH likelihood</button>{optimized?.input===returns&&<div data-testid="garch-optimized"><p>{String(optimized.value.status)} · converged {String(optimized.value.converged??false)}</p><p>Conditional log likelihood: {researchNumber(optimized.value.log_likelihood,'likelihood')}</p><details><summary>Search diagnostics and training receipt</summary><pre>{JSON.stringify(optimized.value,null,2)}</pre></details></div>}</details>
- <details><summary>Authored single-asset stress scenarios</summary><p>No actual holdings are inferred. Linear P&amp;L only;currency follows your scenario price.</p><form className="inline-controls" onSubmit={e=>{e.preventDefault();setError('');void request('/stocks/scenarios',{quantity,price:scenarioPrice,shocks:shocks.split(',').map(v=>v.trim())}).then(value=>setBoundScenario({key:scenarioKey,value})).catch(e=>setError(e.message))}}><label>Scenario quantity<input value={quantity} maxLength={25} onChange={e=>setQuantity(e.target.value)}/></label><label>Scenario price<input value={scenarioPrice} maxLength={25} onChange={e=>setScenarioPrice(e.target.value)}/></label><label>Fractional price shocks<input value={shocks} maxLength={300} onChange={e=>setShocks(e.target.value)}/></label><button>Calculate linear scenarios</button></form>{scenario!==null&&<pre>{JSON.stringify(scenario,null,2)}</pre>}</details>
+ <details><summary>Chronological held-out likelihood evaluation</summary>
+  <p>Fits training only. Validation and test update filtering and variance state. Supplied index order is not independently verified point-in-time data.</p>
+  <label><input type="checkbox" checked={walkForward} onChange={e=>setWalkForward(e.target.checked)}/> Expanding-window walk-forward, up to four folds</label>
+  {walkForward&&<p className="panel-note">20 initial training, 5 validation and 5 test observations.</p>}
+  <div className="inline-controls">
+   <label>Training split index (exclusive)<input aria-label="Training split index" disabled={walkForward} value={trainEnd} maxLength={3} inputMode="numeric" onChange={e=>setTrainEnd(e.target.value)}/></label>
+   <label>Validation split index (exclusive)<input aria-label="Validation split index" disabled={walkForward} value={validationEnd} maxLength={3} inputMode="numeric" onChange={e=>setValidationEnd(e.target.value)}/></label>
+   <button disabled={busy} onClick={()=>void evaluate()}>Evaluate chronological holdouts</button>
+  </div>
+  {evaluation.busy&&<p role="status">Evaluating chronological holdouts…</p>}{evaluation.error&&<p role="alert">{evaluation.error}</p>}
+  {evaluationResult&&<div data-testid="evaluation-result"><p>{String(evaluationResult.status)}</p><EvaluationScores value={evaluationResult}/></div>}
+ </details>
+ <details><summary>Constrained conditional GARCH search</summary>
+  <p>Deterministic search on authored returns with fixed sample mean and initial variance.</p>
+  <button disabled={busy} onClick={()=>void optimize()}>Optimize conditional GARCH likelihood</button>
+  {optimization.busy&&<p role="status">Searching the bounded parameter space…</p>}{optimization.error&&<p role="alert">{optimization.error}</p>}
+  {optimized&&<div data-testid="garch-optimized"><p>{String(optimized.status)} · converged {String(optimized.converged??false)}</p>
+   <p>Conditional log likelihood {researchNumber(optimized.log_likelihood,'likelihood')}</p>
+   <details><summary>Search diagnostics and training receipt</summary><pre>{JSON.stringify(optimized,null,2)}</pre></details>
+  </div>}
+ </details>
+ <details><summary>Authored single-asset stress scenarios</summary>
+  <form className="inline-controls" onSubmit={e=>{e.preventDefault();void calculateStress()}}>
+   <label>Scenario quantity<input value={quantity} maxLength={25} onChange={e=>setQuantity(e.target.value)}/></label>
+   <label>Scenario price<input value={scenarioPrice} maxLength={25} onChange={e=>setScenarioPrice(e.target.value)}/></label>
+   <label>Fractional price shocks<input value={shocks} maxLength={300} onChange={e=>setShocks(e.target.value)}/></label>
+   <button disabled={stress.busy}>Calculate linear scenarios</button>
+  </form>
+  {stress.busy&&<p role="status">Calculating linear scenarios…</p>}{stress.error&&<p role="alert">{stress.error}</p>}
+  {scenario&&<>
+   <p>Exposure {researchFraction(scenario.exposure)} · {scenario.currency}</p>
+   <table><caption>Linear profit and loss using your assumptions</caption>
+    <thead><tr><th scope="col">Fractional price shock</th><th scope="col">Profit or loss</th></tr></thead>
+    <tbody>{scenario.cases.map((row,i)=><tr key={i}><th scope="row">{researchFraction(row.shock,'return')}</th><td>{researchFraction(row.linear_pnl)}</td></tr>)}</tbody>
+   </table>
+   {scenario.limitations.map(value=><p className="panel-note" key={value}>{value}</p>)}
+   <details><summary>Exact scenario output</summary><pre>{JSON.stringify(scenario,null,2)}</pre></details>
+  </>}
+ </details>
  </div></section>;
 }
 
