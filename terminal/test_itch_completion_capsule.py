@@ -40,6 +40,26 @@ class CompletionCapsule(unittest.TestCase):
    self.assertEqual((after.status(),after.canonical()),(before.status(),before.canonical()))
    with self.assertRaisesRegex(ValueError,'capsule_digest'):
     ItchRecovery.migrate_completion_capsule(migrated,admission,target)
+ def test_partial_migration_preserves_pending_frame_gate(self):
+  prefix=self.source[:-1]
+  for kind,source in (
+      ('binary_file',prefix),('single_gzip',gzip.compress(prefix,mtime=0)),
+      ('gzip_members',gzip.compress(prefix[:17],mtime=0)+gzip.compress(prefix[17:],mtime=0))):
+   spec=dataclasses.replace(self.source_a,source_sha256=fixtures.digest(source),container=kind)
+   raw,admission=ItchRecovery.create_partial_source_capsule(self.image,self.admission,source,spec)
+   target='c'*64
+   migrated,new=ItchRecovery.migrate_partial_source_capsule(raw,admission,target)
+   before,old_tail=ItchRecovery.restore_partial_source_capsule(raw,admission)
+   after,tail=ItchRecovery.restore_partial_source_capsule(migrated,new)
+   self.assertEqual(new.source,spec)
+   self.assertEqual(new.checkpoint.implementation_sha256,target)
+   self.assertEqual((after.canonical(),tail),(before.canonical(),old_tail))
+   first=tail.next_frame
+   frame=self.source[first:]
+   wrong=bytes([frame[2]^1])+frame[3:]
+   with self.assertRaisesRegex(gig.EngineError,'partial_tail_identity'):
+    after.process(wrong,frame_offset=first,ordinal=tail.next_ordinal)
+   self.assertTrue(after.process(frame[2:],frame_offset=first,ordinal=tail.next_ordinal)['committed'])
  def test_corruption_rejects_before_trusting_internal_data(self):
   raw,a=self.create()
   for offset in(0,7,8,16,24,len(raw)-1):

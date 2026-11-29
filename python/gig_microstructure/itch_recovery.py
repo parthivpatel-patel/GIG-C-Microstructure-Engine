@@ -374,18 +374,23 @@ class ItchRecovery:
                                                 resource_budget_bytes=resource_budget_bytes)
         expected=(original.canonical(),original.describe(),original.status())
         del original
-        # Native restoration has verified the v1 framing, lengths and both digests.
-        end=24+int.from_bytes(payload[8:16],'little')
-        checkpoint,source=payload[24:end],payload[end:]
-        initial,target=cls.migrate(checkpoint,admission.checkpoint,target_implementation_sha256,
-                                   resource_budget_bytes=resource_budget_bytes)
-        migrated,new_admission=cls.create_completion_capsule(
-            initial,target,source,admission.source,resource_budget_bytes=resource_budget_bytes)
+        migrated,new_admission=cls._rebind_capsule(
+            payload,admission,target_implementation_sha256,resource_budget_bytes,partial=False)
         rebound=cls.restore_completion_capsule(migrated,new_admission,
                                                resource_budget_bytes=resource_budget_bytes)
         if (rebound.canonical(),rebound.describe(),rebound.status())!=expected:
             raise ValueError('itch_migration_completed_state_changed')
         return migrated,new_admission
+
+    @classmethod
+    def _rebind_capsule(cls,payload,admission,target_implementation_sha256,resource_budget_bytes,*,partial):
+        # The caller first restores the original in native code, which verifies
+        # the v1 framing, lengths, both digests and source continuation.
+        end=24+int.from_bytes(payload[8:16],'little')
+        initial,target=cls.migrate(payload[24:end],admission.checkpoint,target_implementation_sha256,
+                                   resource_budget_bytes=resource_budget_bytes)
+        return cls._create_capsule(initial,target,payload[end:],admission.source,
+                                   resource_budget_bytes,partial=partial)
 
     @classmethod
     def restore_partial_source_capsule(cls,payload,admission,*,resource_budget_bytes=128*1024*1024):
@@ -401,6 +406,22 @@ class ItchRecovery:
         else:
             tail=ItchPartialGzipTail(source.source_sha256,int(receipt['decompressed_offset']),*common,receipt['decompressed_sha256'])
         return result,tail
+
+    @classmethod
+    def migrate_partial_source_capsule(cls,payload,admission,target_implementation_sha256,*,
+                                       resource_budget_bytes=128*1024*1024):
+        """Rebind a pending-frame capsule and preserve its exact continuation fence."""
+        original,tail=cls.restore_partial_source_capsule(payload,admission,
+                                                        resource_budget_bytes=resource_budget_bytes)
+        expected=(original.canonical(),original.describe(),original.status(),tail)
+        del original
+        migrated,new_admission=cls._rebind_capsule(
+            payload,admission,target_implementation_sha256,resource_budget_bytes,partial=True)
+        rebound,rebound_tail=cls.restore_partial_source_capsule(migrated,new_admission,
+                                                               resource_budget_bytes=resource_budget_bytes)
+        if (rebound.canonical(),rebound.describe(),rebound.status(),rebound_tail)!=expected:
+            raise ValueError('itch_migration_partial_state_changed')
+        return migrated,new_admission
 
     @classmethod
     def persist_partial_source_capsule_file(cls,path,payload,admission,*,resource_budget_bytes=128*1024*1024):
