@@ -57,24 +57,29 @@ function admit(raw:unknown,position:number,fixture:string):Flow{
 
 export function NativeQuoteFlow({position,fixture}:{position:number;fixture:string}){
   const [report,setReport]=useState<Flow|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const revision=useRef(0);
-  useEffect(()=>{revision.current++;setReport(null);setBusy(false);setError('');return()=>{revision.current++}},[fixture]);
+  const pending=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    setReport(null);setBusy(false);setError('');
+    return()=>{pending.current?.abort();pending.current=null};
+  },[fixture]);
   async function capture(){
-    const current=++revision.current;
+    pending.current?.abort();
+    const current=new AbortController();
+    pending.current=current;
     setBusy(true);setError('');
     try{
-      const candidate=admit(await request('/research/native-quote-flow',{position,source_references:true,quote_coverage:true}),position,fixture);
-      if(current===revision.current)setReport(candidate);
+      const candidate=admit(await request('/research/native-quote-flow',{position,source_references:true,quote_coverage:true},10000,current.signal),position,fixture);
+      if(pending.current===current)setReport(candidate);
     }catch{
-      if(current===revision.current)setError('Native quote flow is unavailable for this replay position.');
+      if(pending.current===current)setError('Native quote flow is unavailable for this replay position.');
     }finally{
-      if(current===revision.current)setBusy(false);
+      if(pending.current===current){pending.current=null;setBusy(false)}
     }
   }
   return <section aria-label="Native authored quote flow" aria-busy={busy}>
     <button type="button" onClick={()=>void capture()} disabled={busy||position<2}>Calculate native quote flow</button>
     {error&&<p role="alert">{error}</p>}
-    {report&&<>
+    {report&&report.fixture_sha256===fixture&&report.position<=position&&<>
       <p>Authored replay position {report.position} · {Number(report.window_ns)/1000000} ms logical window. Quotes only.</p>
       <dl>{(Object.keys(labels) as (keyof typeof labels)[]).map(key=>{
         const value=report.metrics[key].value;
