@@ -568,15 +568,20 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
     async with FixedEndpoint(
             'wss://ws.kraken.com/v2', max_size=LARGE_BOOK_PAYLOAD if book_profile == BOOK_LARGE_DEPTH_PROFILE else MAX_PAYLOAD, max_queue=4,
             open_timeout=10, close_timeout=3, ping_interval=20, ping_timeout=10) as ws:
+        async def send(message):
+            if stop.is_set():return False
+            if require_scope is not None:require_scope()
+            await asyncio.wait_for(ws.send(json.dumps(message)),timeout=1)
+            if require_scope is not None:require_scope()
+            return not stop.is_set()
+
         loop=asyncio.get_running_loop()
         counter=1_000_000_000
         reserved={0}
         for request in requests:
             reply=request.get('req_id')
             if reply is not None:reserved.update((reply,reply+1))
-            if require_scope is not None:require_scope()
-            if stop.is_set():return
-            await ws.send(json.dumps(request))
+            if not await send(request):return
         probe_at=loop.time()+20
         pending=None
         while not stop.is_set():
@@ -588,7 +593,7 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
                 while counter in reserved:counter+=1
                 if counter>2**31-1:raise ProviderError('application_ping_request_budget')
                 sent=time.monotonic_ns()
-                await asyncio.wait_for(ws.send(json.dumps({'method':'ping','req_id':counter})),timeout=1)
+                if not await send({'method':'ping','req_id':counter}):return
                 pending=(counter,sent,now+5)
                 counter+=1
             if book_close_commands is not None and not book_close_commands.empty():
@@ -602,10 +607,11 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
                     trade={'method':'unsubscribe','req_id':trade_request_id+1,
                            'params':{'channel':'trade','symbol':[symbol]}}
                     if command!=(expected,trade):raise ProviderError('transport_joint_unsubscription_scope')
-                    for item in command:await asyncio.wait_for(ws.send(json.dumps(item)),timeout=1)
+                    for item in command:
+                        if not await send(item):return
                 else:
                     if command!=expected:raise ProviderError('transport_book_unsubscription_scope')
-                    await asyncio.wait_for(ws.send(json.dumps(command)),timeout=1)
+                    if not await send(command):return
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=1)
             except asyncio.TimeoutError:
