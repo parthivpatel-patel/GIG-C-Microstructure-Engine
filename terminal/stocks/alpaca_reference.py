@@ -104,6 +104,7 @@ class AssetReference:
                 async with asyncio.timeout(25):
                     batches, receipts = [], []
                     parent=w._catalog
+                    previous=w.catalog
                     for status in ('active','inactive'):
                         await asyncio.sleep(max(0, 1.01-(w.clock()-w.last_request)))
                         url = ASSETS + '?asset_class=us_equity&status=' + status
@@ -111,13 +112,14 @@ class AssetReference:
                         batches.append((status,data))
                         receipts.append({'url':url,'sha256':digest})
                     catalog = await asyncio.to_thread(parse,batches,w.origin)
-                    if w._catalog is not parent:raise ValueError('listing_catalog_superseded')
+                    if w._catalog is not parent or w.catalog is not previous:
+                        raise ValueError('listing_catalog_superseded')
                     catalog.source['sources'] = receipts
                     # Do not relabel retained observations after provider symbol reuse.
                     protected = set(w.cache) | {key[0] for key in w.market_history_cache}
                     for symbol in protected:
-                        previous = parent.rows.get(symbol,{})
-                        if previous.get('asset_id') is not None and (symbol not in catalog.rows or catalog.rows[symbol]['asset_id'] != previous['asset_id']):
+                        retained = previous.rows.get(symbol,{})
+                        if retained.get('asset_id') is not None and (symbol not in catalog.rows or catalog.rows[symbol]['asset_id'] != retained['asset_id']):
                             raise ValueError('alpaca_cached_asset_identity_changed')
                     if grant is None:w.catalog=catalog
                     else:w.install_observed_catalog(catalog,'alpaca',grant)
