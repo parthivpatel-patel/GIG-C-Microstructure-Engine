@@ -14,7 +14,8 @@ type Report={schema:string;source:{source_sha256:string;session_date:string|null
  full_l3_complete:false;native_replay_eligible:false;input_complete:boolean;session_complete:boolean;
  error:null|{field:string;offset:string};recent_records:Row[];
  container?:{profile:string;container_sha256:string;container_bytes:string;decoded_sha256:string;
-             decoded_bytes:string;member_trailer_verified:true;members?:string}};
+             decoded_bytes:string;member_trailer_verified:true;members?:string;
+             verified_member_boundaries?:{compressed_end:string;decompressed_end:string}[]}};
 
 function admit(raw:unknown):Report{
  const r=raw as Report;
@@ -41,6 +42,17 @@ function admit(raw:unknown):Report{
      (c.profile==='SINGLE_GZIP_MEMBER_V1'?c.members!==undefined:
       c.profile!=='GZIP_MEMBERS_V1'||uint(c.members)<1n||uint(c.members)>16n))
    throw Error('Invalid ITCH compression receipt');
+  const boundaries=c.verified_member_boundaries;
+  if(boundaries!==undefined){
+   if(!Array.isArray(boundaries)||BigInt(boundaries.length)!==uint(c.members??'1'))throw Error('Invalid ITCH member count');
+   let compressed=0n,decoded=0n;
+   for(const end of boundaries){
+    const nextCompressed=uint(end?.compressed_end),nextDecoded=uint(end?.decompressed_end);
+    if(nextCompressed<=compressed||nextDecoded<decoded)throw Error('Invalid ITCH member boundary');
+    compressed=nextCompressed;decoded=nextDecoded;
+   }
+   if(compressed!==uint(c.container_bytes)||decoded!==bytes)throw Error('Invalid ITCH member totals');
+  }
  }
  let previous=start-1n;
  for(const [i,row] of r.recent_records.entries()){
@@ -84,6 +96,11 @@ export function ObservedItchContext(){
    <p role="status">{result.accepted_records} accepted of {result.framed_records} framed · {result.consumed_bytes} of {result.capture_bytes} bytes consumed</p>
    <p>Capture date {result.source.session_date??'unavailable'} · source <code>{result.source.source_sha256}</code></p>
    {result.container&&<p>Gzip container · {result.container.members??'1'} verified member(s) · <code>{result.container.container_sha256}</code></p>}
+   {result.container?.verified_member_boundaries&&<details><summary>Verified gzip member boundaries</summary>
+    <ol>{result.container.verified_member_boundaries.map(end=><li key={end.compressed_end}>
+     Compressed bytes through trailer {end.compressed_end} · decoded bytes {end.decompressed_end}
+    </li>)}</ol>
+   </details>}
    {result.error&&<p>Stopped at frame offset {result.error.offset} · {result.error.field}</p>}
    <div className="atlas-table-scroll" role="region" tabIndex={0} aria-label="Recent ITCH records"><table>
     <caption>Recent parsed records in capture order</caption><thead><tr><th scope="col">Ordinal</th><th scope="col">Offset</th>

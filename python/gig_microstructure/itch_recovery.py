@@ -70,16 +70,22 @@ def inspect_observed_gzip_source(source,admission,*,container_sha256,container='
         raise ValueError('itch_observed_container_digest_required')
     if container not in ('single_gzip','gzip_members'):raise ValueError('itch_observed_container')
     multiple=container=='gzip_members'
-    decode=getattr(_native,'decode_observed_itch_gzip_members' if multiple else 'decode_observed_itch_gzip',None)
-    if decode is None:raise ValueError('itch_source_sdk_streaming_disabled')
-    decoded_receipt=_checked(decode(source,container_sha256))
-    decoded,count=decoded_receipt if multiple else (decoded_receipt,'1')
+    boundaries=None
+    indexed=getattr(_native,'decode_observed_itch_gzip_boundaries',None)
+    if indexed is not None:
+        decoded,count,boundaries=_checked(indexed(source,container_sha256,multiple))
+    else:
+        decode=getattr(_native,'decode_observed_itch_gzip_members' if multiple else 'decode_observed_itch_gzip',None)
+        if decode is None:raise ValueError('itch_source_sdk_streaming_disabled')
+        decoded_receipt=_checked(decode(source,container_sha256))
+        decoded,count=decoded_receipt if multiple else (decoded_receipt,'1')
     result=inspect_observed_binary_source(decoded,admission)
     result['container']={'profile':'GZIP_MEMBERS_V1' if multiple else 'SINGLE_GZIP_MEMBER_V1',
                          'container_sha256':container_sha256,'container_bytes':str(len(source)),
                          'decoded_sha256':admission.source_sha256,'decoded_bytes':str(len(decoded)),
                          'member_trailer_verified':True}
     if multiple:result['container']['members']=count
+    if boundaries is not None:result['container']['verified_member_boundaries']=boundaries
     return result
 
 

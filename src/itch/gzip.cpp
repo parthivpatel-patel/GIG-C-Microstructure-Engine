@@ -169,7 +169,7 @@ Result<GzipContainerReceipt> visit_gzip_container(
         const auto end=reader.data->finish();
         if(!end.complete||!end.member_verified)
             return R::failure(ErrorCode::malformed,"gzip.container_truncated");
-        ++totals.members;
+        totals.boundaries[totals.members++]={totals.compressed_bytes,totals.decompressed_bytes};
     }
     return R::success(totals);
 }

@@ -129,13 +129,13 @@ py::dict inspect_observed_binary(py::handle payload,py::handle metadata) {
  return out;
 }
 #ifdef GIG_PYTHON_ITCH_SOURCE_RECOVERY
-py::tuple decode_observed_gzip(py::handle payload,py::handle expected,bool concatenate){
+py::tuple decode_observed_gzip(py::handle payload,py::handle expected,bool concatenate,bool retain_boundaries=false){
  constexpr std::size_t maximum=32U*1024U*1024U;
  const auto raw=blob(payload,maximum);
  const auto trusted=digest(expected);
  TrackedResource memory(std::pmr::get_default_resource(),64U*1024U*1024U);
  std::pmr::vector<std::byte> decoded(&memory);
- std::size_t members=0;
+ itch::GzipContainerReceipt receipt;
  {
   py::gil_scoped_release release;
   if(raw.empty()||itch::sha256(raw)!=trusted)bad(ErrorCode::identity_mismatch,"itch.observed_gzip_digest");
@@ -159,10 +159,19 @@ py::tuple decode_observed_gzip(py::handle payload,py::handle expected,bool conca
    if(field=="gzip.container_trailing_data")bad(end.error.code,"itch.observed_gzip_trailing_data");
    bad(end.error.code,field);
   }
-  members=end.data->members;
+  receipt=*end.data;
   if(decoded.empty())bad(ErrorCode::malformed,"itch.observed_gzip_empty");
  }
- return py::make_tuple(py::bytes(reinterpret_cast<const char*>(decoded.data()),decoded.size()),write(members));
+ auto bytes=py::bytes(reinterpret_cast<const char*>(decoded.data()),decoded.size());
+ if(!retain_boundaries)return py::make_tuple(std::move(bytes),write(receipt.members));
+ py::list boundaries;
+ for(std::size_t i=0;i<receipt.members;++i){
+  py::dict member;
+  member["compressed_end"]=write(receipt.boundaries[i].compressed_end);
+  member["decompressed_end"]=write(receipt.boundaries[i].decompressed_end);
+  boundaries.append(std::move(member));
+ }
+ return py::make_tuple(std::move(bytes),write(receipt.members),std::move(boundaries));
 }
 itch::SyntheticReconstructor bound_source_owner(std::span<const std::byte> checkpoint,
     const itch::DurableAdmission& admission,std::span<const std::byte> source,
@@ -401,6 +410,9 @@ void bind_itch_recovery(py::module_&m){
  });});
  m.def("decode_observed_itch_gzip_members",[](py::handle bytes,py::handle expected){return api([&](){
   return decode_observed_gzip(bytes,expected,true);
+ });});
+ m.def("decode_observed_itch_gzip_boundaries",[](py::handle bytes,py::handle expected,bool concatenate){return api([&](){
+  return decode_observed_gzip(bytes,expected,concatenate,true);
  });});
  const auto bind_partial=[&m]<class Tail>(const char* name,itch::RecoveryContainer container){
   m.def(name,[container](py::handle bytes,py::handle artifact,py::handle contract,

@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <memory>
 #include <memory_resource>
 #include <span>
@@ -70,9 +71,13 @@ public:
 };
 
 inline constexpr std::size_t max_gzip_container_members=16;
+struct GzipMemberBoundary {
+    std::uint64_t compressed_end{},decompressed_end{};
+};
 struct GzipContainerReceipt {
     std::uint64_t compressed_bytes{},decompressed_bytes{};
     std::size_t members{};
+    std::array<GzipMemberBoundary,max_gzip_container_members> boundaries{};
 };
 using GzipOutputVisitor=Error(*)(void*,std::span<const std::byte>) noexcept;
 // The visitor receives provisional bytes. Publish derived state only after
