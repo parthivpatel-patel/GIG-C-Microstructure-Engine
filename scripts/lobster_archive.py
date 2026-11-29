@@ -2,6 +2,7 @@
 """Permission-gated bounded archive inspection/extraction; no network or row analysis."""
 import hashlib
 import json
+import os
 from pathlib import Path,PurePosixPath
 import shutil
 import stat
@@ -61,10 +62,24 @@ def inspect(path,manifest,expected_sha256,output=None):
                         if writer:writer.close()
                     if count_bytes!=info.file_size:raise ValueError('member size')
                     members.append(dict(filename=info.filename,bytes=count_bytes,sha256=h.hexdigest(),crc_verified=True))
+            if manifest['origin']=='observed':
+                pair={}
+                for role,field in (('messages','message_sha256'),('reference','reference_sha256')):
+                    matches=[member for member in members if member['sha256']==manifest[field]
+                             and PurePosixPath(member['filename']).suffix.casefold()=='.csv']
+                    if len(matches)!=1:
+                        raise ValueError('observed archive requires one pinned CSV per role')
+                    pair[role]=matches[0]['filename']
+                if pair['messages']==pair['reference']:
+                    raise ValueError('observed archive roles require distinct members')
             if staging:
                 if Path(output).exists():raise ValueError('output appeared during extraction')
                 staging.rename(output);staging=None
-            return dict(status='INTEGRITY_VERIFIED',origin=manifest['origin'],archive_sha256=archive_hash.hexdigest(),archive_bytes=compressed,uncompressed_bytes=total,members=members,extracted=output is not None)
+            result=dict(status='INTEGRITY_VERIFIED',origin=manifest['origin'],archive_sha256=archive_hash.hexdigest(),archive_bytes=compressed,uncompressed_bytes=total,members=members,extracted=output is not None)
+            if manifest['origin']=='observed':
+                result['validation_pair']=pair
+                result['permission_basis']='operator-supplied attestation'
+            return result
     except zipfile.BadZipFile:
         raise ValueError('ZIP structure/CRC refusal') from None
     finally:
@@ -77,11 +92,15 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('manifest');p.add_argument('archive');p.add_argument('--sha256',required=True);p.add_argument('--extract-to');p.add_argument('--report');a=p.parse_args()
     try:
         m=load_manifest(a.manifest)
-        if m['origin']=='observed' and a.report and Path(a.report).resolve().is_relative_to(ROOT):raise ValueError('private report must remain outside Git')
+        if m['origin']=='observed' and m['permission']['cloud_processing_approved']:
+            if not a.report or Path(a.report).resolve().is_relative_to(ROOT):
+                raise ValueError('observed inspection requires a private report outside Git')
         result=inspect(a.archive,m,a.sha256,a.extract_to)
-        if a.report:
-            with Path(a.report).open('xb') as f:f.write((json.dumps(result,sort_keys=True,indent=2)+'\n').encode())
-        print(json.dumps(result,sort_keys=True));return 2 if result['status']=='BLOCKED_PERMISSION' else 0
+        if a.report and result['status']!='BLOCKED_PERMISSION':
+            fd=os.open(a.report,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,'wb') as f:f.write((json.dumps(result,sort_keys=True,indent=2)+'\n').encode())
+        public={'status':result['status']} if m['origin']=='observed' else result
+        print(json.dumps(public,sort_keys=True));return 2 if result['status']=='BLOCKED_PERMISSION' else 0
     except (ValueError,OSError,KeyError,TypeError,RecursionError) as e:p.exit(2,'archive refused: '+str(e)+'\n')
 
 if __name__=='__main__':raise SystemExit(main())

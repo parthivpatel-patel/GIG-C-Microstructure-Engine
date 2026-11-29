@@ -78,4 +78,22 @@ class Workflow(unittest.TestCase):
         with zipfile.ZipFile(p,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('expansion','0'*100000)
         with self.assertRaises(ValueError):lobster_archive.inspect(p,manifest(b'',b''),hashlib.sha256(p.read_bytes()).hexdigest())
 
+    def test_observed_archive_binds_the_private_validation_pair(self):
+        archive=self.root/'fixture.zip'
+        messages,reference=b'authored messages',b'authored reference'
+        with zipfile.ZipFile(archive,'w') as z:
+            z.writestr('messages.csv',messages)
+            z.writestr('reference.csv',reference)
+        digest=hashlib.sha256(archive.read_bytes()).hexdigest()
+        m=manifest(messages,reference)
+        m['origin']='observed'
+        m['permission']['cloud_processing_approved']=True
+        result=lobster_archive.inspect(archive,m,digest)
+        self.assertEqual(result['validation_pair'],{'messages':'messages.csv','reference':'reference.csv'})
+        m['reference_sha256']='0'*64
+        output=self.root/'rejected'
+        with self.assertRaisesRegex(ValueError,'one pinned CSV'):
+            lobster_archive.inspect(archive,m,digest,output)
+        self.assertFalse(output.exists())
+
 if __name__=='__main__':unittest.main()
