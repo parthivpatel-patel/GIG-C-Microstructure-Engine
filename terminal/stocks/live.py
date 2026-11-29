@@ -237,6 +237,25 @@ class LiveIEX:
     def _socket_scope_current(self,keys):
         return self._socket_permission==(self.permission_reference(),keys)
 
+    def _require_current_transport(self,keys,reference):
+        try:current=self.require()
+        except ValueError:raise ProtocolError('provider_permission_changed')from None
+        if current!=keys or self.permission_reference()!=reference:
+            raise ProtocolError('provider_permission_changed')
+
+    async def _send_control(self,socket,message,keys,reference,generation):
+        import msgpack
+        def admit():
+            self._require_current_transport(keys,reference)
+            if self.stop_event.is_set() or socket is not self.socket or generation!=self.generation:
+                raise ProtocolError('stale_transport_control')
+            if self.connector is None and not self._socket_scope_current(keys):
+                raise ProtocolError('provider_permission_changed')
+        admit()
+        async with asyncio.timeout(3):
+            await socket.send(msgpack.packb(message))
+        admit()
+
     def process(self,raw,*,socket_owner=None):
         if self.connector is None and (socket_owner is None or self._observation_grant is None):
             raise ProtocolError('observed_transport_token_required')
@@ -463,7 +482,7 @@ class LiveIEX:
     async def start(self,symbols,channels=None):
         async with self.command_lock:return await self._start(symbols,channels)
     async def _start(self,symbols,channels=None):
-        keys=self.require()
+        keys=self.require();reference=self.permission_reference()
         if type(symbols) is not list or not 1<=len(symbols)<=self.symbol_limit() or len(set(symbols))!=len(symbols):raise ValueError('live_symbol_budget')
         for s in symbols:self.workspace.market_identity(s)
         channels=('quotes','trades') if channels is None else channels
@@ -476,11 +495,11 @@ class LiveIEX:
         if self.task and not self.task.done() and self.symbols==selected and tuple(sorted(self.channels))==chosen:return
         if self.task and not self.task.done() and self.phase=='SUBSCRIBED' and self.socket:
             if self.pending:raise ValueError('subscription_update_pending')
-            import msgpack
             self.pending={'symbols':selected,'channels':chosen,'step':'UNSUBSCRIBE_SENT','started':self.clock()};self.state='UPDATING'
             try:
                 self.persist_control()
-                await asyncio.wait_for(self.socket.send(msgpack.packb({'action':'unsubscribe',**{c:list(self.symbols) for c in self.channels}})),3.)
+                await self._send_control(self.socket,{'action':'unsubscribe',**{c:list(self.symbols) for c in self.channels}},
+                                         keys,reference,self.generation)
             except Exception:
                 await self._close();self.state='FAILED';self.reason='subscription_send_failed';raise ValueError('subscription_send_failed') from None
             return
@@ -508,7 +527,6 @@ class LiveIEX:
         try:self.persist_control()
         except (ValueError,OSError):self.state='FAILED';self.reason='recovery_checkpoint_rejected';raise ValueError('recovery_checkpoint_rejected') from None
     async def run(self):
-        import msgpack
         from websockets.asyncio.client import connect
         class FixedEndpoint(connect):
             def process_redirect(self,error):return error
@@ -523,15 +541,19 @@ class LiveIEX:
                     self._bind_observation_scope(keys)
                     if self.pending:self.symbols,self.channels=self.pending['symbols'],self.pending['channels'];self.pending=None
                     if self.generation>=2**53-2:raise ProtocolError('generation_exhausted')
-                    self.generation+=1;self.phase='CONNECTED_PENDING';self.latest={};self.state='CONNECTING';self.last_data=None
+                    self.generation+=1;generation=self.generation
+                    self.phase='CONNECTED_PENDING';self.latest={};self.state='CONNECTING';self.last_data=None
                     self.persist_control()
+                    self._require_current_transport(keys,reference)
                     async with connector(ENDPOINT,additional_headers={'Content-Type':'application/msgpack'},open_timeout=10,close_timeout=3,ping_interval=20,ping_timeout=10,max_size=32768,max_queue=4) as ws:
+                        self._require_current_transport(keys,reference)
+                        if self.stop_event.is_set() or generation!=self.generation:raise ProtocolError('stale_transport_control')
                         self.socket=ws;self._socket_permission=(reference,dict(keys));self.connection_count+=1
                         subscribed_at=None
                         while not self.stop_event.is_set():
                             try:raw=await asyncio.wait_for(ws.recv(),15 if self.phase!='SUBSCRIBED' or self.pending else 30)
                             except asyncio.TimeoutError:
-                                if self.require()!=keys or self.permission_reference()!=reference:raise ProtocolError('provider_permission_changed')
+                                self._require_current_transport(keys,reference)
                                 if self.phase=='SUBSCRIBED' and not self.pending:
                                     # Silence is not proof of transport failure or market closure.
                                     # WebSocket ping/pong still enforces transport liveness.
@@ -539,17 +561,22 @@ class LiveIEX:
                                     if subscribed_at is not None and self.clock()-subscribed_at>=self.stable_seconds:self.failures=0
                                     continue
                                 raise
-                            if self.require()!=keys or self.permission_reference()!=reference:raise ProtocolError('provider_permission_changed')
+                            self._require_current_transport(keys,reference)
                             if self.pending and self.clock()-self.pending['started']>15:raise TimeoutError('subscription_ack_timeout')
                             accepted=self.process(raw,socket_owner=ws)
                             if accepted and subscribed_at is not None and self.clock()-subscribed_at>=self.stable_seconds:self.failures=0
                             if self.pending and self.pending['step']=='SUBSCRIBE_READY':
-                                await asyncio.wait_for(ws.send(msgpack.packb({'action':'subscribe',**{c:list(self.pending['symbols']) for c in self.pending['channels']}})),3.)
+                                message={'action':'subscribe',**{c:list(self.pending['symbols']) for c in self.pending['channels']}}
+                                await self._send_control(ws,message,keys,reference,generation)
                                 self.pending['step']='SUBSCRIBE_SENT';self.state='UPDATING'
                             elif self.phase=='AUTH_PENDING':
-                                await asyncio.wait_for(ws.send(msgpack.packb({'action':'auth','key':keys['APCA-API-KEY-ID'],'secret':keys['APCA-API-SECRET-KEY']})),3.);self.phase='AUTH_SENT'
+                                message={'action':'auth','key':keys['APCA-API-KEY-ID'],'secret':keys['APCA-API-SECRET-KEY']}
+                                await self._send_control(ws,message,keys,reference,generation)
+                                self.phase='AUTH_SENT'
                             elif self.phase=='SUBSCRIBE_PENDING':
-                                await asyncio.wait_for(ws.send(msgpack.packb({'action':'subscribe',**{c:list(self.symbols) for c in self.channels}})),3.);self.phase='SUBSCRIBE_SENT'
+                                message={'action':'subscribe',**{c:list(self.symbols) for c in self.channels}}
+                                await self._send_control(ws,message,keys,reference,generation)
+                                self.phase='SUBSCRIBE_SENT'
                             elif self.phase=='SUBSCRIBED':
                                 if subscribed_at is None:subscribed_at=self.clock()
                                 self.state='UPDATING' if self.pending else 'SUBSCRIBED';self.reason=None
