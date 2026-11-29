@@ -21,6 +21,25 @@ class CompletionCapsule(unittest.TestCase):
    self.assertEqual(capsule[:8],b'GIGSCAP1');self.assertEqual(int.from_bytes(capsule[8:16],'little'),len(self.image));self.assertEqual(capsule[24:24+len(self.image)],self.image);self.assertEqual(admission.capsule_sha256,fixtures.digest(capsule));self.assertTrue(owner.status()['finished']);self.assertTrue(owner.status()['input_complete']);self.assertTrue(owner.status()['session_incomplete']);self.assertEqual(owner.status()['source_records'],'10');self.assertEqual(owner.book(0)['snapshot']['data']['book']['bids'][0]['quantity'],'7');self.assertEqual(owner.original_admission,self.admission);self.assertEqual(owner.source_admission,admission.source)
  def test_capsule_is_deterministic_and_original_owner_unchanged(self):
   prior=ItchRecovery.restore(self.image,self.admission);before=(prior.checkpoint(),prior.canonical());capsule,a=self.create();again,b=self.create();self.assertEqual((capsule,a),(again,b));left=ItchRecovery.restore_completion_capsule(capsule,a);right=ItchRecovery.restore_completion_capsule(capsule,a);self.assertEqual(left.canonical(),right.canonical());self.assertEqual((prior.checkpoint(),prior.canonical()),before);self.assertEqual(a.checkpoint.artifact_sha256,fixtures.digest(self.image))
+ def test_explicit_migration_retains_exact_source_and_finished_state(self):
+  complete=self.source+b'\0\0'
+  members=gzip.compress(complete[:17],mtime=0)+gzip.compress(complete[17:],mtime=0)
+  multi_spec=dataclasses.replace(self.source_a,source_sha256=fixtures.digest(members),container='gzip_members')
+  multi=ItchRecovery.create_completion_capsule(self.image,self.admission,members,multi_spec)
+  for raw,admission in (self.create(),self.create(compressed=True),multi):
+   target='e'*64
+   migrated,new=ItchRecovery.migrate_completion_capsule(raw,admission,target)
+   self.assertEqual(new.source,admission.source)
+   self.assertEqual(new.checkpoint.implementation_sha256,target)
+   self.assertNotEqual(new.capsule_sha256,admission.capsule_sha256)
+   for capsule in (raw,migrated):
+    start=24+int.from_bytes(capsule[8:16],'little')
+    self.assertEqual(fixtures.digest(capsule[start:]),admission.source.source_sha256)
+   before=ItchRecovery.restore_completion_capsule(raw,admission)
+   after=ItchRecovery.restore_completion_capsule(migrated,new)
+   self.assertEqual((after.status(),after.canonical()),(before.status(),before.canonical()))
+   with self.assertRaisesRegex(ValueError,'capsule_digest'):
+    ItchRecovery.migrate_completion_capsule(migrated,admission,target)
  def test_corruption_rejects_before_trusting_internal_data(self):
   raw,a=self.create()
   for offset in(0,7,8,16,24,len(raw)-1):

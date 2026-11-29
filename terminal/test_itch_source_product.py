@@ -53,9 +53,9 @@ class SourceProduct(unittest.TestCase):
  def test_optional_sdk_build_fails_explicitly_without_fallback(self):
   with patch('gig_microstructure.itch_recovery._native',types.SimpleNamespace()):
    with self.assertRaisesRegex(ValueError,'sdk_streaming_disabled'):self.resume()
- def test_product_v2_preserves_source_evidence_paused_native_restore_and_selection(self):
+ def test_product_v4_preserves_source_evidence_paused_native_restore_and_selection(self):
   old=self.bundle();new=continue_source(old,digest(old),self.source,self.source_a);v=json.loads(new)
-  self.assertEqual(v['version'],2);self.assertEqual(v['source_history'][0]['source_sha256'],digest(self.source));self.assertEqual(v['source_history'][0]['from_source_records'],9);self.assertEqual(v['source_history'][0]['to_source_records'],10)
+  self.assertEqual(v['version'],4);self.assertEqual(v['source_history'][0]['source_sha256'],digest(self.source));self.assertEqual(v['source_history'][0]['from_source_records'],9);self.assertEqual(v['source_history'][0]['to_source_records'],10)
   self.assertEqual(continue_source(new,digest(new),self.source,self.source_a),new)
   s=NativeSession.restore_checkpoint(new,digest(new),implementation_identity());self.assertFalse(s.playing);self.assertEqual(s.position,10);self.assertEqual(s.state()['book']['bids'][0]['quantity'],'7');self.assertEqual(s.state()['provenance']['source_recovery_history'],[{k:str(value)if type(value)is int else value for k,value in row.items()}for row in v['source_history']]);self.assertEqual(s.checkpoint(implementation_identity()),new)
   s.control('speed',4);self.assertFalse(s.playing);s.control('book',1);self.assertEqual(s.state()['instrument'],'TWO')
@@ -75,10 +75,18 @@ class SourceProduct(unittest.TestCase):
   bad=copy.deepcopy(v);bad['source_history']*=5;raw=encoded(bad)
   with self.assertRaisesRegex(ValueError,'history_budget'):ItchProduct.restore(raw,digest(raw))
   bad=copy.deepcopy(v);bad['version']=3;raw=encoded(bad)
-  with self.assertRaisesRegex(ValueError,'schema'):ItchProduct.restore(raw,digest(raw))
- def test_explicit_code_migration_preserves_v2_source_lineage(self):
-  old=self.bundle();new=continue_source(old,digest(old),self.source,self.source_a);v=json.loads(new);v['native_binary_sha256']='0'*64;trusted_old=encoded(v)
-  converted=migrate(trusted_old,digest(trusted_old));new_v=json.loads(converted);self.assertEqual(new_v['source_history'],v['source_history']);self.assertEqual(new_v['version'],2);self.assertEqual(ItchProduct.restore(converted,digest(converted)).position,10)
+  with self.assertRaisesRegex(ValueError,'source_history'):ItchProduct.restore(raw,digest(raw))
+ def test_explicit_code_migration_preserves_legacy_v2_and_current_v4_source_lineage(self):
+  old=self.bundle();new=continue_source(old,digest(old),self.source,self.source_a)
+  for version in (2,4):
+   v=json.loads(new);v['native_binary_sha256']='0'*64;v['version']=version
+   if version==2:
+    for field in ('source_profile','decoded_bytes','decoded_sha256'):
+     del v['source_history'][0][field]
+   trusted_old=encoded(v)
+   converted=migrate(trusted_old,digest(trusted_old));new_v=json.loads(converted)
+   self.assertEqual(new_v['source_history'],v['source_history']);self.assertEqual(new_v['version'],version)
+   self.assertEqual(ItchProduct.restore(converted,digest(converted)).position,10)
  def test_private_cli_continue_and_separate_process_restore_never_launch_app(self):
   with tempfile.TemporaryDirectory()as directory:
    root=Path(directory);old=self.bundle();save_new(root/'bundle',old,digest(old));source=root/'source';source.write_bytes(self.source);source.chmod(0o600);target=root/'next'

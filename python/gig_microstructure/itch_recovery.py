@@ -367,6 +367,27 @@ class ItchRecovery:
         return result
 
     @classmethod
+    def migrate_completion_capsule(cls,payload,admission,target_implementation_sha256,*,
+                                   resource_budget_bytes=128*1024*1024):
+        """Rebind the embedded checkpoint while retaining the original source and finished state."""
+        original=cls.restore_completion_capsule(payload,admission,
+                                                resource_budget_bytes=resource_budget_bytes)
+        expected=(original.canonical(),original.describe(),original.status())
+        del original
+        # Native restoration has verified the v1 framing, lengths and both digests.
+        end=24+int.from_bytes(payload[8:16],'little')
+        checkpoint,source=payload[24:end],payload[end:]
+        initial,target=cls.migrate(checkpoint,admission.checkpoint,target_implementation_sha256,
+                                   resource_budget_bytes=resource_budget_bytes)
+        migrated,new_admission=cls.create_completion_capsule(
+            initial,target,source,admission.source,resource_budget_bytes=resource_budget_bytes)
+        rebound=cls.restore_completion_capsule(migrated,new_admission,
+                                               resource_budget_bytes=resource_budget_bytes)
+        if (rebound.canonical(),rebound.describe(),rebound.status())!=expected:
+            raise ValueError('itch_migration_completed_state_changed')
+        return migrated,new_admission
+
+    @classmethod
     def restore_partial_source_capsule(cls,payload,admission,*,resource_budget_bytes=128*1024*1024):
         """Restore an active owner that admits only a matching completion of its pending frame."""
         native,receipt=cls._restore_capsule(payload,admission,resource_budget_bytes,partial=True)
@@ -450,16 +471,16 @@ class ItchRecovery:
         return _execution_receipts(self._owner,index,limit,before_record)
 
     @classmethod
-    def migrate(cls,payload,admission,target_implementation_sha256):
+    def migrate(cls,payload,admission,target_implementation_sha256,*,resource_budget_bytes=128*1024*1024):
         # Explicitly validate old state with the current native implementation,
         # re-encode unchanged configuration/capture/generation under the target
         # code identity,then validate again. No unknown schema conversion or claim
         # of historical algorithm equivalence. The source payload stays unchanged.
         target=replace(admission,implementation_sha256=target_implementation_sha256);target.validate()
-        source=cls.restore(payload,admission)
+        source=cls.restore(payload,admission,resource_budget_bytes=resource_budget_bytes)
         raw=_checked(source._owner.rebind(target_implementation_sha256))
         target=replace(target,artifact_sha256=hashlib.sha256(raw).hexdigest())
-        restored=cls.restore(raw,target)
+        restored=cls.restore(raw,target,resource_budget_bytes=resource_budget_bytes)
         if restored.canonical()!=source.canonical()or restored.describe()!=source.describe()or restored.status()['source_records']!=source.status()['source_records']:
             raise ValueError('itch_migration_state_changed')
         return raw,target
