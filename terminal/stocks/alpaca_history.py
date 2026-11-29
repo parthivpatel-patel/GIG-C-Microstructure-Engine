@@ -25,6 +25,8 @@ def failure_code(error):
         'upstream_rate_limit_one_request_per_second': 'historical_rate_limited',
         'market_history_interval': 'historical_interval_rejected',
         'market_history_page_budget': 'historical_interval_rejected',
+        'historical_source_configuration_changed': 'historical_source_configuration_changed',
+        'market_source_permission_changed': 'historical_source_configuration_changed',
     }
     if code in known:
         return known[code]
@@ -84,16 +86,41 @@ async def transaction(workspace):
 async def acquire(workspace, symbol, kind, start, end, timeframe='1Day', max_pages=4):
     # Legacy v1 remains readable for authored fixtures;real history must pass
     # the same independent cloud/display/feed scope as the v2 interface.
+    observed = workspace.fetcher is None
+
     def specific_permission():
-        if workspace.fetcher is None:
+        if observed:
             from .historical_v2 import HistoricalPermission
-            HistoricalPermission.configured(workspace.environment).require('iex')
-    specific_permission()
+            permission = HistoricalPermission.configured(workspace.environment)
+            permission.require('iex')
+            return permission
+        return None
+
+    permission = specific_permission()
     key = query_key(workspace,symbol,kind,start,end,timeframe,max_pages)
     headers = workspace.permission('alpaca')
-    cached = workspace.market_history_cache.get(key)
-    if cached and 0 <= workspace.clock()-cached[0] < 60:
+    grant = workspace._market_grant('alpaca',headers) if observed else None
+    source_scope = (permission,grant)
+
+    def require_current():
+        if not observed:
+            return
+        if (workspace.fetcher is not None or specific_permission()!=permission
+                or not workspace._current_market_grant('alpaca',grant)):
+            raise ValueError('historical_source_configuration_changed')
+
+    def cached_result():
+        cached = workspace.market_history_cache.get(key)
+        if cached is None or not 0 <= workspace.clock()-cached[0] < 60:
+            return None
+        retained_scope = (source_scope,) if observed else ()
+        if cached[2:] != retained_scope:
+            return None
         return {**copy.deepcopy(cached[1]), 'cache_status':'ACCEPTED_REFERENCE_REUSED'}
+
+    cached = cached_result()
+    if cached is not None:
+        return cached
     lower = start+'T00:00:00Z'
     upper = str(datetime.date.fromisoformat(end)+datetime.timedelta(days=1))+'T00:00:00Z'
     lo, hi = int(timestamp_ns(lower)), int(timestamp_ns(upper))
@@ -107,21 +134,28 @@ async def acquire(workspace, symbol, kind, start, end, timeframe='1Day', max_pag
     duplicates = 0
     has_more = False
     async with transaction(workspace):
-        headers = workspace.permission('alpaca')
+        require_current()
+        if not observed:
+            headers = workspace.permission('alpaca')
         instrument = workspace.market_identity(symbol)
         # A prior queued request may have published this exact interval.
-        cached = workspace.market_history_cache.get(key)
-        if cached and 0 <= workspace.clock()-cached[0] < 60:
-            return {**copy.deepcopy(cached[1]), 'cache_status':'ACCEPTED_REFERENCE_REUSED'}
+        cached = cached_result()
+        if cached is not None:
+            return cached
         for page in range(max_pages):
             await asyncio.sleep(max(0,1.01-(workspace.clock()-workspace.last_request)))
-            specific_permission()
+            require_current()
             params = {'symbols':symbol,'start':lower,'end':inclusive_end,'feed':'iex','limit':64,'sort':'asc'}
             if kind == 'bars':
                 params.update(timeframe=timeframe,adjustment='raw')
             if token:
                 params['page_token'] = token
-            payload, digest = await workspace.fetch('alpaca', DATA+kind+'?'+urlencode(params), headers)
+            url = DATA+kind+'?'+urlencode(params)
+            if observed:
+                payload, digest = await workspace.fetch('alpaca',url,headers,market_grant=grant)
+            else:
+                payload, digest = await workspace.fetch('alpaca',url,headers)
+            require_current()
             group = payload.get(kind)
             if type(group) is not dict or set(group)-{symbol} or type(group.get(symbol,[])) is not list or len(group.get(symbol,[])) > 64:
                 raise ValueError('market_history_identity_or_page_budget')
@@ -167,7 +201,9 @@ async def acquire(workspace, symbol, kind, start, end, timeframe='1Day', max_pag
             'retention':'At most16 bounded queries in process memory;no disk storage enabled',
             'limitations':['No authoritative holiday/halt/session completeness','Quotes/trades are unreconciled source observations,not a corrected tape','Current provider symbol mapping does not prove historical security identity','Provider timestamps preserved;no clock-latency qualification']}
         accepted = workspace.clock()
-        workspace.market_history_cache[key] = (accepted,copy.deepcopy(result))
+        require_current()
+        entry = (accepted,copy.deepcopy(result))
+        workspace.market_history_cache[key] = (*entry,source_scope) if observed else entry
         workspace.market_history_cache.move_to_end(key)
         while len(workspace.market_history_cache) > 16:
             workspace.market_history_cache.popitem(last=False)
