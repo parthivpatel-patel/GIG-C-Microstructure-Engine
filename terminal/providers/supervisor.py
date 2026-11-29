@@ -49,6 +49,7 @@ class FeedSupervisor:
         self.subscribed_depth=10
         self.session_profile=None;self.coordinator=None;self.capture_token=None
         self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
+        self.exchange_status_receipt=None
         self._book_close_commands=None
         self._book_close_ack=None
         self._close_pending_channels=set()
@@ -229,6 +230,7 @@ class FeedSupervisor:
             self.state, self.reason = 'ERROR', error.code
             raise
         self.session_profile=profile;self.coordinator=None;self.capture_token=None;self.coordinated_receipt=None;self.joint_sources={}
+        self.exchange_status_receipt=None
         if profile is not None:self.capture=None
         self.reconnects=self.messages=self.failures=self.consecutive_failures=0
         self._new_book();self.stop_event=asyncio.Event()
@@ -286,6 +288,15 @@ class FeedSupervisor:
                             joint=self.coordinator.view(now)
                             observed=receipt['source_receipt']
                             kind=observed['kind']
+                            if kind=='status':
+                                from copy import deepcopy
+                                self.exchange_status_receipt={
+                                    **{key:receipt[key] for key in ('capture','local_generation','connection_id','source_sha256','sha256','origin')},
+                                    'schema':'gig.kraken.exchange_status_receipt.v1','received_at_ns':unix,
+                                    'system':observed['system'],
+                                    'upcoming_maintenance':deepcopy(observed.get('upcoming_maintenance')),
+                                    'emergency':deepcopy(observed.get('emergency')),
+                                }
                             if self._book_close_ack is not None:
                                 if kind=='acknowledgment' and observed.get('method')=='unsubscribe':
                                     self._close_pending_channels.discard(observed.get('channel'))
@@ -394,13 +405,14 @@ class FeedSupervisor:
     def view(self):
         now=self.clock()
         trusted=self.state in ('LIVE_VERIFIED','TESTED_WITH_FIXTURES')
-        if trusted and self.observed_transport:
+        if (trusted or self.exchange_status_receipt is not None) and self.observed_transport:
             try:self._require_active_permission()
             except ProviderError:
                 trusted=False
                 self.state,self.reason='ERROR','provider_permission_changed'
                 self.received_at_ns=self.exchange_ns=None
                 self.joint_sources={}
+                self.exchange_status_receipt=None
                 if self.coordinator:self.coordinator.disconnected()
                 if self.task and not self.task.done():self.task.cancel()
         joint=None
@@ -435,6 +447,13 @@ class FeedSupervisor:
             from copy import deepcopy
             research=deepcopy(self.research_cache)
         age=None if not self.adapter or self.adapter.last_book_receive_ns is None else str(max(0,now-self.adapter.last_book_receive_ns))
+        exchange_status=None
+        if self.exchange_status_receipt is not None:
+            from copy import deepcopy
+            exchange_status=deepcopy(self.exchange_status_receipt)
+            token=self.capture_token
+            exchange_status['current_connection']=(token is not None and token.capture==exchange_status['capture']
+                and str(token.generation)==exchange_status['local_generation'])
         return {'origin':origin,'instrument':self.symbol,'source_instrument':self.symbol if self.provider=='kraken' else self.symbol.replace('/','-'),'provider':self.provider,'venue':'Kraken' if self.provider=='kraken' else 'Coinbase Exchange',
             'feed_type':'L2_AGGREGATE','price_scale':str(self.price_scale),'quantity_scale':str(self.quantity_scale),
             'subscribed_depth':self.subscribed_depth if self.provider=='kraken' else None,
@@ -448,6 +467,7 @@ class FeedSupervisor:
                 'reconnections':self.reconnects,'messages':self.messages,'failures':self.failures,'consecutive_failures':self.consecutive_failures,'retry_budget':self.retry_budget,'retry_reset_after_stable_seconds':30,'retired_worker_pending':bool(self.retired and not self.retired.done()),
                 **({'book_unsubscription':self.last_book_unsubscription} if self.last_book_unsubscription else {}),
                 **({'trade_unsubscription':self.last_trade_unsubscription} if self.last_trade_unsubscription else {}),
+                **({'exchange_status_receipt':exchange_status} if exchange_status else {}),
                 'depth':self.depth,'native_depth_counts':{s:len(native[s]) if native else 0 for s in ('bids','asks')},'last_kind':self.kind,'pending_receive':self.pending,
                 'snapshots':self.adapter.snapshots if self.adapter else 0,
                 'updates':self.adapter.updates if self.adapter else 0,

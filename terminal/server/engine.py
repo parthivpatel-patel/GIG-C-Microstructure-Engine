@@ -353,6 +353,9 @@ class NativeSession:
             result['diagnostics']['native_status']={'recorded_native_prefix_cache':True,'prefixes':len(self.recorded_session.frames),'encoded_bytes':self.recorded_session.cache_bytes}
         if live and self.live_feed is not None:
             view=self.live_feed.view()
+            exchange_status=view['feed'].get('exchange_status_receipt')
+            if exchange_status and exchange_status['origin']!='LIVE_OBSERVED':
+                view['feed'].pop('exchange_status_receipt')
             # Fixture-injected transports cannot be displayed as live observations.
             if view['origin']=='HISTORICAL_SYNTHETIC':
                 view['origin']='UNAVAILABLE';view['book']={'bids':[],'asks':[]}
