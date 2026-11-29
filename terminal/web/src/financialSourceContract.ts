@@ -30,9 +30,13 @@ type AccountingNetwork={kind:string;role:string;arcrole:string;arcs:(Arc&{checks
 type Audit={namespace_import_locations?:Record<string,string>;embedded_profile:string|null;schema:string;status:string;profile:string;parsed_sha256:string;dts_sha256:string;source_sha256:string;source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;provider_requested:false;independent_source_authentication:false;documents:{uri:string;sha256:string}[];sha256:string};
 type Accounting={schema:string;instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;form_family:string;collection_sha256:string;status:string;reason:string|null;source_filing:SourceFiling|null;admitted_parsed_sha256:string|null;original_parsed_sha256:string|null;dts_sha256:string|null;lineage:Lineage|null;accounting_report:null|{schema:string;profile:string;source_filing:SourceFiling;parsed_sha256:string;dts_sha256:string;source_audit:Audit|InlineReceipt;excluded_source_content?:{source_uri:string;source_sha256:string;kind:string;count:number}[];complete_definition_scope:true;networks:AccountingNetwork[];gaap_aliases_inferred:false;facts_inferred:false;provider_requested:false;selected_reported_value:null;sha256:string};statements:Record<string,Section>;complete_statements:false;complete_history:false;policy:string;read_only:true;provider_requested:false;sha256:string};
 type InlineSegment={document_uri:string;document_sha256:string;node_ordinal:number;id:string|null};
+export type InlineFootnote={id:string;language:string;title:string|null;text:string;role:string;segments:InlineSegment[]};
+type InlineFootnotes={schema:string;arcrole:string;link_role:string;notes:InlineFootnote[];
+ relationships:{source_fact_id:string;footnote_id:string;order:string|null;source:InlineSegment}[];sha256:string};
+type InlineFootnoteSummary={sha256:string;notes:number;relationships:number};
 type LinkbaseRef={href:string;role:string|null;source_ordinal:number};
 type InlineLinkbaseRef=LinkbaseRef&{uri:string;document_uri:string;document_sha256:string};
-type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{linkbase_references?:InlineLinkbaseRef[];schema:string;sha256:string;profile:string;transformation_profile?:string;
+type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{footnotes?:InlineFootnotes;linkbase_references?:InlineLinkbaseRef[];schema:string;sha256:string;profile:string;transformation_profile?:string;
  documents:{uri:string;source:SourceFiling&{permission_reference_sha256:string|null}}[];
  facts:(InlineTraceValue&{expanded_concept:string;segments:InlineSegment[]})[]};source:SourceFiling;origin:string;contexts:Record<string,Context>;units:Record<string,Unit>;facts:SourceFact[];unsupported_nodes:unknown[];canonical_sha256:string;[key:string]:unknown};
 type Declaration={type:string|null;period_type:string|null;balance:string|null;abstract:boolean;nillable:boolean;substitution_group:string|null};
@@ -40,7 +44,7 @@ type Graph={inline_linkbase_references?:InlineLinkbaseRef[];instance_uri?:string
 type Confidence={basis:'SUPPLIED_ORIGINAL_AUDIT_RECEIPT';independent_issuer_authentication:false;browser_original_xml_validation:false};
 type Header={instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;collection_sha256:string;status:string;reason:string|null;source_confidence:Confidence;read_only:true;provider_requested:false;sha256:string};
 export type SourceAccountingPacket=Header&{schema:'gig.backend.company_source_accounting.v1';accounting:Accounting;source:Parsed|null;dts:Graph|null};
-export type InlineReceipt={namespace_import_locations?:Record<string,string>;schema:string;profile:string;status:string;origin:string;parsed_sha256:string;dts_sha256:string;document_set_sha256:string;transformation_profile:string|null;embedded_profile:string|null;acquisition_manifest_sha256:string|null;supplied_document_order:string[];parsed_document_order:string[];inline_documents:{uri:string;source_sha256:string;received_at:string|null;accepted_at:string|null;permission_reference_sha256:string|null}[];source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;taxonomy_documents:{uri:string;sha256:string}[];provider_requested:false;independent_source_authentication:false;limitations:string[];sha256:string};
+export type InlineReceipt={footnotes?:InlineFootnoteSummary;namespace_import_locations?:Record<string,string>;schema:string;profile:string;status:string;origin:string;parsed_sha256:string;dts_sha256:string;document_set_sha256:string;transformation_profile:string|null;embedded_profile:string|null;acquisition_manifest_sha256:string|null;supplied_document_order:string[];parsed_document_order:string[];inline_documents:{uri:string;source_sha256:string;received_at:string|null;accepted_at:string|null;permission_reference_sha256:string|null}[];source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;taxonomy_documents:{uri:string;sha256:string}[];provider_requested:false;independent_source_authentication:false;limitations:string[];sha256:string};
 export type InlineAuditPacket=Header&{schema:'gig.backend.company_inline_source_audit.v1';form_family:string;lineage:Lineage|null;admitted_parsed_sha256:string|null;parsed_sha256:string|null;dts_sha256:string|null;receipt:InlineReceipt|null};
 function bad():never{throw Error('Invalid original-source financial intelligence export')}
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
@@ -163,6 +167,59 @@ async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonica
  for(const f of s.facts){if(!hash(f.source_fact_id)||seen.has(f.source_fact_id)||!qname(f.concept)||!s.contexts[f.context_ref]||s.contexts[f.context_ref].semantic_sha256!==f.context_sha256||f.unit_ref!==null&&s.units[f.unit_ref]?.semantic_sha256!==f.unit_sha256)bad();seen.add(f.source_fact_id);const core={...f};delete(core as Partial<SourceFact>).source_fact_id;if(!inline&&core.admission==='CONFLICTED_EXACT_VALUES')core.admission='ADMITTED_PROFILE';await identity({[inline?'document_set_sha256':'source_sha256']:s.source.source_sha256,fact:core,sha256:f.source_fact_id})}
 }
 
+const noteId=/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+function admitInlineFootnoteSummary(summary:InlineFootnoteSummary|undefined){
+ if(summary!==undefined&&(!summary||Object.keys(summary).sort().join(',')!=='notes,relationships,sha256'||
+    !hash(summary.sha256)||!Number.isInteger(summary.notes)||summary.notes<1||summary.notes>64||
+    !Number.isInteger(summary.relationships)||summary.relationships<summary.notes||summary.relationships>256))bad();
+}
+async function verifyInlineFootnotes(source:Parsed,audit:InlineReceipt,documents:Map<string,string>,
+ sourceNodes:Set<string>,sourceIds:Set<string>){
+ const footnotes=source.document_set?.footnotes;
+ admitInlineFootnoteSummary(audit.footnotes);
+ if(footnotes===undefined){if(audit.footnotes!==undefined)bad();return}
+ if(!footnotes||footnotes.schema!=='gig.sec.inline_text_footnotes.v1'||
+    footnotes.arcrole!=='http://www.xbrl.org/2003/arcrole/fact-footnote'||
+    footnotes.link_role!=='http://www.xbrl.org/2003/role/link'||
+    !Array.isArray(footnotes.notes)||!footnotes.notes.length||footnotes.notes.length>64||
+    !Array.isArray(footnotes.relationships)||!footnotes.relationships.length||footnotes.relationships.length>256)bad();
+ await identity(footnotes);
+ equal(audit.footnotes,{sha256:footnotes.sha256,notes:footnotes.notes.length,relationships:footnotes.relationships.length});
+ const exists=(part:InlineSegment)=>part&&hash(part.document_sha256)&&
+  documents.get(part.document_uri)===part.document_sha256&&Number.isInteger(part.node_ordinal)&&
+  part.node_ordinal>=0&&part.node_ordinal<30000;
+ const notes=new Set<string>();
+ for(const note of footnotes.notes){
+  if(!note||typeof note.id!=='string'||!noteId.test(note.id)||notes.has(note.id)||
+     typeof note.language!=='string'||!/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}$/.test(note.language)||
+     note.title!==null&&(typeof note.title!=='string'||[...note.title].length>512)||
+     typeof note.text!=='string'||!/\S/u.test(note.text)||[...note.text].length>16384||
+     note.role!=='http://www.xbrl.org/2003/role/footnote'||
+     !Array.isArray(note.segments)||!note.segments.length||note.segments.length>33||
+     note.segments[0]?.id!==note.id)bad();
+  notes.add(note.id);
+  for(const part of note.segments){
+   if(!exists(part)||typeof part.id!=='string'||!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(part.id)||sourceIds.has(part.id))bad();
+   const key=canonical([part.document_uri,part.node_ordinal]);
+   if(sourceNodes.has(key))bad();
+   sourceIds.add(part.id);sourceNodes.add(key);
+  }
+ }
+ const facts=new Map(source.facts.map((fact,i)=>[fact.source_fact_id,source.document_set?.facts[i].segments[0].id]));
+ const linked=new Set<string>(),pairs=new Set<string>();
+ for(const relationship of footnotes.relationships){
+  if(!relationship||!hash(relationship.source_fact_id)||!noteId.test(facts.get(relationship.source_fact_id)??'')||
+     !notes.has(relationship.footnote_id)||!exists(relationship.source)||relationship.source.id!==null||
+     sourceNodes.has(canonical([relationship.source.document_uri,relationship.source.node_ordinal]))||
+     relationship.order!==null&&(typeof relationship.order!=='string'||
+      !/^[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})$/.test(relationship.order)))bad();
+  const key=canonical([relationship.source_fact_id,relationship.footnote_id]);
+  if(pairs.has(key))bad();
+  pairs.add(key);linked.add(relationship.footnote_id);
+ }
+ if(linked.size!==notes.size)bad();
+}
+
 async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutoff:bigint){
  const set=s.document_set;
  if(!set||set.schema!=='gig.sec.xbrl.document_set.v1'||set.profile!=='DEFAULT_TARGET_IX11_SET_V1'||
@@ -203,6 +260,8 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
   if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE){
    if((f.nil||trace.kind==='nonFraction')&&trace.segments.length!==1||
       inlineTraceValue(trace,f.nil,f.unit_ref!==null)!==f.lexical_value)bad();
+  }
+  if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE||set.footnotes!==undefined){
    for(const [j,part]of trace.segments.entries()){
     if(!part||(j>0&&part.id===null)||part.id!==null&&(!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(part.id)||sourceIds.has(part.id)))bad();
     const key=canonical([part.document_uri,part.node_ordinal]);
@@ -216,6 +275,7 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
     !Number.isSafeInteger(part.node_ordinal)||part.node_ordinal<0||part.node_ordinal>=30000||
     (part.id!==null&&typeof part.id!=='string'))bad();
  }
+ await verifyInlineFootnotes(s,audit,documents,sourceNodes,sourceIds);
 }
 
 export async function verifySourceAccounting(raw:unknown,symbol:string,cik:string|null):Promise<SourceAccountingPacket>{
@@ -374,7 +434,7 @@ function checkCalculation(c:Calculation,rows:AccountingRow[],s:Parsed,g:Graph,ro
 export async function verifyInlineAudit(raw:unknown,symbol:string,cik:string|null):Promise<InlineAuditPacket>{
  await header(raw,symbol,cik);const p=raw as InlineAuditPacket;if(p.schema!=='gig.backend.company_inline_source_audit.v1'||!['10-K','10-Q'].includes(p.form_family))bad();if(!p.receipt){if(p.status!=='UNAVAILABLE'||p.parsed_sha256!==null||p.dts_sha256!==null||p.admitted_parsed_sha256!==null)bad();if(p.lineage)await lineage(p.lineage,p,null,null);return p}
  const r=p.receipt;if(p.status!=='AVAILABLE'||p.reason!==null||r.schema!=='gig.sec.xbrl.inline_dts_source_audit.v1'||r.profile!=='ORIGINAL_INLINE_SET_DTS_SOURCE_AUDIT_V1'||r.status!=='VERIFIED_ORIGINAL_SOURCE_RECONSTRUCTION'||r.provider_requested!==false||r.independent_source_authentication!==false||r.parsed_sha256!==p.parsed_sha256||r.dts_sha256!==p.dts_sha256||!hash(r.document_set_sha256)||!hash(r.parsed_sha256)||!hash(r.dts_sha256)||!Array.isArray(r.inline_documents)||!r.inline_documents.length||r.inline_documents.length>8||!Array.isArray(r.taxonomy_documents)||!r.taxonomy_documents.length||r.taxonomy_documents.length>16||!Array.isArray(r.source_fact_ids)||r.source_fact_ids.length>4096||new Set(r.source_fact_ids).size!==r.source_fact_ids.length||r.source_fact_ids.some(v=>!hash(v))||!Array.isArray(r.limitations)||r.limitations.length>32||r.limitations.some(v=>typeof v!=='string'))bad();await identity(r);
- if(!p.lineage?.sources.length)bad();const source=p.lineage.sources[0].source;await lineage(p.lineage,p,source,p.admitted_parsed_sha256);if(source.source_sha256!==r.document_set_sha256||source.form.replace(/\/A$/,'')!==p.form_family)bad();const uris=r.inline_documents.map(d=>d.uri);if(new Set(uris).size!==uris.length||uris.some(u=>typeof u!=='string'||!/^https:\/\//.test(u)||u.length>512))bad();equal(uris,[...uris].sort());equal(r.parsed_document_order,uris);equal([...r.supplied_document_order].sort(),uris);if(new Set(r.supplied_document_order).size!==uris.length)bad();
+ if(!p.lineage?.sources.length)bad();admitInlineFootnoteSummary(r.footnotes);const source=p.lineage.sources[0].source;await lineage(p.lineage,p,source,p.admitted_parsed_sha256);if(source.source_sha256!==r.document_set_sha256||source.form.replace(/\/A$/,'')!==p.form_family)bad();const uris=r.inline_documents.map(d=>d.uri);if(new Set(uris).size!==uris.length||uris.some(u=>typeof u!=='string'||!/^https:\/\//.test(u)||u.length>512))bad();equal(uris,[...uris].sort());equal(r.parsed_document_order,uris);equal([...r.supplied_document_order].sort(),uris);if(new Set(r.supplied_document_order).size!==uris.length)bad();
  for(const d of r.inline_documents){if((d.accepted_at===null?source.accepted_at!==null:source.accepted_at===null||acceptanceNanoseconds(d.accepted_at)!==acceptanceNanoseconds(source.accepted_at))||!hash(d.source_sha256)||d.permission_reference_sha256!==null&&!hash(d.permission_reference_sha256)||d.accepted_at!==null&&acceptanceNanoseconds(d.accepted_at)>BigInt(p.cutoff_ns))bad();if(d.received_at!==null)acceptanceNanoseconds(d.received_at)}
  if(![null,'REGISTRY_2015_NUMERIC_V2',SCALAR_TRANSFORMATION_PROFILE].includes(r.transformation_profile))bad();if(![null,'SCHEMA_APPINFO_LINKBASE_V1'].includes(r.embedded_profile))bad();if(r.acquisition_manifest_sha256!==null&&!hash(r.acquisition_manifest_sha256))bad();const taxonomyUris=new Set<string>();for(const d of r.taxonomy_documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||taxonomyUris.has(d.uri)||uris.includes(d.uri))bad();taxonomyUris.add(d.uri)}importLocations(r.namespace_import_locations,taxonomyUris);for(const mapping of[r.source_context_sha256s,r.source_unit_sha256s])if(!mapping||Object.keys(mapping).length>512||Object.values(mapping).some(v=>!hash(v)))bad();return p;
 }

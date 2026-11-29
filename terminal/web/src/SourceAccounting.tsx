@@ -210,6 +210,15 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
   {audit&&'inline_documents'in audit&&<details><summary>Original inline filing documents</summary>
    {audit.inline_documents.map(doc=><p key={doc.uri}>{doc.uri} · <code>{doc.source_sha256}</code></p>)}
   </details>}
+  {packet.source?.document_set?.footnotes&&<details><summary>Original inline filing footnotes</summary>
+   <ul>{packet.source.document_set.footnotes.notes.map(note=><li key={note.id}>
+    <p lang={note.language}>{note.title&&<strong>{note.title} · </strong>}{note.text}</p>
+    <details><summary>Referenced original facts and document segments</summary>
+     {packet.source!.document_set!.footnotes!.relationships.filter(arc=>arc.footnote_id===note.id).map(arc=><p key={arc.source_fact_id}>
+      Fact <code>{arc.source_fact_id}</code> · relationship {arc.source.document_uri} · node {arc.source.node_ordinal}</p>)}
+     {note.segments.map(segment=><p key={segment.document_uri+':'+segment.node_ordinal}>{segment.document_uri} · node {segment.node_ordinal} · <code>{segment.document_sha256}</code></p>)}
+    </details></li>)}</ul>
+  </details>}
   {a.accounting_report?.excluded_source_content&&<details><summary>Other taxonomy relationships</summary>
    <ul>{a.accounting_report.excluded_source_content.map(entry=><li key={JSON.stringify([entry.source_uri,entry.kind])}>{entry.count} {entry.kind} · {entry.source_uri} · <code>{entry.source_sha256}</code></li>)}</ul>
   </details>}

@@ -164,6 +164,64 @@ def _text(node,*,nonnumeric):
   pending.extend(reversed(part.content or part.parts))
  return ''.join(parts)
 
+FOOTNOTE_ROLE='http://www.xbrl.org/2003/role/footnote'
+FOOTNOTE_LINK_ROLE='http://www.xbrl.org/2003/role/link'
+FOOTNOTE_ARCROLE='http://www.xbrl.org/2003/arcrole/fact-footnote'
+XML_LANG=tag('http://www.w3.org/XML/1998/namespace','lang')
+NCNAME=re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
+
+
+def _value_chain(node,location,continuations,used,*,nonnumeric):
+ text=_text(node,nonnumeric=nonnumeric)
+ segments=[location]
+ next_id=node.attrs.get('continuedAt');chain=set()
+ while next_id is not None:
+  identifier(next_id)
+  if len(chain)>=MAX_CHAIN:raise XBRLError('inline_set_chain_budget')
+  if next_id in chain:raise XBRLError('inline_set_continuation_cycle')
+  if next_id in used:raise XBRLError('inline_set_shared_continuation_unsupported')
+  if next_id not in continuations:raise XBRLError('inline_set_continuation_missing_or_wrong_kind')
+  chain.add(next_id);used.add(next_id)
+  part,part_location=continuations[next_id]
+  text+=_text(part,nonnumeric=True);segments.append(part_location)
+  if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
+  next_id=part.attrs.get('continuedAt')
+ return text,segments
+
+
+def _footnote_relationships(footnotes,relationships,facts):
+ # Inline XBRL 1.1 §§6 and 13, default fact-footnote relationships only.
+ notes={note['id']:note for note in footnotes}
+ fact_ids={fact['attributes']['id']:fact['source_fact_id']for fact in facts if 'id'in fact['attributes']}
+ linked=set();arcs=[];seen=set()
+ for node,location in relationships:
+  attrs=node.attrs
+  if (set(attrs)-{'fromRefs','toRefs','arcrole','linkRole','order'} or node.children or node.text().strip() or
+      attrs.get('arcrole',FOOTNOTE_ARCROLE)!=FOOTNOTE_ARCROLE or
+      attrs.get('linkRole',FOOTNOTE_LINK_ROLE)!=FOOTNOTE_LINK_ROLE):
+   raise XBRLError('inline_set_footnote_relationship_profile')
+  sources=re.split(r'[ \t\r\n]+',attrs.get('fromRefs','').strip(' \t\r\n'))
+  targets=re.split(r'[ \t\r\n]+',attrs.get('toRefs','').strip(' \t\r\n'))
+  order=attrs.get('order')
+  if order is not None and not re.fullmatch(r'[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})',order):
+   raise XBRLError('inline_set_footnote_relationship_order')
+  if (not 1<=len(sources)<=32 or len(set(sources))!=len(sources) or
+      any(not NCNAME.fullmatch(key) or key not in fact_ids for key in sources) or
+      not 1<=len(targets)<=32 or len(set(targets))!=len(targets) or any(key not in notes for key in targets)):
+   raise XBRLError('inline_set_footnote_relationship_endpoints')
+  for source in sources:
+   for target in targets:
+    origin=fact_ids[source];key=(origin,target)
+    if key in seen:raise XBRLError('inline_set_footnote_relationship_duplicate')
+    seen.add(key);linked.add(target)
+    arcs.append({'source_fact_id':origin,'footnote_id':target,'order':order,'source':location})
+    if len(arcs)>256:raise XBRLError('inline_set_footnote_relationship_budget')
+ if notes.keys()!=linked:raise XBRLError('inline_set_unlinked_footnote_unsupported')
+ core={'schema':'gig.sec.inline_text_footnotes.v1','arcrole':FOOTNOTE_ARCROLE,
+       'link_role':FOOTNOTE_LINK_ROLE,'notes':footnotes,'relationships':arcs}
+ return {**core,'sha256':digest(core)}
+
+
 def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None):
  if transformation_profile is not None and transformation_profile not in TRANSFORMATION_PROFILES:raise XBRLError('inline_set_transformation_profile_unsupported')
  if type(documents)is not list or not 1<=len(documents)<=MAX_DOCUMENTS:raise XBRLError('inline_set_document_budget')
@@ -181,13 +239,15 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  def identity(s):return(s['issuer_cik'],s['accession'],s['form'],s['filed'],None if s['accepted_at']is None else sec.acceptance_ns(s['accepted_at']),s['amends_accession'],s['origin'])
  first=sources[0]['source']
  if any(identity(row['source'])!=identity(first)for row in sources):raise XBRLError('inline_set_filing_scope')
- set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={}
+ set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={};footnote_nodes=[];relationship_nodes=[]
  for key in ordered:
   root=parse_xml(supplied[key]['raw'])
   if root.name!=tag(HTML,'html'):raise XBRLError('inline_set_xhtml_profile')
-  pending=[(root,False,None)];ordinal=0
+  pending=[(root,False,None,None)];ordinal=0
   while pending:
-   node,in_value,parent=pending.pop();location={'document_uri':key,'document_sha256':supplied[key]['source']['source_sha256'],'node_ordinal':ordinal,'id':node.attrs.get('id')};ordinal+=1;nodes.append((node,location))
+   node,in_value,parent,inherited_language=pending.pop()
+   language=node.attrs.get(XML_LANG,inherited_language)
+   location={'document_uri':key,'document_sha256':supplied[key]['source']['source_sha256'],'node_ordinal':ordinal,'id':node.attrs.get('id')};ordinal+=1;nodes.append((node,location))
    locations[id(node)]=location
    if len(nodes)>MAX_NODES:raise XBRLError('inline_set_node_budget')
    if '{http://www.w3.org/XML/1998/namespace}base'in node.attrs:raise XBRLError('inline_set_xml_base_unsupported')
@@ -197,14 +257,14 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     if id_ in ids:raise XBRLError('inline_set_duplicate_id')
     ids[id_]=node
    is_ix=node.name.startswith('{'+IX+'}');kind=node.name.split('}',1)[1]if is_ix else None
-   if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude'):raise XBRLError('inline_set_feature_unsupported')
+   if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude','footnote','relationship'):raise XBRLError('inline_set_feature_unsupported')
    if is_ix and node.attrs.get('target',''):raise XBRLError('inline_set_named_target_unsupported')
-   value=kind in('nonFraction','nonNumeric','continuation')
+   value=kind in('nonFraction','nonNumeric','continuation','footnote')
    if value and in_value:raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
    if kind=='exclude'and not in_value:raise XBRLError('inline_set_exclude_without_value')
    if kind=='resources':
-    if node.text().strip()or any(n.name not in(tag(X,'context'),tag(X,'unit'))for n in node.children):raise XBRLError('inline_set_resource_profile')
-    resources.extend(node.children)
+    if node.text().strip()or any(n.name not in(tag(X,'context'),tag(X,'unit'),tag(IX,'relationship'))for n in node.children):raise XBRLError('inline_set_resource_profile')
+    resources.extend(n for n in node.children if n.name!=tag(IX,'relationship'))
    elif kind=='references':
     reference_blocks.append((node,parent))
     for n in node.children:
@@ -220,13 +280,20 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
      if len(refs)>32:raise XBRLError('inline_set_schema_reference_budget')
    elif node.name==tag(L,'linkbaseRef') and parent!=tag(IX,'references'):
     raise XBRLError('inline_set_linkbase_reference_location')
+   elif kind=='footnote':
+    if len(footnote_nodes)>=64:raise XBRLError('inline_set_footnote_budget')
+    footnote_nodes.append((node,location,language))
+   elif kind=='relationship':
+    if parent!=tag(IX,'resources'):raise XBRLError('inline_set_footnote_relationship_location')
+    if len(relationship_nodes)>=256:raise XBRLError('inline_set_footnote_relationship_budget')
+    relationship_nodes.append((node,location))
    elif kind=='continuation':
     if 'id'not in node.attrs or set(node.attrs)-{'id','continuedAt'}:raise XBRLError('inline_set_continuation_contract')
     continuations[node.attrs['id']]=(node,location)
    elif kind in('nonFraction','nonNumeric'):
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
-   pending.extend((child,in_value or value,node.name)for child in reversed(node.children))
+   pending.extend((child,in_value or value,node.name,language)for child in reversed(node.children))
  if linkbase_refs:
   namespaces={};has_root_id=False
   for block,parent in reference_blocks:
@@ -244,16 +311,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   if any(k in node.attrs for k in('tupleRef','tupleID','order'))or node.attrs.get('escape','false')not in('false','0'):raise XBRLError('inline_set_fact_feature_unsupported')
   if not nonnumeric and 'continuedAt'in node.attrs:raise XBRLError('inline_set_numeric_continuation_unsupported')
   if nil in('true','1')and 'continuedAt'in node.attrs:raise XBRLError('inline_set_nil_continuation')
-  text=_text(node,nonnumeric=nonnumeric);segments=[location];next_id=node.attrs.get('continuedAt');chain=set()
-  while next_id is not None:
-   identifier(next_id)
-   if len(chain)>=MAX_CHAIN:raise XBRLError('inline_set_chain_budget')
-   if next_id in chain:raise XBRLError('inline_set_continuation_cycle')
-   if next_id in used:raise XBRLError('inline_set_shared_continuation_unsupported')
-   if next_id not in continuations:raise XBRLError('inline_set_continuation_missing_or_wrong_kind')
-   chain.add(next_id);used.add(next_id);part,part_location=continuations[next_id];text+=_text(part,nonnumeric=True);segments.append(part_location)
-   if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
-   next_id=part.attrs.get('continuedAt')
+  text,segments=_value_chain(node,location,continuations,used,nonnumeric=nonnumeric)
   format_name=qname(node.attrs['format'],node)if 'format'in node.attrs else None;scale=node.attrs.get('scale','0');sign=node.attrs.get('sign')
   name=qname(node.attrs.get('name',''),node)
   if nonnumeric and(name in concepts or any(k in node.attrs for k in('unitRef','decimals','precision'))):raise XBRLError('inline_set_fact_kind_conflict')
@@ -271,6 +329,20 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   trace_bytes+=len(canonical(trace))
   if trace_bytes>MAX_OUTPUT:raise XBRLError('inline_set_trace_budget')
   traces.append(trace)
+ footnotes=[]
+ for node,location,language in footnote_nodes:
+  attrs=node.attrs;note_id=attrs.get('id','');title=attrs.get('title')
+  if (set(attrs)-{'id','continuedAt','title','footnoteRole',XML_LANG} or not NCNAME.fullmatch(note_id) or
+      attrs.get('footnoteRole',FOOTNOTE_ROLE)!=FOOTNOTE_ROLE or
+      not language or not re.fullmatch(r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}',language) or
+      title is not None and len(title)>512):
+   raise XBRLError('inline_set_footnote_profile')
+  text,segments=_value_chain(node,location,continuations,used,nonnumeric=True)
+  if not text.strip():raise XBRLError('inline_set_footnote_text_required')
+  note={'id':note_id,'language':language,'title':title,'text':text,'role':FOOTNOTE_ROLE,'segments':segments}
+  trace_bytes+=len(canonical(note))
+  if trace_bytes>MAX_OUTPUT:raise XBRLError('inline_set_trace_budget')
+  footnotes.append(note)
  if used!=set(continuations):raise XBRLError('inline_set_unreferenced_continuation_unsupported')
  source=copy.deepcopy(first);source.update(source_sha256=set_sha,source_url=None,received_at=None,permission_reference_sha256=None,source_hash_kind='DERIVED_DOCUMENT_SET_MANIFEST_V1')
  result=_interpret_instance(virtual,source,concepts);result.pop('canonical_sha256');result['schema']='gig.sec.xbrl.inline_set.v1';mapping={}
@@ -279,6 +351,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  for conflict in result['conflicts']:conflict['source_fact_ids']=[mapping[v]for v in conflict['source_fact_ids']]
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
  if linkbase_refs:result['document_set']['linkbase_references']=linkbase_refs
+ if footnotes or relationship_nodes:
+  result['document_set']['footnotes']=_footnote_relationships(footnotes,relationship_nodes,result['facts'])
  if transformation_profile is not None:
   result['document_set']['transformation_profile']=transformation_profile
   result['document_set']['limitations'][0]=(
