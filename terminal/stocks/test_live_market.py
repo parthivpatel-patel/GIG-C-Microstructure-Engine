@@ -57,6 +57,19 @@ class Semantics(unittest.TestCase):
   c=client();ready(c);t={'T':'t','S':'AAPL','t':quote()['t'],'p':100.,'s':2,'i':7};c.process(packet(t));self.assertEqual(c.view()['metrics']['AAPL']['observed_trade_size_sum'],{'numerator':'2','denominator':'1'})
   c.process(packet({'T':'c','S':'AAPL','t':quote()['t'],'oi':7,'ci':8,'op':100.,'cp':101.,'os':2,'cs':1,'oc':['@'],'cc':['@']}));m=c.view()['metrics']['AAPL'];self.assertTrue(m['contains_correction_or_cancel']);self.assertIsNone(m['observed_trade_size_sum']);self.assertEqual(c.view()['observations'][0]['data']['price'],'100.0')
   c.process(packet({'T':'x','S':'AAPL','t':quote()['t'],'i':8,'p':101.,'s':1,'a':'C'}));self.assertEqual(c.view()['history'][-1]['kind'],'cancel')
+ def test_returned_wire_and_view_rows_cannot_rewrite_correction_evidence(self):
+  c=client();ready(c);stamp=quote()['t']
+  trade={'T':'t','S':'AAPL','t':stamp,'p':100.,'s':2,'i':7,'x':'V','z':'C','c':['@']}
+  correction={'T':'c','S':'AAPL','t':stamp,'oi':7,'ci':8,'op':100.,'cp':101.,'os':2,'cs':1,
+              'x':'V','z':'C','oc':['@'],'cc':['@']}
+  rows=c.process(packet(trade,correction))
+  original=c.view()
+  self.assertEqual(original['trade_reconciliation']['AAPL']['applied_corrections'],1)
+  rows[0]['conditions']['c'].append('X');rows[1]['data']['corrected_id']='9'
+  presented=c.view()
+  presented['history'][1]['exchange_codes']['x']='Q'
+  presented['observations'][0]['data']['size']='9'
+  self.assertEqual(c.view(),original)
  def test_retention_is_bounded_and_eviction_accounted(self):
   c=client();ready(c)
   for i in range(300):q=quote();q['bs']=i;c.process(packet(q))

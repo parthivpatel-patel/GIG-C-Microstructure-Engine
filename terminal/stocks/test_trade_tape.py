@@ -51,10 +51,12 @@ class TradeTape(unittest.TestCase):
   from .test_final import client,ready,packet,quote
   c=client();ready(c)
   c.connector=None
+  keys=c.require();c._bind_observation_scope(keys)
+  socket=object();c.socket=socket;c._socket_permission=(c.permission_reference(),dict(keys))
   at=quote()['t']
   trade={'T':'t','S':'AAPL','i':8,'p':101.,'s':1,'t':at,'x':'V','z':'C'}
   cancel={**trade,'T':'x','a':'C'}
-  c.process(packet(trade,cancel))
+  c.process(packet(trade,cancel),socket_owner=socket)
   self.assertEqual(c.view()['trade_reconciliation']['AAPL']['error']['code'],'UNSUPPORTED_CANCEL_PROFILE')
   c.workspace.environment['GIG_ALPACA_IEX_CANCEL_PROFILE']=ALPACA_CANCEL_PROFILE
   tape=c.view()['trade_reconciliation']['AAPL']

@@ -156,7 +156,7 @@ class LiveIEX:
         if self.task and not self.task.done() or self.history or self.receipts:raise ValueError('live_recovery_requires_idle_worker')
         if self.restored_control is not None:
             if self.generation!=self.restored_control['generation']:raise ValueError('live_recovery_already_consumed')
-            return dict(self.restored_control)
+            return deepcopy(self.restored_control)
         if not self.retention_current():raise ValueError('live_recovery_store_required')
         from .iex_backfill import ENDPOINT_PROOF,KINDS
         endpoints={}
@@ -193,7 +193,7 @@ class LiveIEX:
             receipt['source_binding_status']=('EXACT_ACQUISITION_SCOPE' if durable_scope is not None
                 and retained_scope is not None and hmac.compare_digest(durable_scope,retained_scope)
                 else 'INTENT_ONLY_SOURCE_SCOPE_UNAVAILABLE')
-        candidate=(tuple(old['symbols']),tuple(old['channels']),old['generation'],old['failures'],old['connection_count'],receipt);returned=dict(receipt)
+        candidate=(tuple(old['symbols']),tuple(old['channels']),old['generation'],old['failures'],old['connection_count'],receipt);returned=deepcopy(receipt)
         self.symbols,self.channels,self.generation,self.failures,self.connection_count,self.restored_control=candidate
         self.restored_backfill_endpoints=endpoints
         self._observation_grant=grant
@@ -359,6 +359,8 @@ class LiveIEX:
                 out.append(event)
             else:raise ProtocolError('unsupported_message_type')
         prepared=(phase,latest,seen,count,dups,last,history,late_count,evicted,symbols,channels,generation,pending)
+        # Allocate caller-owned copies before committing the verified frame.
+        accepted=deepcopy(out)
         if self.store:
             def before_publish():
                 self._retention_fence()
@@ -378,7 +380,7 @@ class LiveIEX:
         self.phase,self.latest,self.seen,self.receipts,self.duplicates,self.last_data,self.history,self.out_of_order,self.evicted,self.symbols,self.channels,self.generation,self.pending=prepared
         self.backfill_anchors=anchors
         self.trade_history=trade_history;self.trade_seen=trade_seen
-        return out
+        return accepted
     def _live_quote_analytics(self, rows):
         from .quote_analytics import analyze
 
@@ -413,7 +415,7 @@ class LiveIEX:
             keys=None
             ready={'ready':False,'reason':str(exc)[:128],'symbol_limit':None}
         retention=self.retention_current()
-        durable=self.store.cached if retention else {'enabled':False,'reason':'retention_permission_changed' if self.store else self.store_reason}
+        durable=deepcopy(self.store.cached) if retention else {'enabled':False,'reason':'retention_permission_changed' if self.store else self.store_reason}
         allowed=(ready['ready'] and self.current_observation_scope(keys)) or self.connector is not None
         ready['retained_observation_scope_current']=allowed
         live_eligible=allowed and (self.connector is not None or self._socket_scope_current(keys))
@@ -467,7 +469,7 @@ class LiveIEX:
         from .prices import market_window
         now=self.clock()
         def present(event):
-            row={k:v for k,v in event.items() if k!='received_monotonic'}
+            row=deepcopy({k:v for k,v in event.items() if k!='received_monotonic'})
             row['receive_age_seconds']=max(0,now-event['received_monotonic'])
             row['state']=self._observation_state(event,now)
             return row
@@ -486,7 +488,7 @@ class LiveIEX:
         ] for symbol in self.symbols}
         states={}
         for row in rows:states.setdefault(row['symbol'],set()).add(row['state'])
-        return {'schema':'gig.alpaca.live.v1','source_session_id':self.source_session_id,'durable_observations':durable,'state':self.state,'phase':self.phase,'symbols':list(self.symbols),'channels':list(self.channels),'generation':self.generation,'connection_count':self.connection_count,'subscription_transition':{'state':self.pending['step'],'symbols':list(self.pending['symbols'])} if self.pending else None,'accepted_observations':self.receipts,'duplicate_observations':self.duplicates,'out_of_order_observations':self.out_of_order,'retained_history_limit':256,'trade_reconciliation_history_limit':256,'trade_reconciliation_history_scope':'PER_SYMBOL_CURRENT_GENERATION','retention_evictions':self.evicted,'history':history,'readiness':ready,'trade_reconciliation_inputs':trade_inputs,'trade_reconciliation':{s:reconcile(trade_rows.get(s,[]),s,self.generation,cancellation_contract=cancel_profile,include_action_lineage=True,include_valuation=True) for s in self.symbols},'recovery':{'worker_state':self.state,'phase':self.phase,'generation':self.generation,'requires_fresh_observation':not any(r['state']in ('LIVE','SIMULATED')for r in rows),'hot_l3_restored':False,'source_loss':'UNKNOWN_NO_EXCHANGE_SEQUENCE','accepted_receipt':self.receipts,'control_checkpoint':self.restored_control,'durable_control_enabled':retention},'native_quote_analytics':self._live_quote_analytics(rows),'metrics':{s:metrics(observations,s,self.generation,trade_actions_retained=s in adjusted) for s in self.symbols},'session_evidence':{s:self.schedule.at(s,next((r['timestamp'] for r in reversed(history) if r['symbol']==s and r['generation']==self.generation),None)) for s in self.symbols},'sessions':{s:market_window(next(r['timestamp'] for r in reversed(history) if r['symbol']==s)) if any(r['symbol']==s for r in history) else {'authority':'No source observations;market open/closed unavailable'} for s in self.symbols},'symbol_health':self._symbol_health(history,states),'retry_policy':{'maximum_consecutive_failures':self.retry_budget,'reset_after_stable_subscribed_seconds':self.stable_seconds,'one_observation_is_not_stability':True},'last_failure':dict(self.failure_context)if self.failure_context else None,'consecutive_failures':self.failures,'reason':self.reason,'observations':rows,'authorization':'existing provider gates plus explicit live enable;not independent entitlement verification','backpressure':{'websocket_frame_capacity':4,'frame_bytes_limit':32768,'queue_depth':'NOT_INSTRUMENTED','missing_source_observations':'UNKNOWN_NO_EXCHANGE_SEQUENCE'},'limitations':['Bounded 256-event display window and 256 trade/action identities per subscribed symbol;no complete tape or exactly-once claim','No exchange sequence or market-open/calendar authority inferred','Corrections/cancels are observations;trade-derived volume not reconciled','In-place unsubscribe-all/subscribe handover has an explicit observation gap;not atomic exchange capture','No observed acceptance from offline fixtures']}
+        return {'schema':'gig.alpaca.live.v1','source_session_id':self.source_session_id,'durable_observations':durable,'state':self.state,'phase':self.phase,'symbols':list(self.symbols),'channels':list(self.channels),'generation':self.generation,'connection_count':self.connection_count,'subscription_transition':{'state':self.pending['step'],'symbols':list(self.pending['symbols'])} if self.pending else None,'accepted_observations':self.receipts,'duplicate_observations':self.duplicates,'out_of_order_observations':self.out_of_order,'retained_history_limit':256,'trade_reconciliation_history_limit':256,'trade_reconciliation_history_scope':'PER_SYMBOL_CURRENT_GENERATION','retention_evictions':self.evicted,'history':history,'readiness':ready,'trade_reconciliation_inputs':trade_inputs,'trade_reconciliation':{s:reconcile(trade_rows.get(s,[]),s,self.generation,cancellation_contract=cancel_profile,include_action_lineage=True,include_valuation=True) for s in self.symbols},'recovery':{'worker_state':self.state,'phase':self.phase,'generation':self.generation,'requires_fresh_observation':not any(r['state']in ('LIVE','SIMULATED')for r in rows),'hot_l3_restored':False,'source_loss':'UNKNOWN_NO_EXCHANGE_SEQUENCE','accepted_receipt':self.receipts,'control_checkpoint':deepcopy(self.restored_control),'durable_control_enabled':retention},'native_quote_analytics':self._live_quote_analytics(rows),'metrics':{s:metrics(observations,s,self.generation,trade_actions_retained=s in adjusted) for s in self.symbols},'session_evidence':{s:self.schedule.at(s,next((r['timestamp'] for r in reversed(history) if r['symbol']==s and r['generation']==self.generation),None)) for s in self.symbols},'sessions':{s:market_window(next(r['timestamp'] for r in reversed(history) if r['symbol']==s)) if any(r['symbol']==s for r in history) else {'authority':'No source observations;market open/closed unavailable'} for s in self.symbols},'symbol_health':self._symbol_health(history,states),'retry_policy':{'maximum_consecutive_failures':self.retry_budget,'reset_after_stable_subscribed_seconds':self.stable_seconds,'one_observation_is_not_stability':True},'last_failure':dict(self.failure_context)if self.failure_context else None,'consecutive_failures':self.failures,'reason':self.reason,'observations':rows,'authorization':'existing provider gates plus explicit live enable;not independent entitlement verification','backpressure':{'websocket_frame_capacity':4,'frame_bytes_limit':32768,'queue_depth':'NOT_INSTRUMENTED','missing_source_observations':'UNKNOWN_NO_EXCHANGE_SEQUENCE'},'limitations':['Bounded 256-event display window and 256 trade/action identities per subscribed symbol;no complete tape or exactly-once claim','No exchange sequence or market-open/calendar authority inferred','Corrections/cancels are observations;trade-derived volume not reconciled','In-place unsubscribe-all/subscribe handover has an explicit observation gap;not atomic exchange capture','No observed acceptance from offline fixtures']}
     async def start(self,symbols,channels=None):
         async with self.command_lock:return await self._start(symbols,channels)
     async def _start(self,symbols,channels=None):
