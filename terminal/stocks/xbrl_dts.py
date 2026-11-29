@@ -7,7 +7,7 @@ import hashlib,re
 from collections import deque
 from fractions import Fraction
 from urllib.parse import urljoin,urlsplit
-from .xbrl_instance import X,L,XL,tag,parse_xml,qname,digest,canonical,XBRLError,instance_linkbase_references,LINKBASE_ROLES
+from .xbrl_instance import X,L,XL,tag,parse_xml,qname,digest,canonical,XBRLError,instance_linkbase_references,LINKBASE_ROLES,linkbase_href
 EMBEDDED_PROFILE='SCHEMA_APPINFO_LINKBASE_V1'
 XS='http://www.w3.org/2001/XMLSchema';PARENT='http://www.xbrl.org/2003/arcrole/parent-child'
 
@@ -76,7 +76,7 @@ def _supplied_documents(documents):
   supplied[key]=doc
  return supplied
 
-def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None,instance_uri=None,instance_references=()):
+def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,namespace_locations=None,instance_uri=None,instance_references=(),inline_references=()):
  imports=namespace_imports(namespace_locations);used_imports=set()
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  embedded_records=[]
@@ -85,14 +85,15 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
  reference_roles={}
  if instance_references:
   metadata={**metadata,'instance_uri':instance_uri,'instance_linkbase_references':instance_references}
-  for reference in instance_references:
-   destination=reference['uri'];role=reference['role']
-   reference_roles.setdefault(destination,set())
-   if role is not None:
-    reference_roles[destination].add(LINKBASE_ROLES[role])
-    if len(reference_roles[destination])>1:raise XBRLError('dts_instance_linkbase_conflicting_roles')
-   requests.append((destination,0,None,'linkbase'))
-   edges.append({'from':instance_uri,'to':destination,'kind':'linkbase'})
+ if inline_references:metadata={**metadata,'inline_linkbase_references':inline_references}
+ for reference in (*instance_references,*inline_references):
+  destination=reference['uri'];role=reference['role']
+  reference_roles.setdefault(destination,set())
+  if role is not None:
+   reference_roles[destination].add(LINKBASE_ROLES[role])
+   if len(reference_roles[destination])>1:raise XBRLError('dts_instance_linkbase_conflicting_roles')
+  requests.append((destination,0,None,'linkbase'))
+  edges.append({'from':reference.get('document_uri',instance_uri),'to':destination,'kind':'linkbase'})
  loaded={};unresolved=[];namespaces={};concepts={};locators={};linkbases=[];unsupported=[];types={}
  while requests:
   if len(edges)>4096:raise XBRLError('dts_edge_budget')
@@ -269,6 +270,27 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
  if len(canonical(result))>16*1024*1024:raise XBRLError('dts_output_budget')
  result['canonical_sha256']=digest(result);return result
 
+def inline_linkbase_references(source_set):
+ if 'linkbase_references' not in source_set:return []
+ refs=source_set['linkbase_references']
+ if type(refs)is not list or not 1<=len(refs)<=16:raise XBRLError('dts_inline_linkbase_reference_budget')
+ documents={row['uri']:row['source']['source_sha256']for row in source_set['documents']}
+ last=None
+ for ref in refs:
+  if type(ref)is not dict or set(ref)!={'uri','href','role','source_ordinal','document_uri','document_sha256'}:
+   raise XBRLError('dts_inline_linkbase_reference')
+  doc=uri(ref['document_uri']);ordinal=ref['source_ordinal'];href=ref['href'];role=ref['role']
+  if (doc not in documents or ref['document_sha256']!=documents[doc] or
+      not linkbase_href(href) or
+      role is not None and(type(role)is not str or role not in LINKBASE_ROLES) or
+      type(ordinal)is not int or not 1<ordinal<=30000 or
+      last is not None and (doc,ordinal)<=last or
+      ref['uri']!=uri(urljoin(doc,href))):
+   raise XBRLError('dts_inline_linkbase_reference')
+  last=doc,ordinal
+ return refs
+
+
 def discover_inline_set(parsed,documents,*,allow_observed=False,permission_references=None,embedded_profile=None,namespace_locations=None):
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  """Discover the parsed set's exact supplied reference union;never fabricate XML."""
@@ -283,4 +305,4 @@ def discover_inline_set(parsed,documents,*,allow_observed=False,permission_refer
  roots=[uri(r['uri'])for r in source_set['schema_references']]
  if not 1<=len(roots)<=32:raise XBRLError('dts_schema_reference_required')
  supplied=_supplied_documents(documents)
- return _discover_roots(roots,supplied,{'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]},embedded_profile=embedded_profile,namespace_locations=namespace_locations)
+ return _discover_roots(roots,supplied,{'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]},embedded_profile=embedded_profile,namespace_locations=namespace_locations,inline_references=inline_linkbase_references(source_set))

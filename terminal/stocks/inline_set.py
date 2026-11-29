@@ -6,7 +6,8 @@ HTML rendering,full inline-XBRL/schema validation or complete financial statemen
 """
 import copy,re
 from datetime import date
-from .xbrl_instance import X,L,I,XL,MAX_BYTES,MAX_FACTS,Node,tag,parse_xml,qname,identifier,validate_manifest,_interpret_instance,digest,canonical,XBRLError
+from urllib.parse import urljoin
+from .xbrl_instance import X,L,I,XL,MAX_BYTES,MAX_FACTS,Node,tag,parse_xml,qname,identifier,validate_manifest,_interpret_instance,digest,canonical,XBRLError,linkbase_reference
 from .inline_xbrl import IX,HTML,transformed
 from .xbrl_dts import uri
 from . import sec
@@ -180,13 +181,13 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  def identity(s):return(s['issuer_cik'],s['accession'],s['form'],s['filed'],None if s['accepted_at']is None else sec.acceptance_ns(s['accepted_at']),s['amends_accession'],s['origin'])
  first=sources[0]['source']
  if any(identity(row['source'])!=identity(first)for row in sources):raise XBRLError('inline_set_filing_scope')
- set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];locations={}
+ set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={}
  for key in ordered:
   root=parse_xml(supplied[key]['raw'])
   if root.name!=tag(HTML,'html'):raise XBRLError('inline_set_xhtml_profile')
-  pending=[(root,False)];ordinal=0
+  pending=[(root,False,None)];ordinal=0
   while pending:
-   node,in_value=pending.pop();location={'document_uri':key,'document_sha256':supplied[key]['source']['source_sha256'],'node_ordinal':ordinal,'id':node.attrs.get('id')};ordinal+=1;nodes.append((node,location))
+   node,in_value,parent=pending.pop();location={'document_uri':key,'document_sha256':supplied[key]['source']['source_sha256'],'node_ordinal':ordinal,'id':node.attrs.get('id')};ordinal+=1;nodes.append((node,location))
    locations[id(node)]=location
    if len(nodes)>MAX_NODES:raise XBRLError('inline_set_node_budget')
    if '{http://www.w3.org/XML/1998/namespace}base'in node.attrs:raise XBRLError('inline_set_xml_base_unsupported')
@@ -205,19 +206,37 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     if node.text().strip()or any(n.name not in(tag(X,'context'),tag(X,'unit'))for n in node.children):raise XBRLError('inline_set_resource_profile')
     resources.extend(node.children)
    elif kind=='references':
+    reference_blocks.append((node,parent))
     for n in node.children:
+     if n.name==tag(L,'linkbaseRef'):
+      ref=linkbase_reference(n)
+      linkbase_refs.append({**ref,'uri':uri(urljoin(key,ref['href'])),'document_uri':key,
+                            'document_sha256':location['document_sha256']})
+      if len(linkbase_refs)>16:raise XBRLError('inline_set_linkbase_reference_budget')
+      continue
      href=n.attrs.get(tag(XL,'href'))
      if n.name!=tag(L,'schemaRef')or n.attrs.get(tag(XL,'type'))!='simple'or type(href)is not str:raise XBRLError('inline_set_reference_profile')
-     from urllib.parse import urljoin
      target=uri(urljoin(key,href));refs.append({'uri':target,'document_uri':key,'document_sha256':location['document_sha256']})
      if len(refs)>32:raise XBRLError('inline_set_schema_reference_budget')
+   elif node.name==tag(L,'linkbaseRef') and parent!=tag(IX,'references'):
+    raise XBRLError('inline_set_linkbase_reference_location')
    elif kind=='continuation':
     if 'id'not in node.attrs or set(node.attrs)-{'id','continuedAt'}:raise XBRLError('inline_set_continuation_contract')
     continuations[node.attrs['id']]=(node,location)
    elif kind in('nonFraction','nonNumeric'):
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
-   pending.extend((child,in_value or value)for child in reversed(node.children))
+   pending.extend((child,in_value or value,node.name)for child in reversed(node.children))
+ if linkbase_refs:
+  namespaces={};has_root_id=False
+  for block,parent in reference_blocks:
+   if (parent!=tag(IX,'header') or not block.children or block.text().strip() or
+       set(block.attrs)-{'id'} or 'id'in block.attrs and has_root_id):
+    raise XBRLError('inline_set_linkbase_reference_target')
+   has_root_id|='id'in block.attrs
+   for prefix,namespace in block.ns:
+    if prefix in namespaces and namespaces[prefix]!=namespace:raise XBRLError('inline_set_reference_namespace_conflict')
+    namespaces[prefix]=namespace
  if not resources or not fact_nodes:raise XBRLError('inline_set_resources_and_facts_required')
  virtual=Node(tag(X,'xbrl'),{},());virtual.children.extend(resources);traces=[];used=set();trace_bytes=0
  for node,location,kind in fact_nodes:
@@ -259,6 +278,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   old=fact.pop('source_fact_id');fact['inline_source_segments']=trace['segments'];fact['source_fact_id']=digest({'document_set_sha256':set_sha,'fact':fact});mapping[old]=fact['source_fact_id']
  for conflict in result['conflicts']:conflict['source_fact_ids']=[mapping[v]for v in conflict['source_fact_ids']]
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
+ if linkbase_refs:result['document_set']['linkbase_references']=linkbase_refs
  if transformation_profile is not None:
   result['document_set']['transformation_profile']=transformation_profile
   result['document_set']['limitations'][0]=(

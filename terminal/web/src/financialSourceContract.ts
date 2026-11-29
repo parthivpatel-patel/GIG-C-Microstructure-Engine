@@ -31,11 +31,12 @@ type Audit={namespace_import_locations?:Record<string,string>;embedded_profile:s
 type Accounting={schema:string;instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;form_family:string;collection_sha256:string;status:string;reason:string|null;source_filing:SourceFiling|null;admitted_parsed_sha256:string|null;original_parsed_sha256:string|null;dts_sha256:string|null;lineage:Lineage|null;accounting_report:null|{schema:string;profile:string;source_filing:SourceFiling;parsed_sha256:string;dts_sha256:string;source_audit:Audit|InlineReceipt;excluded_source_content?:{source_uri:string;source_sha256:string;kind:string;count:number}[];complete_definition_scope:true;networks:AccountingNetwork[];gaap_aliases_inferred:false;facts_inferred:false;provider_requested:false;selected_reported_value:null;sha256:string};statements:Record<string,Section>;complete_statements:false;complete_history:false;policy:string;read_only:true;provider_requested:false;sha256:string};
 type InlineSegment={document_uri:string;document_sha256:string;node_ordinal:number;id:string|null};
 type LinkbaseRef={href:string;role:string|null;source_ordinal:number};
-type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{schema:string;sha256:string;profile:string;transformation_profile?:string;
+type InlineLinkbaseRef=LinkbaseRef&{uri:string;document_uri:string;document_sha256:string};
+type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{linkbase_references?:InlineLinkbaseRef[];schema:string;sha256:string;profile:string;transformation_profile?:string;
  documents:{uri:string;source:SourceFiling&{permission_reference_sha256:string|null}}[];
  facts:(InlineTraceValue&{expanded_concept:string;segments:InlineSegment[]})[]};source:SourceFiling;origin:string;contexts:Record<string,Context>;units:Record<string,Unit>;facts:SourceFact[];unsupported_nodes:unknown[];canonical_sha256:string;[key:string]:unknown};
 type Declaration={type:string|null;period_type:string|null;balance:string|null;abstract:boolean;nillable:boolean;substitution_group:string|null};
-type Graph={instance_uri?:string;instance_linkbase_references?:(LinkbaseRef&{uri:string})[];namespace_import_locations?:Record<string,string>;schema:string;origin:string;instance_sha256?:string;document_set_sha256?:string;original_inline_documents?:{uri:string;source_sha256:string}[];permission_reference_sha256s?:(string|null)[];canonical_sha256:string;structural_closure:boolean;unresolved:unknown[];documents:{uri:string;sha256:string;kind:string}[];concepts:Record<string,{declaration:Declaration;source_documents:string[]}>;type_declarations?:Record<string,{declaration:{base:string|null;unsupported:unknown[];facets:{kind:string;value:string}[]}}>;definition:{role:string;source_uri:string;arcs:{from:string;to:string;source_uri:string;kind?:string}[]}[];effective_relationships:{sha256:string;profile:string;networks:{kind:string;role:string;usable:boolean;arcs:Arc[];roots:string[];issues:string[]}[]};[key:string]:unknown};
+type Graph={inline_linkbase_references?:InlineLinkbaseRef[];instance_uri?:string;instance_linkbase_references?:(LinkbaseRef&{uri:string})[];namespace_import_locations?:Record<string,string>;schema:string;origin:string;instance_sha256?:string;document_set_sha256?:string;original_inline_documents?:{uri:string;source_sha256:string}[];permission_reference_sha256s?:(string|null)[];canonical_sha256:string;structural_closure:boolean;unresolved:unknown[];documents:{uri:string;sha256:string;kind:string}[];concepts:Record<string,{declaration:Declaration;source_documents:string[]}>;type_declarations?:Record<string,{declaration:{base:string|null;unsupported:unknown[];facets:{kind:string;value:string}[]}}>;definition:{role:string;source_uri:string;arcs:{from:string;to:string;source_uri:string;kind?:string}[]}[];effective_relationships:{sha256:string;profile:string;networks:{kind:string;role:string;usable:boolean;arcs:Arc[];roots:string[];issues:string[]}[]};[key:string]:unknown};
 type Confidence={basis:'SUPPLIED_ORIGINAL_AUDIT_RECEIPT';independent_issuer_authentication:false;browser_original_xml_validation:false};
 type Header={instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;collection_sha256:string;status:string;reason:string|null;source_confidence:Confidence;read_only:true;provider_requested:false;sha256:string};
 export type SourceAccountingPacket=Header&{schema:'gig.backend.company_source_accounting.v1';accounting:Accounting;source:Parsed|null;dts:Graph|null};
@@ -113,31 +114,50 @@ function importLocations(value:Record<string,string>|undefined,uris:Set<string>)
      typeof uri!=='string'||!uris.has(uri)))bad();
 }
 const linkbaseRole = /^http:\/\/www\.xbrl\.org\/2003\/role\/(?:calculation|definition|label|presentation|reference)LinkbaseRef$/;
-function admitInstanceLinkbaseReferences(source:Parsed, graph:Graph) {
- const refs=source.linkbase_references, bound=graph.instance_linkbase_references, base=graph.instance_uri;
- if(refs===undefined&&bound===undefined&&base===undefined)return;
- if(source.schema!=='gig.sec.xbrl.instance.v1'||!Array.isArray(refs)||refs.length<1||refs.length>16||
-    !Array.isArray(bound)||bound.length!==refs.length||typeof base!=='string'||base.length>512||
-    !/^https:\/\/[A-Za-z0-9.-]+(?:\/[^?#\\]*)?$/.test(base)||source.source.source_url!=null&&source.source.source_url!==base)return bad();
- let ordinal=1;
+function linkbaseDestination(ref:LinkbaseRef, base:string){
+ if(!ref||typeof ref.href!=='string'||ref.href.length>512||
+    !/^[A-Za-z0-9._~!$&'()*+,;=:/@-]+$/.test(ref.href)||ref.href.startsWith('//')||
+    ref.href.split('/',1)[0].includes(':')&&!/^https?:\/\/[A-Za-z0-9.-]+\//.test(ref.href)||
+    ref.role!==null&&(typeof ref.role!=='string'||!linkbaseRole.test(ref.role))||
+    !Number.isInteger(ref.source_ordinal)||ref.source_ordinal<2||ref.source_ordinal>30000)return bad();
+ try{return new URL(ref.href,base).href;}catch{return bad();}
+}
+function admitDirectLinkbaseReferences(source:Parsed, graph:Graph) {
+ const plain=source.linkbase_references, inline=source.document_set?.linkbase_references;
+ const plainBound=graph.instance_linkbase_references, inlineBound=graph.inline_linkbase_references;
+ if(plain===undefined&&inline===undefined&&plainBound===undefined&&inlineBound===undefined&&graph.instance_uri===undefined)return;
+ const isInline=source.schema==='gig.sec.xbrl.inline_set.v1', instance=graph.instance_uri;
+ if(isInline?(plain!==undefined||plainBound!==undefined||instance!==undefined):
+    (inline!==undefined||inlineBound!==undefined||typeof instance!=='string'||instance.length>512||
+     !/^https:\/\/[A-Za-z0-9.-]+(?:\/[^?#\\]*)?$/.test(instance)||
+     source.source.source_url!=null&&source.source.source_url!==instance))return bad();
+ const refs=isInline?inline:plain, bound=isInline?inlineBound:plainBound;
+ if(!Array.isArray(refs)||refs.length<1||refs.length>16||!Array.isArray(bound)||bound.length!==refs.length)return bad();
  const roles=new Map<string,string>();
- for(const [i, ref] of refs.entries()){
-  const receipt=bound[i];
-  if(!ref||!receipt||typeof ref.href!=='string'||ref.href.length>512||
-     !/^[A-Za-z0-9._~!$&'()*+,;=:/@-]+$/.test(ref.href)||ref.href.startsWith('//')||
-     ref.href.split('/',1)[0].includes(':')&&!/^https?:\/\/[A-Za-z0-9.-]+\//.test(ref.href)||
-     ref.role!==null&&(typeof ref.role!=='string'||!linkbaseRole.test(ref.role))||
-     !Number.isInteger(ref.source_ordinal)||ref.source_ordinal<=ordinal||ref.source_ordinal>30000)return bad();
-  let uri:string;
-  try{uri=new URL(ref.href,base).href;}catch{return bad();}
-  if(receipt.uri!==uri||receipt.href!==ref.href||receipt.role!==ref.role||receipt.source_ordinal!==ref.source_ordinal||
+ const documents=new Map((source.document_set?.documents??[]).map(row=>[row.uri,row.source.source_sha256]));
+ let priorDocument='', ordinal=1;
+ for(let i=0;i<refs.length;i++){
+  const ref=refs[i], receipt=bound[i];
+  if(!ref||!receipt)return bad();
+  let document=instance as string;
+  if(isInline){
+   const original=ref as InlineLinkbaseRef, recorded=receipt as InlineLinkbaseRef;
+   document=original.document_uri;
+   if(!hash(original.document_sha256)||documents.get(document)!==original.document_sha256||
+      recorded.document_uri!==document||recorded.document_sha256!==original.document_sha256||
+      original.uri!==recorded.uri||document<priorDocument)return bad();
+  }
+  const uri=linkbaseDestination(ref,document);
+  if(document===priorDocument&&ref.source_ordinal<=ordinal||
+     receipt.uri!==uri||receipt.href!==ref.href||receipt.role!==ref.role||receipt.source_ordinal!==ref.source_ordinal||
      !graph.documents.some(doc=>doc.kind==='linkbase'&&doc.uri===uri))return bad();
   if(ref.role!==null&&roles.has(uri)&&roles.get(uri)!==ref.role)return bad();
   if(ref.role!==null)roles.set(uri,ref.role);
+  priorDocument=document;
   ordinal=ref.source_ordinal;
  }
 }
-async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonical_sha256');await identity(g,'canonical_sha256');const inline=s.schema==='gig.sec.xbrl.inline_set.v1';if((inline?g.schema!=='gig.sec.xbrl.dts_set.v1'||g.document_set_sha256!==s.source.source_sha256:s.schema!=='gig.sec.xbrl.instance.v1'||g.schema!=='gig.sec.xbrl.dts.v1'||g.instance_sha256!==s.source.source_sha256)||s.source.issuer_cik!==cik||g.structural_closure!==true||g.unresolved.length||s.unsupported_nodes.length||s.origin!==s.source.origin||g.origin!==s.origin||!Array.isArray(s.facts)||s.facts.length>4096||Object.keys(s.contexts).length>512||Object.keys(s.units).length>128||!g.documents.length||g.documents.length>16||!hash(s.source.source_sha256))bad();const receipts=new Map<string,string>();for(const d of g.documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||receipts.has(d.uri))bad();receipts.set(d.uri,d.sha256)}admitInstanceLinkbaseReferences(s,g);for(const [name,entry]of Object.entries(g.concepts)){const d=entry.declaration;if(!qname(name)||!d||typeof d.abstract!=='boolean'||typeof d.nillable!=='boolean'||d.type!==null&&!qname(d.type)||d.period_type!==null&&!['instant','duration'].includes(d.period_type)||d.balance!==null&&!['debit','credit'].includes(d.balance)||!Array.isArray(entry.source_documents)||!entry.source_documents.length||entry.source_documents.some(uri=>!receipts.has(uri)))bad()}await identity(g.effective_relationships);if(!Array.isArray(g.effective_relationships.networks)||g.effective_relationships.networks.length>64)bad();for(const n of g.effective_relationships.networks){if(!['presentation','calculation'].includes(n.kind)||typeof n.role!=='string'||typeof n.usable!=='boolean'||!Array.isArray(n.arcs)||n.arcs.length>4096||!Array.isArray(n.roots)||!Array.isArray(n.issues)||n.issues.some(v=>typeof v!=='string'))bad();for(const arc of n.arcs)if(!g.concepts[arc.from]||!g.concepts[arc.to]||!Array.isArray(arc.provenance)||!arc.provenance.length||arc.provenance.some(v=>receipts.get(v.source_uri)!==v.source_sha256))bad()}const seen=new Set<string>();
+async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonical_sha256');await identity(g,'canonical_sha256');const inline=s.schema==='gig.sec.xbrl.inline_set.v1';if((inline?g.schema!=='gig.sec.xbrl.dts_set.v1'||g.document_set_sha256!==s.source.source_sha256:s.schema!=='gig.sec.xbrl.instance.v1'||g.schema!=='gig.sec.xbrl.dts.v1'||g.instance_sha256!==s.source.source_sha256)||s.source.issuer_cik!==cik||g.structural_closure!==true||g.unresolved.length||s.unsupported_nodes.length||s.origin!==s.source.origin||g.origin!==s.origin||!Array.isArray(s.facts)||s.facts.length>4096||Object.keys(s.contexts).length>512||Object.keys(s.units).length>128||!g.documents.length||g.documents.length>16||!hash(s.source.source_sha256))bad();const receipts=new Map<string,string>();for(const d of g.documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||receipts.has(d.uri))bad();receipts.set(d.uri,d.sha256)}admitDirectLinkbaseReferences(s,g);for(const [name,entry]of Object.entries(g.concepts)){const d=entry.declaration;if(!qname(name)||!d||typeof d.abstract!=='boolean'||typeof d.nillable!=='boolean'||d.type!==null&&!qname(d.type)||d.period_type!==null&&!['instant','duration'].includes(d.period_type)||d.balance!==null&&!['debit','credit'].includes(d.balance)||!Array.isArray(entry.source_documents)||!entry.source_documents.length||entry.source_documents.some(uri=>!receipts.has(uri)))bad()}await identity(g.effective_relationships);if(!Array.isArray(g.effective_relationships.networks)||g.effective_relationships.networks.length>64)bad();for(const n of g.effective_relationships.networks){if(!['presentation','calculation'].includes(n.kind)||typeof n.role!=='string'||typeof n.usable!=='boolean'||!Array.isArray(n.arcs)||n.arcs.length>4096||!Array.isArray(n.roots)||!Array.isArray(n.issues)||n.issues.some(v=>typeof v!=='string'))bad();for(const arc of n.arcs)if(!g.concepts[arc.from]||!g.concepts[arc.to]||!Array.isArray(arc.provenance)||!arc.provenance.length||arc.provenance.some(v=>receipts.get(v.source_uri)!==v.source_sha256))bad()}const seen=new Set<string>();
  for(const c of Object.values(s.contexts)){if(c.issuer_cik!==cik||! /^[0-9]{1,10}$/.test(c.identifier_lexical)||c.identifier_lexical.padStart(10,'0')!==cik||!Array.isArray(c.dimensions)||!Array.isArray(c.opaque_segment))bad();const per=c.period;if(!(per.kind==='forever'&&per.start===null&&per.end===null||per.kind==='instant'&&per.start===null&&date(per.end)||per.kind==='duration'&&date(per.start)&&date(per.end)&&per.start<=per.end))bad();await identity({issuer_cik:cik,period:per,dimensions:c.dimensions,opaque_segment:c.opaque_segment,sha256:c.semantic_sha256})}
  for(const u of Object.values(s.units)){if(!Array.isArray(u.numerator)||!u.numerator.length||u.numerator.length>8||!Array.isArray(u.denominator)||u.denominator.length>8||[...u.numerator,...u.denominator].some(v=>!qname(v)))bad();await identity({numerator:u.numerator,denominator:u.denominator,sha256:u.semantic_sha256})}
  for(const f of s.facts){if(!hash(f.source_fact_id)||seen.has(f.source_fact_id)||!qname(f.concept)||!s.contexts[f.context_ref]||s.contexts[f.context_ref].semantic_sha256!==f.context_sha256||f.unit_ref!==null&&s.units[f.unit_ref]?.semantic_sha256!==f.unit_sha256)bad();seen.add(f.source_fact_id);const core={...f};delete(core as Partial<SourceFact>).source_fact_id;if(!inline&&core.admission==='CONFLICTED_EXACT_VALUES')core.admission='ADMITTED_PROFILE';await identity({[inline?'document_set_sha256':'source_sha256']:s.source.source_sha256,fact:core,sha256:f.source_fact_id})}

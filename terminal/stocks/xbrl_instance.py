@@ -210,6 +210,12 @@ LINKBASE_ROLES = {
 }
 
 
+def linkbase_href(href):
+    return (type(href) is str and 1 <= len(href) <= 512 and
+            re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:/@-]+", href) and not href.startswith('//') and
+            (':' not in href.split('/', 1)[0] or re.match(r'https?://[A-Za-z0-9.-]+/', href)))
+
+
 def linkbase_reference(node):
     attrs = node.attrs
     href = attrs.get(tag(XL, 'href'))
@@ -218,9 +224,7 @@ def linkbase_reference(node):
     if (set(attrs) - allowed or node.children or node.text().strip() or
             attrs.get(tag(XL, 'type')) != 'simple' or
             attrs.get(tag(XL, 'arcrole')) != 'http://www.w3.org/1999/xlink/properties/linkbase' or
-            not href or len(href) > 512 or
-            not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:/@-]+", href) or href.startswith('//') or
-            ':' in href.split('/', 1)[0] and not re.match(r'https?://[A-Za-z0-9.-]+/', href)):
+            not linkbase_href(href)):
         raise XBRLError('xbrl_linkbase_reference')
     if role is not None and role not in LINKBASE_ROLES:
         raise XBRLError('xbrl_linkbase_reference_role_unsupported')

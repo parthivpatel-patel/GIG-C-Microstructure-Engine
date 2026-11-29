@@ -5,7 +5,7 @@ facts fail the whole batch. Custom types,dimensions/DRS,calculations and complet
 statements remain unverified;no QName/type/unit mapping is guessed here.
 """
 import copy
-from .xbrl_instance import digest,canonical,XBRLError
+from .xbrl_instance import digest,canonical,XBRLError,linkbase_href,LINKBASE_ROLES
 
 def bind_declarations(parsed,dts):
  if type(parsed)is not dict or parsed.get('schema')not in('gig.sec.xbrl.instance.v1','gig.sec.xbrl.inline_set.v1')or digest({k:v for k,v in parsed.items()if k!='canonical_sha256'})!=parsed.get('canonical_sha256'):raise XBRLError('dts_binding_instance_identity')
@@ -13,7 +13,12 @@ def bind_declarations(parsed,dts):
  is_set=parsed['schema']=='gig.sec.xbrl.inline_set.v1'
  if is_set:
   if dts['schema']!='gig.sec.xbrl.dts_set.v1'or parsed['document_set']['sha256']!=dts['document_set_sha256']:raise XBRLError('dts_binding_source_scope')
+  if 'linkbase_references' in parsed['document_set'] or 'inline_linkbase_references' in dts:
+   from .xbrl_dts import inline_linkbase_references
+   if inline_linkbase_references(parsed['document_set'])!=dts.get('inline_linkbase_references'):
+    raise XBRLError('dts_binding_linkbase_reference_scope')
  elif dts['schema']!='gig.sec.xbrl.dts.v1'or parsed['source']['source_sha256']!=dts['instance_sha256']:raise XBRLError('dts_binding_source_scope')
+ if not is_set and 'inline_linkbase_references' in dts:raise XBRLError('dts_binding_linkbase_reference_scope')
  if 'linkbase_references' in parsed or 'instance_linkbase_references' in dts:
   from urllib.parse import urljoin
   from .xbrl_dts import uri
@@ -23,7 +28,13 @@ def bind_declarations(parsed,dts):
       parsed['source'].get('source_url') not in (None,instance)):
    raise XBRLError('dts_binding_linkbase_reference_scope')
   uri(instance)
-  expected=[{**ref,'uri':uri(urljoin(instance,ref['href']))}for ref in refs]
+  expected=[];last=1
+  for ref in refs:
+   if (type(ref)is not dict or set(ref)!={'href','role','source_ordinal'} or not linkbase_href(ref['href']) or
+       ref['role'] is not None and(type(ref['role'])is not str or ref['role']not in LINKBASE_ROLES) or
+       type(ref['source_ordinal'])is not int or not last<ref['source_ordinal']<=30000):
+    raise XBRLError('dts_binding_linkbase_reference_scope')
+   last=ref['source_ordinal'];expected.append({**ref,'uri':uri(urljoin(instance,ref['href']))})
   if expected!=dts.get('instance_linkbase_references'):raise XBRLError('dts_binding_linkbase_reference_scope')
  if parsed['origin']!=dts['origin']or parsed['source']['origin']!=parsed['origin']:raise XBRLError('dts_binding_source_scope')
  selected=[];unverified=0
