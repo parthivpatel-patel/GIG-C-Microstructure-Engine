@@ -39,7 +39,10 @@ def acceptance_ns(value):
     match=re.fullmatch(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})',value)
     if not match:raise ValueError('sec_acceptance_timestamp')
     try:
-        whole=datetime.datetime.fromisoformat(match[1]+match[3].replace('Z','+00:00')).astimezone(datetime.timezone.utc)
+        offset=match[3]
+        if offset!='Z' and (int(offset[1:3])>23 or int(offset[4:])>59):
+            raise ValueError('sec_acceptance_timestamp')
+        whole=datetime.datetime.fromisoformat(match[1]+offset.replace('Z','+00:00')).astimezone(datetime.timezone.utc)
         return int(timestamp_ns(whole.strftime('%Y-%m-%dT%H:%M:%S')+(match[2] or '')+'Z'))
     except (ValueError,OverflowError):raise ValueError('sec_acceptance_timestamp') from None
 

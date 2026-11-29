@@ -9,8 +9,12 @@ export function acceptanceNanoseconds(value:unknown):bigint{
  if(typeof value!=='string'||value.length>40)throw Error('Invalid acceptance clock');
  const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
  if(!m||!date(m[1].slice(0,10))||m[1].slice(11,13)>'23'||m[1].slice(14,16)>'59'||m[1].slice(17,19)>'59')throw Error('Invalid acceptance clock');
- const ms=Date.parse(m[1]+m[3]);if(!Number.isSafeInteger(ms))throw Error('Invalid acceptance clock');
- return BigInt(ms)*1000000n+BigInt((m[2]||'').padEnd(9,'0'));
+ const offset=m[3];
+ if(offset!=='Z'&&(offset.slice(1,3)>'23'||offset.slice(4)>'59'))throw Error('Invalid acceptance clock');
+ const ms=Date.parse(m[1]+offset);if(!Number.isSafeInteger(ms))throw Error('Invalid acceptance clock');
+ const ns=BigInt(ms)*1000000n+BigInt((m[2]||'').padEnd(9,'0'));
+ if(ns<0n||ns>9223372036854775807n)throw Error('Invalid acceptance clock');
+ return ns;
 }
 export function validateAcceptance(raw:unknown,symbol:string,cutoff:string):AcceptanceResult{
  const r=raw as AcceptanceResult,limit=acceptanceNanoseconds(cutoff);
