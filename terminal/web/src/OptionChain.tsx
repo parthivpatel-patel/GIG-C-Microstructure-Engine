@@ -107,6 +107,11 @@ export default function OptionChain({market,busy=false,onPage}:{market:OptionMar
     </Suspense></OptionalBoundary>
    </>}
    {market.next_page_available&&!includePage&&<p>The source advertised more results beyond the available page budget.</p>}
+   {!!receipts.size&&<details><summary>Indicative source receipts</summary>
+    <ul>{Array.from(receipts.values()).map(receipt=><li key={receipt.page}>
+     Page {receipt.page} · {receipt.records} supplied · received <time dateTime={receipt.received_at}>{receipt.received_at}</time> · <code>{receipt.sha256}</code>
+    </li>)}</ul>
+   </details>}
    <p className="panel-note">IV and Greeks are provider estimates. Open interest is unavailable.</p>
   </>}
  </div></section>;
