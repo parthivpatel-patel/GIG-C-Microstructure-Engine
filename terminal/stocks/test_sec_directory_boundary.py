@@ -44,6 +44,38 @@ class RegistryScope(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first['source'],second['source']);self.assertEqual(second['refresh'],'CACHED_ACCEPTED_REFERENCE')
         self.assertEqual(second['source']['integrity']['accepted_rows'],3)
 
+    async def test_public_source_records_cannot_mutate_the_accepted_reference(self):
+        w=self.workspace(fixture())
+        first=await w.refresh_identities()
+        expected=copy.deepcopy(first['source'])
+        cached=await w.refresh_identities()
+        records=(first['source'],cached['source'],w.resolve('AAPL')['identity_source_record'],
+                 w.search('AAPL')['sec_directory']['source'],w.market_search('AAPL')['sec_identity_source'])
+        for record in records:
+            record['sha256']='0'*64
+            record['integrity']['excluded_examples'].append({'injected':True})
+        self.assertEqual(w.issuer_source,expected)
+
+    async def test_directory_reconciles_admitted_exact_tickers_without_aliases(self):
+        from .directory import parse_files
+        from .test_directory import files
+        data=fixture()
+        data['3']={'ticker':'EXMP-A','cik_str':44,'title':'Authored Share Class A'}
+        w=self.workspace(data)
+        await w.refresh_identities()
+        self.assertIsNone(w.directory.view()['issuer_coverage'])
+        w.catalog=parse_files(files(),'OBSERVED_OFFICIAL_RESPONSE')
+        # An observed directory and an authored SEC response must never be paired.
+        self.assertIsNone(w.directory.view()['issuer_coverage'])
+        w.catalog=parse_files(files())
+        coverage=w.directory.view()['issuer_coverage']
+        self.assertEqual(coverage['classification'],'HISTORICAL_SYNTHETIC')
+        self.assertEqual(coverage['directory_snapshot_sha256'],w.catalog.source['snapshot_sha256'])
+        self.assertEqual(coverage['sec_reference_sha256'],w.issuer_source['sha256'])
+        self.assertEqual((coverage['exact_ticker_matches'],coverage['directory_only'],
+                          coverage['sec_reference_only']),(3,3,1))
+        self.assertIsNone(w.resolve('EXMP.A')['cik'])
+
     async def test_reference_diagnostics_do_not_exhaust_browser_stream_budget(self):
         from .test_final import client,quote,packet
         from terminal.server.market_events import MarketEvents

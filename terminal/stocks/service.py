@@ -1,6 +1,7 @@
 """Server-owned fixed-destination read-only data access. Disabled without review gates."""
 import asyncio,datetime,hashlib,hmac,json,os,re,secrets,time
 from collections import OrderedDict
+from copy import deepcopy
 from decimal import Decimal
 import httpx
 from .identity import instrument,search
@@ -240,7 +241,7 @@ class StockWorkspace:
         if ticker in self.issuers:
             row=self.issuers[ticker]
             exchange=self.catalog.rows.get(ticker,{}).get('exchange','UNVERIFIED')
-            return {**row,'exchange':exchange,'currency':'USD','identity_source':'accepted_SEC_company_tickers_response','identity_as_of':self.issuer_source['received_at'],'identity_source_record':self.issuer_source}
+            return {**row,'exchange':exchange,'currency':'USD','identity_source':'accepted_SEC_company_tickers_response','identity_as_of':self.issuer_source['received_at'],'identity_source_record':deepcopy(self.issuer_source)}
         try:
             seed=instrument(ticker)
             if ticker in self.catalog.rows:
@@ -257,7 +258,7 @@ class StockWorkspace:
         now=self.clock()
         if self.sec_identity_accepted is not None and 0<=now-self.sec_identity_accepted<60:
             self.directory.sec_status='CACHED_ACCEPTED_REFERENCE'
-            return {'schema':'gig.sec.identity.v1','count':len(self.issuers),'source':self.issuer_source,'refresh':'CACHED_ACCEPTED_REFERENCE','next_refresh_seconds':60-(now-self.sec_identity_accepted)}
+            return {'schema':'gig.sec.identity.v1','count':len(self.issuers),'source':deepcopy(self.issuer_source),'refresh':'CACHED_ACCEPTED_REFERENCE','next_refresh_seconds':60-(now-self.sec_identity_accepted)}
         if self.lock.locked():raise AccessError('upstream_refresh_busy')
         async with self.lock:
             async with asyncio.timeout(10):
@@ -275,13 +276,13 @@ class StockWorkspace:
                 self.issuers,self.issuer_source=rows,source
                 self.sec_identity_accepted=accepted
                 self.directory.sec_status='ACCEPTED'
-        return {'schema':'gig.sec.identity.v1','count':len(rows),'source':source}
+        return {'schema':'gig.sec.identity.v1','count':len(rows),'source':deepcopy(source)}
     def search(self,query):
         found=self.catalog.search(query);q=query.strip().casefold()
         symbols=[r['symbol'] for r in found['results']]
         extra=sorted(s for s,r in self.issuers.items() if q in s.casefold() or q in r['company_name'].casefold())
         symbols=list(dict.fromkeys(symbols+extra))[:20]
-        return {'results':[self.resolve(s) for s in symbols],'scope':found['scope'],'directory':{k:found[k] for k in ('catalog_count','source','reason')},'sec_directory':{'count':len(self.issuers),'source':self.issuer_source}}
+        return {'results':[self.resolve(s) for s in symbols],'scope':found['scope'],'directory':{k:found[k] for k in ('catalog_count','source','reason')},'sec_directory':{'count':len(self.issuers),'source':deepcopy(self.issuer_source)}}
     def market_identity(self,ticker):
         try:return self.catalog.instrument(ticker)
         except ValueError:
@@ -298,7 +299,7 @@ class StockWorkspace:
         matches=[s for s,r in self.issuers.items() if q in s.casefold() or q in r['company_name'].casefold()]
         chosen=list(dict.fromkeys(symbols+sorted(matches)))[:20]
         total=len({s for s in self.catalog.rows if q in s.casefold() or q in self.catalog.rows[s]['name'].casefold()}|set(matches))
-        return {**found,'results':[self.market_identity(s) for s in chosen],'matches':total,'returned':len(chosen),'catalog_count':len(set(self.catalog.rows)|set(self.issuers)),'source':{**found['source'],'authority':'CONFIGURED_AND_ACCEPTED_SEC_IDENTITIES_NOT_ENTITLEMENT','as_of':None} if self.issuers else found['source'],'sec_identity_source':self.issuer_source,'scope':'Identity discovery only;not current provider asset support,SEC fact availability or streaming entitlement'}
+        return {**found,'results':[self.market_identity(s) for s in chosen],'matches':total,'returned':len(chosen),'catalog_count':len(set(self.catalog.rows)|set(self.issuers)),'source':{**found['source'],'authority':'CONFIGURED_AND_ACCEPTED_SEC_IDENTITIES_NOT_ENTITLEMENT','as_of':None} if self.issuers else found['source'],'sec_identity_source':deepcopy(self.issuer_source),'scope':'Identity discovery only;not current provider asset support,SEC fact availability or streaming entitlement'}
     def permission(self,provider):
         e=self.environment
         if provider=='sec':

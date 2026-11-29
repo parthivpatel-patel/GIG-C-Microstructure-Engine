@@ -123,6 +123,21 @@ def _build_catalog(files,origin,previous):
  catalog=parse_files(files,origin)
  return catalog,reconcile_catalog(previous,catalog)
 
+def reconcile_issuer_coverage(catalog,issuers,issuer_source):
+ """Count exact ticker membership across two admitted, comparable sources."""
+ listing_source=catalog.source
+ if (not issuer_source or not listing_source.get('snapshot_sha256')
+     or listing_source['classification']!=issuer_source.get('classification')):
+  return None
+ shared=sum(ticker in issuers for ticker in catalog.rows)
+ return {'schema':'gig.market.directory_sec_coverage.v1',
+         'classification':listing_source['classification'],
+         'directory_snapshot_sha256':listing_source['snapshot_sha256'],
+         'sec_reference_sha256':issuer_source['sha256'],
+         'exact_ticker_matches':shared,'directory_only':len(catalog.rows)-shared,
+         'sec_reference_only':len(issuers)-shared,
+         'scope':'Admitted routable ticker overlap only; aliases and company names are excluded'}
+
 class DirectoryService:
  def __init__(self,workspace,fetcher=None,clock=time.monotonic):
   self.workspace=workspace;self.fetcher=fetcher;self.clock=clock;self.last_attempt=None;self.lock=asyncio.Lock();self.state={'status':'NOT_LOADED','last_error':None,'accepted_count':0,'last_success':None}
@@ -186,7 +201,8 @@ class DirectoryService:
   elif self.state.get('reconciliation') and catalog.source.get('snapshot_sha256')!=self.state['reconciliation']['snapshot_sha256']:
    state={'status':'SUPERSEDED','last_error':None,'accepted_count':0,'last_success':None}
   else:state=self.state
-  return {**deepcopy(state),'approved':self.approved(),'source':deepcopy(catalog.source),'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':deepcopy(self.workspace.issuer_source),'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
+  issuer_coverage=reconcile_issuer_coverage(catalog,self.workspace.issuers,self.workspace.issuer_source)
+  return {**deepcopy(state),'approved':self.approved(),'source':deepcopy(catalog.source),'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':deepcopy(self.workspace.issuer_source),'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'issuer_coverage':issuer_coverage,'asset_reference':self.workspace.asset_reference.view()}
  async def run(self):
   while True:
    if self.approved():
