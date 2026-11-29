@@ -20,7 +20,7 @@ def configured_permission(environment,provider='kraken'):
     if provider not in ('kraken','coinbase'):raise ProviderError('configuration')
     prefix='GIG_LIVE_' if provider=='kraken' else 'GIG_COINBASE_'
     reference=environment.get(prefix+'PERMISSION_REFERENCE','')
-    if len(reference)>256 or any(ord(x)<32 for x in reference):
+    if type(reference)is not str or len(reference)>256 or any(not 32<=ord(x)<=126 for x in reference):
         raise ProviderError('permission_reference')
     return Permission(environment.get(prefix+'PROTOCOL_REVIEWED')=='1',
         environment.get(prefix+'PRIVATE_DISPLAY_APPROVED')=='1',
@@ -48,6 +48,8 @@ class FeedSupervisor:
         self.permission=None;self.pending=False;self.capture=None
         self.subscribed_depth=10
         self.session_profile=None;self.coordinator=None;self.capture_token=None
+        self.aggressor_side_reviewed=False
+        self.application_ping_enabled=False
         self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
         self.exchange_status_receipt=None
         self.application_probe_receipt=None
@@ -104,7 +106,7 @@ class FeedSupervisor:
             self.capture_token=None;self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
             self.exchange_ns=self.received_at_ns=None
             from terminal.l2_research import ResearchWindow
-            self.research=ResearchWindow(aggressor_side_confirmed=self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1',
+            self.research=ResearchWindow(aggressor_side_confirmed=self.aggressor_side_reviewed,
                                          require_trade_boundary=True)
             self.research_cache=None;self.research_cache_until=0
             return
@@ -122,7 +124,7 @@ class FeedSupervisor:
         self.exchange_ns=self.received_at_ns=None
         adapter.connect()
         from terminal.l2_research import ResearchWindow
-        self.research=ResearchWindow(aggressor_side_confirmed=self.provider=='kraken' and self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1',
+        self.research=ResearchWindow(aggressor_side_confirmed=self.aggressor_side_reviewed,
                                      require_trade_boundary=True)
         self.research_cache=None;self.research_cache_until=0
 
@@ -235,6 +237,8 @@ class FeedSupervisor:
             self.state, self.reason = 'ERROR', error.code
             raise
         self.session_profile=profile;self.capture_token=None
+        self.aggressor_side_reviewed=provider=='kraken' and self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1'
+        self.application_ping_enabled=provider=='kraken' and self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1'
         if profile is not None:self.capture=None
         self.reconnects=self.messages=self.failures=self.consecutive_failures=0
         self._new_book();self.stop_event=asyncio.Event()
@@ -248,6 +252,12 @@ class FeedSupervisor:
             current=configured_permission(self.environment,self.provider)
             current.require_live()
             if current!=self.permission or self.environment.get(enabled)!='1':raise ProviderError('provider_permission_changed')
+            if self.provider=='kraken':
+                profile=self.environment.get('GIG_LIVE_KRAKEN_SESSION_PROFILE')
+                if (profile!=self.session_profile or self._configured_joint_depth(profile)!=self.subscribed_depth or
+                    self.aggressor_side_reviewed!=(self.environment.get('GIG_LIVE_AGGRESSOR_SIDE_REVIEWED')=='1') or
+                    self.application_ping_enabled!=(self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1')):
+                    raise ProviderError('provider_permission_changed')
         except ProviderError:
             raise ProviderError('provider_permission_changed')from None
 
@@ -275,14 +285,12 @@ class FeedSupervisor:
                         options['book_close_commands']=commands
                 if self.observed_transport:
                     provider=self.provider
-                    use_probe=provider=='kraken' and self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1'
                     def scope():
-                        if (epoch!=self.epoch or self.stop_event.is_set() or provider!=self.provider or
-                                provider=='kraken' and use_probe!=(self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1')):
+                        if epoch!=self.epoch or self.stop_event.is_set() or provider!=self.provider:
                             raise ProviderError('provider_permission_changed')
                         self._require_active_permission()
                     options['require_scope']=scope
-                    if use_probe:
+                    if self.application_ping_enabled:
                         segment=f'kraken:{epoch}:{self.reconnects}'
                         def admitted_probe(receipt):
                             scope()
