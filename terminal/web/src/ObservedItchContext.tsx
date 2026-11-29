@@ -12,7 +12,9 @@ type Row={message_type:string;frame_offset:string;ordinal:string;stock_locate:st
 type Report={schema:string;source:{source_sha256:string;session_date:string|null;first_frame:string;first_ordinal:string};
  capture_bytes:string;accepted_records:string;framed_records:string;consumed_bytes:string;consumed_sha256:string;
  full_l3_complete:false;native_replay_eligible:false;input_complete:boolean;session_complete:boolean;
- error:null|{field:string;offset:string};recent_records:Row[]};
+ error:null|{field:string;offset:string};recent_records:Row[];
+ container?:{profile:string;container_sha256:string;container_bytes:string;decoded_sha256:string;
+             decoded_bytes:string;member_trailer_verified:true;members?:string}};
 
 function admit(raw:unknown):Report{
  const r=raw as Report;
@@ -22,10 +24,24 @@ function admit(raw:unknown):Report{
   throw Error('Invalid observed ITCH context receipt');
  const bytes=uint(r.capture_bytes),consumed=uint(r.consumed_bytes),accepted=uint(r.accepted_records),framed=uint(r.framed_records);
  const start=uint(r.source.first_frame),first=uint(r.source.first_ordinal);
+ if(r.source.session_date!==null){
+  const date=r.source.session_date;
+  const clock=typeof date==='string'&&/^\d{4}-\d\d-\d\d$/.test(date)?Date.parse(date+'T00:00:00Z'):NaN;
+  if(!Number.isFinite(clock)||new Date(clock).toISOString().slice(0,10)!==date)
+   throw Error('Invalid ITCH capture date');
+ }
  if(bytes<1n||bytes>33554432n||consumed>bytes||accepted>framed||framed>100000n||
     BigInt(r.recent_records.length)!==(accepted<64n?accepted:64n)||
     r.input_complete&&(consumed!==bytes||r.error!==null))
   throw Error('Invalid ITCH capture boundary');
+ if(r.container!==undefined){
+  const c=r.container;
+  if(!c||!hash(c.container_sha256)||c.decoded_sha256!==r.source.source_sha256||uint(c.decoded_bytes)!==bytes||
+     uint(c.container_bytes)<1n||uint(c.container_bytes)>33554432n||c.member_trailer_verified!==true||
+     (c.profile==='SINGLE_GZIP_MEMBER_V1'?c.members!==undefined:
+      c.profile!=='GZIP_MEMBERS_V1'||uint(c.members)<1n||uint(c.members)>16n))
+   throw Error('Invalid ITCH compression receipt');
+ }
  let previous=start-1n;
  for(const [i,row] of r.recent_records.entries()){
   const offset=uint(row?.frame_offset);
@@ -67,6 +83,7 @@ export function ObservedItchContext(){
   {result&&<>
    <p role="status">{result.accepted_records} accepted of {result.framed_records} framed · {result.consumed_bytes} of {result.capture_bytes} bytes consumed</p>
    <p>Capture date {result.source.session_date??'unavailable'} · source <code>{result.source.source_sha256}</code></p>
+   {result.container&&<p>Gzip container · {result.container.members??'1'} verified member(s) · <code>{result.container.container_sha256}</code></p>}
    {result.error&&<p>Stopped at frame offset {result.error.offset} · {result.error.field}</p>}
    <div className="atlas-table-scroll" role="region" tabIndex={0} aria-label="Recent ITCH records"><table>
     <caption>Recent parsed records in capture order</caption><thead><tr><th scope="col">Ordinal</th><th scope="col">Offset</th>
