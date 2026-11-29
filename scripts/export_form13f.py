@@ -23,7 +23,7 @@ def main(argv=None):
     except (ValueError,OSError,RuntimeError):
         print('Supplied Form 13F information table or manifest rejected.',file=sys.stderr)
         return 1
-    sys.stdout.buffer.write(canonical(result)+b'\n')
+    sys.stdout.buffer.write(canonical(result))
     return 0
 
 
