@@ -16,7 +16,12 @@ QNAME_NIL_PROFILE='TYPED_DOMAIN_SCALAR_V3'
 TEMPORAL_PROFILE='TYPED_DOMAIN_SCALAR_V4'
 SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
 TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay')}
-STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language')}
+STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN')}
+NAME_LEXICAL={
+ 'Name':r'[A-Za-z_:][A-Za-z0-9_.:-]*',
+ 'NCName':r'[A-Za-z_][A-Za-z0-9_.-]*',
+ 'NMTOKEN':r'[A-Za-z0-9_.:-]+',
+}
 XML_NAMESPACE='http://www.w3.org/XML/1998/namespace'
 NCNAME=re.compile('[A-Za-z_][A-Za-z0-9_.-]{0,127}')
 MAX_RECORDS=4096;MAX_OUTPUT=8*1024*1024;MAX_TEXT=4096
@@ -116,6 +121,37 @@ def _temporal(lexical,kind):
    raise XBRLError('typed_temporal_clock')
  return {'validation':'TEMPORAL_LEXICAL_VALIDATED','timezone_present':zone is not None}
 
+def _string_value(text,kind,collapse):
+ if collapse or kind not in ('string','normalizedString'):
+  value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
+ elif kind=='normalizedString':
+  value=re.sub('[\t\r\n]',' ',text)
+ else:
+  value=text
+ if kind=='language' and not re.fullmatch('[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*',value):
+  raise XBRLError('typed_language_lexical')
+ if kind in NAME_LEXICAL and not re.fullmatch(NAME_LEXICAL[kind],value):
+  raise XBRLError('typed_ascii_xml_name_lexical')
+ return value
+
+def _named_string(declared,definitions,types):
+ # XSD 1.0 Datatypes 3.3 and 4.3.6. Complex content and other facets
+ # keep their unsupported disposition. Never infer a base from a type name.
+ current=declared;path=[];seen=set();collapse=False
+ while current not in STRING_TYPES and current!=tag(XS,'string'):
+  if current in seen or len(path)>=8:return None
+  seen.add(current)
+  entry=definitions.get(current)
+  if (entry is None or set(types.get(current,()))!={tag(XS,'simpleType')}
+      or entry['declaration']['unsupported'] or 'derivation'in entry['declaration']):
+   return None
+  record=entry['declaration']
+  if any(f['kind']!='whiteSpace' or f['value']!='collapse' for f in record['facets']):return None
+  collapse=collapse or bool(record['facets'])
+  path.append({'type':current,**entry});current=record['base']
+  if current is None:return None
+ return current,path,collapse
+
 
 def _scalar(member,domain,dts,types,*,profile=PROFILE):
  if type(member)is not dict or set(member)-{'name','attributes','namespaces','text','children','content_order'}or not {'name','attributes','namespaces','text','children'}<=set(member):raise XBRLError('typed_member_tree_contract')
@@ -150,10 +186,16 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
    return None,{'resolved_type':declared,**_temporal(lexical,TEMPORAL_TYPES[declared])}
   if declared in STRING_TYPES:
    kind=STRING_TYPES[declared]
-   normalized=re.sub('[ \t\r\n]+',' ',text).strip(' ') if kind!='normalizedString' else re.sub('[\t\r\n]',' ',text)
-   if kind=='language'and not re.fullmatch('[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*',normalized):
-    raise XBRLError('typed_language_lexical')
+   normalized=_string_value(text,kind,False)
    return None,{'resolved_type':declared,'validation':'XML_WHITESPACE_NORMALIZED','normalized_value':normalized}
+  string_type=_named_string(declared,dts.get('type_declarations',{}),types)
+  if string_type is not None:
+   base,path,collapse=string_type
+   result={'resolved_type':base,'declared_type':declared,'restrictions':path}
+   if nil:result['validation']='DECLARED_NIL_TYPED_SCALAR'
+   else:result.update(validation='XML_WHITESPACE_NORMALIZED',normalized_value=_string_value(
+       text,STRING_TYPES.get(base,'string'),collapse))
+   return None,result
  if declared==tag(XS,'QName') and expanded:
   return None,{'resolved_type':declared,'validation':'QNAME_LEXICAL_VALIDATED',
                'expanded_value':_qname_value(lexical,member['namespaces'])}
