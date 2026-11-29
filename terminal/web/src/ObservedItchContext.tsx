@@ -15,7 +15,8 @@ type Report={schema:string;source:{source_sha256:string;session_date:string|null
  error:null|{field:string;offset:string};recent_records:Row[];
  container?:{profile:string;container_sha256:string;container_bytes:string;decoded_sha256:string;
              decoded_bytes:string;member_trailer_verified:true;members?:string;
-             verified_member_boundaries?:{compressed_end:string;decompressed_end:string}[]}};
+             verified_member_boundaries?:{compressed_end:string;decompressed_end:string;
+              compressed_sha256?:string;decompressed_sha256?:string}[]}};
 
 function admit(raw:unknown):Report{
  const r=raw as Report;
@@ -48,7 +49,9 @@ function admit(raw:unknown):Report{
    let compressed=0n,decoded=0n;
    for(const end of boundaries){
     const nextCompressed=uint(end?.compressed_end),nextDecoded=uint(end?.decompressed_end);
-    if(nextCompressed<=compressed||nextDecoded<decoded)throw Error('Invalid ITCH member boundary');
+    if(nextCompressed<=compressed||nextDecoded<decoded||
+       (end.compressed_sha256!==undefined||end.decompressed_sha256!==undefined)&&
+       (!hash(end.compressed_sha256)||!hash(end.decompressed_sha256)))throw Error('Invalid ITCH member boundary');
     compressed=nextCompressed;decoded=nextDecoded;
    }
    if(compressed!==uint(c.container_bytes)||decoded!==bytes)throw Error('Invalid ITCH member totals');
@@ -99,6 +102,7 @@ export function ObservedItchContext(){
    {result.container?.verified_member_boundaries&&<details><summary>Verified gzip member boundaries</summary>
     <ol>{result.container.verified_member_boundaries.map(end=><li key={end.compressed_end}>
      Compressed bytes through trailer {end.compressed_end} · decoded bytes {end.decompressed_end}
+     {end.compressed_sha256&&<p>Compressed member <code>{end.compressed_sha256}</code> · decoded member <code>{end.decompressed_sha256}</code></p>}
     </li>)}</ol>
    </details>}
    {result.error&&<p>Stopped at frame offset {result.error.offset} · {result.error.field}</p>}

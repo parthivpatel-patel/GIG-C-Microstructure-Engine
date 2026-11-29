@@ -85,7 +85,17 @@ def inspect_observed_gzip_source(source,admission,*,container_sha256,container='
                          'decoded_sha256':admission.source_sha256,'decoded_bytes':str(len(decoded)),
                          'member_trailer_verified':True}
     if multiple:result['container']['members']=count
-    if boundaries is not None:result['container']['verified_member_boundaries']=boundaries
+    if boundaries is not None:
+        left=decoded_left=0
+        encoded_view=memoryview(source)
+        decoded_view=memoryview(decoded)
+        for boundary in boundaries:
+            right=int(boundary['compressed_end'])
+            decoded_right=int(boundary['decompressed_end'])
+            boundary['compressed_sha256']=hashlib.sha256(encoded_view[left:right]).hexdigest()
+            boundary['decompressed_sha256']=hashlib.sha256(decoded_view[decoded_left:decoded_right]).hexdigest()
+            left,decoded_left=right,decoded_right
+        result['container']['verified_member_boundaries']=boundaries
     return result
 
 
