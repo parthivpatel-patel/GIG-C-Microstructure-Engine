@@ -5,19 +5,26 @@ import asyncio,json
 from .kraken import ProviderError,MAX_PAYLOAD
 
 SYMBOLS={'BTC/USD':'BTC-USD','ETH/USD':'ETH-USD'}
-async def live_messages(permission,*,stop,symbol='BTC/USD'):
+async def live_messages(permission,*,stop,symbol='BTC/USD',require_scope=None):
     permission.require_live()
+    if require_scope is not None:require_scope()
     if symbol not in SYMBOLS:raise ProviderError('coinbase_configuration')
     import websockets.asyncio.client
     class FixedEndpoint(websockets.asyncio.client.connect):
         def process_redirect(self,error):return error
     async with FixedEndpoint('wss://ws-feed.exchange.coinbase.com/',max_size=MAX_PAYLOAD,max_queue=4,
             open_timeout=10,close_timeout=3,ping_interval=20,ping_timeout=10) as ws:
-        await ws.send(json.dumps({'type':'subscribe','product_ids':[SYMBOLS[symbol]],'channels':['level2','matches','heartbeat']}))
+        if require_scope is not None:require_scope()
+        if stop.is_set():return
+        async with asyncio.timeout(3):
+            await ws.send(json.dumps({'type':'subscribe','product_ids':[SYMBOLS[symbol]],'channels':['level2','matches','heartbeat']}))
         while not stop.is_set():
+            if require_scope is not None:require_scope()
             try:raw=await asyncio.wait_for(ws.recv(),1)
             except asyncio.TimeoutError:continue
             if type(raw) is not str:raise ProviderError('coinbase_text_frame_required')
+            if stop.is_set():return
+            if require_scope is not None:require_scope()
             yield raw
 
 

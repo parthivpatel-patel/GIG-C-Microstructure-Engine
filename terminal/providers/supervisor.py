@@ -205,6 +205,9 @@ class FeedSupervisor:
         if epoch!=self.epoch:raise ProviderError('control_command_superseded')
         if self.provider!=provider:self.capture=None
         self.provider=provider;self.symbol=symbol
+        self.session_profile=None;self.coordinator=None;self.adapter=None;self.aggregate=None
+        self.coordinated_receipt=None;self.exchange_status_receipt=None;self.application_probe_receipt=None
+        self.joint_sources={}
         if self.observed_transport:
             if provider=='kraken':self.transport=live_messages
             else:
@@ -231,8 +234,7 @@ class FeedSupervisor:
         except ProviderError as error:
             self.state, self.reason = 'ERROR', error.code
             raise
-        self.session_profile=profile;self.coordinator=None;self.capture_token=None;self.coordinated_receipt=None;self.joint_sources={}
-        self.exchange_status_receipt=None
+        self.session_profile=profile;self.capture_token=None
         if profile is not None:self.capture=None
         self.reconnects=self.messages=self.failures=self.consecutive_failures=0
         self._new_book();self.stop_event=asyncio.Event()
@@ -271,11 +273,12 @@ class FeedSupervisor:
                             self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_JOINT_UNSUBSCRIBE')=='1'):
                         commands=asyncio.Queue(maxsize=1)
                         options['book_close_commands']=commands
-                if self.provider=='kraken' and self.observed_transport:
-                    use_probe=self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1'
+                if self.observed_transport:
+                    provider=self.provider
+                    use_probe=provider=='kraken' and self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1'
                     def scope():
-                        if (epoch!=self.epoch or self.stop_event.is_set() or
-                                use_probe!=(self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1')):
+                        if (epoch!=self.epoch or self.stop_event.is_set() or provider!=self.provider or
+                                provider=='kraken' and use_probe!=(self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1')):
                             raise ProviderError('provider_permission_changed')
                         self._require_active_permission()
                     options['require_scope']=scope
