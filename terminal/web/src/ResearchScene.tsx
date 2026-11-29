@@ -1,3 +1,4 @@
+import {FullscreenButton} from './FullscreenButton';
 import { bindCameraMotion, OrbitButton } from './OrbitMotion';
 import type { CameraMotion } from './OrbitMotion';
 import { useEffect, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ export default function ResearchScene({ plot, voxels, onFailure, orbitPaused, on
     const pausedRef = useRef(orbitPaused);
     pausedRef.current = orbitPaused;
     const orbit = {paused:orbitPaused,current:pausedRef,toggle:onOrbitToggle};
+    const fullscreen = useRef<HTMLElement>(null);
     const host = useRef<HTMLDivElement>(null), runtime = useRef<{
         renderer: THREE.WebGLRenderer;
         scene: THREE.Scene;
@@ -157,5 +159,5 @@ export default function ResearchScene({ plot, voxels, onFailure, orbitPaused, on
         number,
         number
     ]); r.controls.target.set(0, 2, 0); r.controls.update(); r.draw(); };
-    return <><div className="research-camera-controls"><OrbitButton paused={orbit.paused} onToggle={orbit.toggle}/><button onClick={() => camera('perspective')}>Reset research camera</button><button onClick={() => camera('top')}>Top camera</button><button onClick={() => camera('front')}>Front camera</button><button onClick={() => void host.current?.requestFullscreen().catch(() => setInspection('Fullscreen unavailable;embedded view retained.'))}>Fullscreen research</button></div><div ref={host} className="advanced-research-canvas"/><p className="research-inspection" role="status">{inspection}</p></>;
+    return <section ref={fullscreen} className="gig-fullscreen-surface" aria-label="Research camera and scene"><div className="research-camera-controls"><OrbitButton paused={orbit.paused} onToggle={orbit.toggle}/><button onClick={() => camera('perspective')}>Reset research camera</button><button onClick={() => camera('top')}>Top camera</button><button onClick={() => camera('front')}>Front camera</button><FullscreenButton target={fullscreen} label="Fullscreen research" onUnavailable={()=>setInspection('Fullscreen unavailable. The embedded view is available.')} /></div><div ref={host} className="advanced-research-canvas"/><p className="research-inspection" role="status">{inspection}</p></section>;
 }
