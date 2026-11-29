@@ -6,22 +6,27 @@ namespace gig::python {
 class NativeReplay {
     TrackedResource memory_;
     ReplayEngine engine_;
+    static std::size_t snapshot_depth(py::handle wire){
+        const auto depth=read<std::size_t>(wire);
+        if(depth>4096)bad(ErrorCode::capacity,"binding.snapshot_depth");
+        return depth;
+    }
 public:
-    NativeReplay(InstrumentRules r,ReplayConfig c,BookLimits l,std::size_t budget):memory_(std::pmr::get_default_resource(),budget),engine_(take(ReplayEngine::create(r,c,l,&memory_))) {if(l.max_snapshot_depth>4096)bad(ErrorCode::capacity,"binding.snapshot_depth");}
+    NativeReplay(InstrumentRules r,ReplayConfig c,BookLimits l,std::size_t budget):memory_(std::pmr::get_default_resource(),budget),engine_(take(ReplayEngine::create(r,c,l,&memory_))) {}
     NativeReplay(const ReplayStateImage& image,InstrumentRules rules,ReplayConfig config,BookLimits limits,std::string_view canonical,std::size_t budget)
         :memory_(std::pmr::get_default_resource(),budget),engine_(take(ReplayEngine::restore(image,rules,config,limits,canonical,&memory_))) {}
     py::dict checkpoint(){return api([&](){return envelope("gig.replay_checkpoint",write(take(engine_.checkpoint(&memory_))));});}
     py::dict apply(py::handle event){return mutate([&](){auto e=read<MarketEvent>(body(event,"gig.event"));return engine_.apply(e);});}
     py::dict reset(py::handle event,py::handle plan){return mutate([&](){auto e=read<MarketEvent>(body(event,"gig.event"));auto p=read<RestartPlan>(plan);return engine_.reset(e,p);});}
     py::dict recover(py::handle event){return mutate([&](){auto e=read<MarketEvent>(body(event,"gig.event"));return engine_.recover(e);});}
-    py::dict snapshot(py::handle depth){return api([&](){return snapshot_wire(take(engine_.depth(read<std::size_t>(depth))));});}
+    py::dict snapshot(py::handle depth){return api([&](){return snapshot_wire(take(engine_.depth(snapshot_depth(depth))));});}
     py::dict quote_observation(py::handle timestamp,py::handle clock) {
         return api([&](){
             auto snapshot=take(engine_.depth(1));
             return write(take(analytics::quote_observation(snapshot,read<EventTimestamp>(timestamp),read<Identity>(clock))));
         });
     }
-    py::dict metrics(py::handle depth){return api([&](){auto d=read<std::size_t>(depth);auto snapshot=take(engine_.depth(d));return book_metrics_wire(take(analytics::calculate(snapshot,d)));});}
+    py::dict metrics(py::handle depth){return api([&](){auto d=snapshot_depth(depth);auto snapshot=take(engine_.depth(d));return book_metrics_wire(take(analytics::calculate(snapshot,d)));});}
     py::dict canonical(){return api([&]()->py::object{auto s=take(engine_.canonical());if(s.size()>33554432)bad(ErrorCode::capacity,"binding.canonical_export");return py::str(s.data(),s.size());});}
     py::dict status(){return api([&]()->py::object{py::dict d;d["needs_recovery"]=engine_.needs_recovery();d["journal_size"]=write(engine_.journal_size());d["pmr_live_bytes"]=write(memory_.stats().live_bytes);d["pmr_peak_bytes"]=write(memory_.stats().peak_bytes);d["pmr_allocations"]=write(memory_.stats().allocations);d["pmr_deallocations"]=write(memory_.stats().deallocations);return d;});}
 };
@@ -43,7 +48,13 @@ PYBIND11_MODULE(_native,m){
     m.attr("__version__")="0.1.1";m.attr("schema_version")="1.0";m.attr("__compiler__")=__VERSION__;m.attr("__build_type__")=GIG_PYTHON_BUILD_TYPE;m.attr("__config_flags__")=GIG_PYTHON_CONFIG_FLAGS;m.attr("__target_flags__")=GIG_PYTHON_TARGET_FLAGS;m.attr("__core_flags__")=GIG_PYTHON_CORE_FLAGS;m.attr("__python__")=PY_VERSION;m.attr("__pybind11__")=std::to_string(PYBIND11_VERSION_MAJOR)+"."+std::to_string(PYBIND11_VERSION_MINOR)+"."+std::to_string(PYBIND11_VERSION_PATCH);
     py::class_<NativeReplay>(m,"_Replay").def("checkpoint",&NativeReplay::checkpoint).def("apply",&NativeReplay::apply).def("reset",&NativeReplay::reset).def("recover",&NativeReplay::recover).def("snapshot",&NativeReplay::snapshot).def("metrics",&NativeReplay::metrics).def("quote_observation",&NativeReplay::quote_observation).def("canonical",&NativeReplay::canonical).def("status",&NativeReplay::status);
     py::class_<NativeSimulation>(m,"_Simulation").def("submit",&NativeSimulation::submit).def("cancel",&NativeSimulation::cancel).def("advance",&NativeSimulation::advance).def("snapshot",&NativeSimulation::snapshot).def("canonical",&NativeSimulation::canonical).def("queue",&NativeSimulation::queue);
-    m.def("new_replay",[](py::handle rules,py::handle config,py::handle limits,py::handle budget){return api([&](){return py::cast(std::make_unique<NativeReplay>(read<InstrumentRules>(rules),read<ReplayConfig>(config),read<BookLimits>(limits),read<std::size_t>(budget)));});});
+    m.def("new_replay",[](py::handle rules,py::handle config,py::handle limits,py::handle budget){
+        return api([&](){
+            const auto admitted=read<BookLimits>(limits);
+            if(admitted.max_snapshot_depth>4096)bad(ErrorCode::capacity,"binding.snapshot_depth");
+            return py::cast(std::make_unique<NativeReplay>(read<InstrumentRules>(rules),read<ReplayConfig>(config),admitted,read<std::size_t>(budget)));
+        });
+    });
     m.def("restore_replay",[](py::handle image,py::handle rules,py::handle config,py::handle limits,py::handle canonical,py::handle budget){return api([&](){
         auto state=read<ReplayStateImage>(body(image,"gig.replay_checkpoint"));auto expected=text(canonical,33554432);
         return py::cast(std::make_unique<NativeReplay>(state,read<InstrumentRules>(rules),read<ReplayConfig>(config),read<BookLimits>(limits),expected,read<std::size_t>(budget)));

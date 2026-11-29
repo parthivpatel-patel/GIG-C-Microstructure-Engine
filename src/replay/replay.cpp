@@ -34,6 +34,23 @@ void consume(StreamCursor& c,SequenceNumber seq,std::uint32_t sub,std::uint32_t 
 void write_start(detail::CanonicalWriter& w,const StreamStart& s) {
     w.number(s.venue.value());detail::canonical_scope(w,s.scope);w.token(s.dataset);w.token(s.dataset_version);w.number(s.first_sequence.value());w.number(s.rank);
 }
+Error replay_config_check(const InstrumentRules& rules,const ReplayConfig& config) noexcept {
+    if (const auto e=plan_check(config.streams,config.session,rules.venue)) return e;
+    if (config.ordering!=OrderingPolicy::capture_ordinal && config.ordering!=OrderingPolicy::timestamp_rank) return {ErrorCode::invalid_enum,"ordering_policy"};
+    if (config.initial_state!=InitialBookState::requires_snapshot && config.initial_state!=InitialBookState::declared_empty) return {ErrorCode::invalid_enum,"initial_book_state"};
+    if (config.max_journal_records==0 || config.max_journal_records>100000) return {ErrorCode::capacity,"journal.limit"};
+    if (static_cast<unsigned>(config.timestamp_clock.reason)>static_cast<unsigned>(MissingReason::not_applicable) ||
+        config.timestamp_clock.data.has_value()!=(config.timestamp_clock.reason==MissingReason::none)) return {ErrorCode::inconsistent_metadata,"timestamp_clock"};
+    if (config.ordering==OrderingPolicy::timestamp_rank && !config.timestamp_clock.data) return {ErrorCode::missing_metadata,"timestamp_clock"};
+    if (const auto e=valid_list(config.additional_instruments,"additional_instruments")) return e;
+    for (std::size_t i=0;i<config.additional_instruments.count;++i) {
+        const auto& r=*config.additional_instruments.items[i];
+        if (const auto e=validate(r)) return {e.code,e.field,i};
+        if (r.venue!=rules.venue || r.instrument==rules.instrument) return {ErrorCode::duplicate,"additional_instruments",i};
+        for (std::size_t j=0;j<i;++j) if (r.instrument==config.additional_instruments.items[j]->instrument) return {ErrorCode::duplicate,"additional_instruments",i};
+    }
+    return {};
+}
 }
 ReplayEngine::ReplayEngine(OrderBook book,ReplayConfig config,std::pmr::memory_resource* resource) noexcept
     :book_(std::move(book)),config_(config),resource_(resource),journal_(resource),restart_plans_(resource) {
@@ -43,20 +60,7 @@ ReplayEngine::ReplayEngine(OrderBook book,ReplayConfig config,std::pmr::memory_r
     }
 }
 Result<ReplayEngine> ReplayEngine::create(InstrumentRules rules,ReplayConfig config,BookLimits limits,std::pmr::memory_resource* resource) noexcept {
-    if (const auto e=plan_check(config.streams,config.session,rules.venue)) return Result<ReplayEngine>::failure(e.code,e.field,e.index);
-    if (config.ordering!=OrderingPolicy::capture_ordinal && config.ordering!=OrderingPolicy::timestamp_rank) return Result<ReplayEngine>::failure(ErrorCode::invalid_enum,"ordering_policy");
-    if (config.initial_state!=InitialBookState::requires_snapshot && config.initial_state!=InitialBookState::declared_empty) return Result<ReplayEngine>::failure(ErrorCode::invalid_enum,"initial_book_state");
-    if (config.max_journal_records==0 || config.max_journal_records>100000) return Result<ReplayEngine>::failure(ErrorCode::capacity,"journal.limit");
-    if (static_cast<unsigned>(config.timestamp_clock.reason)>static_cast<unsigned>(MissingReason::not_applicable) ||
-        config.timestamp_clock.data.has_value()!=(config.timestamp_clock.reason==MissingReason::none)) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_metadata,"timestamp_clock");
-    if (config.ordering==OrderingPolicy::timestamp_rank && !config.timestamp_clock.data) return Result<ReplayEngine>::failure(ErrorCode::missing_metadata,"timestamp_clock");
-    if (const auto e=valid_list(config.additional_instruments,"additional_instruments")) return Result<ReplayEngine>::failure(e.code,e.field,e.index);
-    for (std::size_t i=0;i<config.additional_instruments.count;++i) {
-        const auto& r=*config.additional_instruments.items[i];
-        if (const auto e=validate(r)) return Result<ReplayEngine>::failure(e.code,e.field,i);
-        if (r.venue!=rules.venue || r.instrument==rules.instrument) return Result<ReplayEngine>::failure(ErrorCode::duplicate,"additional_instruments",i);
-        for (std::size_t j=0;j<i;++j) if (r.instrument==config.additional_instruments.items[j]->instrument) return Result<ReplayEngine>::failure(ErrorCode::duplicate,"additional_instruments",i);
-    }
+    if (const auto e=replay_config_check(rules,config)) return Result<ReplayEngine>::failure(e.code,e.field,e.index);
     auto book=OrderBook::create(rules,config.session,limits,resource);
     if (!book) return Result<ReplayEngine>::failure(book.error.code,book.error.field);
     return Result<ReplayEngine>::success(ReplayEngine(std::move(*book.data),config,resource));
@@ -298,9 +302,9 @@ Result<ReplayEngine> ReplayEngine::restore(const ReplayStateImage& image,const I
         return Result<ReplayEngine>::failure(ErrorCode::capacity,"checkpoint.records");
     if (const auto e=valid_list(image.cursors,"checkpoint.cursors")) return Result<ReplayEngine>::failure(e.code,e.field);
     if (image.cursors.count!=config.streams.count) return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.cursors");
+    if (const auto e=replay_config_check(rules,config)) return Result<ReplayEngine>::failure(e.code,e.field,e.index);
     auto book=OrderBook::restore(image.book,rules,limits,resource);if (!book) return Result<ReplayEngine>::failure(book.error.code,book.error.field);
-    auto result=create(rules,config,limits,resource);if (!result) return result;
-    auto& out=*result.data;
+    ReplayEngine out(std::move(*book.data),config,resource);
     try {
         RestartPlan starts;
         for (std::size_t i=0;i<image.cursors.count;++i) {
@@ -384,10 +388,9 @@ Result<ReplayEngine> ReplayEngine::restore(const ReplayStateImage& image,const I
             return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.book_boundary");
         if (out.cursors_!=image.cursors || out.last_ordinal_!=image.last_ordinal || out.last_key_!=image.last_key)
             return Result<ReplayEngine>::failure(ErrorCode::inconsistent_state,"checkpoint.journal_boundary");
-        out.book_=std::move(*book.data);
         const auto actual=out.canonical();if (!actual) return Result<ReplayEngine>::failure(actual.error.code,actual.error.field);
         if (std::string_view(*actual.data)!=expected) return Result<ReplayEngine>::failure(ErrorCode::identity_mismatch,"checkpoint.canonical");
-        return result;
+        return Result<ReplayEngine>::success(std::move(out));
     } catch (const std::bad_alloc&) { return Result<ReplayEngine>::failure(ErrorCode::resource_exhausted,"checkpoint.restore_replay"); }
       catch (const std::length_error&) { return Result<ReplayEngine>::failure(ErrorCode::capacity,"checkpoint.restore_replay"); }
 }
