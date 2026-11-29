@@ -49,7 +49,7 @@ class NativeSourceRecovery:
         root=Path(directory).absolute()
         if any(p.is_symlink()for p in (root,*root.parents)):raise RecoveryError('checkpoint_symlink')
         root.mkdir(parents=True,exist_ok=True,mode=0o700);info=root.stat()
-        if info.st_uid!=os.getuid()or stat.S_IMODE(info.st_mode)&0o077:raise RecoveryError('checkpoint_private_directory')
+        if not stat.S_ISDIR(info.st_mode)or info.st_uid!=os.getuid()or stat.S_IMODE(info.st_mode)&0o077:raise RecoveryError('checkpoint_private_directory')
         self.directory_identity=info.st_dev,info.st_ino
         self.path=root/'native-source.sqlite3';fd=os.open(self.path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
         try:
@@ -94,7 +94,14 @@ class NativeSourceRecovery:
     def _database_initialized(db):
         version=db.execute('PRAGMA user_version').fetchone()[0]
         application=db.execute('PRAGMA application_id').fetchone()[0]
-        if (version,application)==(1,APP_ID):return True
+        if (version,application)==(1,APP_ID):
+            objects=db.execute('SELECT type,name,tbl_name FROM sqlite_master ORDER BY type,name LIMIT 2').fetchall()
+            if objects!=[('table','checkpoint','checkpoint')]:raise RecoveryError('checkpoint_database_contract')
+            columns=db.execute('PRAGMA table_info(checkpoint)').fetchall()
+            if [(row[1],row[2],row[3],row[5]) for row in columns]!=[
+                ('singleton','INTEGER',0,1),('payload','BLOB',1,0),('digest','TEXT',1,0)
+            ]:raise RecoveryError('checkpoint_database_contract')
+            return True
         if (version,application)==(0,0) and db.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone() is None:
             return False
         raise RecoveryError('checkpoint_database_contract')
@@ -104,30 +111,52 @@ class NativeSourceRecovery:
         if n!=1 or db.execute("SELECT count(*) FROM checkpoint WHERE typeof(singleton)!='integer' OR singleton!=1 OR typeof(payload)!='blob' OR length(payload)>? OR typeof(digest)!='text' OR length(digest)!=64",(MAX_PAYLOAD,)).fetchone()[0]:raise RecoveryError('checkpoint_payload_budget')
         raw,digest=db.execute('SELECT payload,digest FROM checkpoint WHERE singleton=1').fetchone()
         if not hex64(digest)or hashlib.sha256(raw).hexdigest()!=digest:raise RecoveryError('checkpoint_digest')
-        value=decode(raw)
-        if set(value)!={'schema','contract_sha256','generation','capture_session','capture_index','prefix_sha256','recent','state','diagnostic','image','canonical'}or value['schema']!='gig.native_source.state.v1'or value['contract_sha256']!=self.contract_sha256:raise RecoveryError('checkpoint_source_contract')
+        value=decode(raw,numeric_policy='exact-integer')
+        if type(value)is not dict or set(value)!={'schema','contract_sha256','generation','capture_session','capture_index','prefix_sha256','recent','state','diagnostic','image','canonical'}or value['schema']!='gig.native_source.state.v1'or value['contract_sha256']!=self.contract_sha256:raise RecoveryError('checkpoint_source_contract')
         if not integer(value['generation'])or type(value['capture_session'])is not str or not re.fullmatch('[a-f0-9]{32}',value['capture_session'])or value['capture_index']is not None and not integer(value['capture_index'])or not hex64(value['prefix_sha256']):raise RecoveryError('checkpoint_source_boundary')
-        if value['state']not in ('READY','RECOVERY_REQUIRED')or value['diagnostic']is not None and (type(value['diagnostic'])is not str or not re.fullmatch('[A-Za-z0-9_.:-]{1,128}',value['diagnostic'])):raise RecoveryError('checkpoint_recovery_state')
+        if (value['state']not in ('READY','RECOVERY_REQUIRED') or
+            (value['state']=='READY')!=(value['diagnostic'] is None) or
+            value['diagnostic'] is not None and (type(value['diagnostic'])is not str or not re.fullmatch('[A-Za-z0-9_.:-]{1,128}',value['diagnostic']))):
+            raise RecoveryError('checkpoint_recovery_state')
         recent=value['recent']
         if type(recent)is not list or len(recent)>32:raise RecoveryError('checkpoint_dedup_budget')
-        keys=set()
+        source=self.contract['source']
+        prior=None
         for row in recent:
             if type(row)is not dict or set(row)!={'capture_session','generation','capture_index','sha256'}or type(row['capture_session'])is not str or not re.fullmatch('[a-f0-9]{32}',row['capture_session'])or not integer(row['generation'])or not integer(row['capture_index'])or not hex64(row['sha256']):raise RecoveryError('checkpoint_dedup_record')
-            key=(row['capture_session'],row['generation'],row['capture_index'])
-            if key in keys:raise RecoveryError('checkpoint_dedup_conflict')
-            keys.add(key)
+            if (row['generation']<source['generation'] or
+                row['generation']==source['generation'] and (
+                    row['capture_session']!=source['capture_session'] or row['capture_index']<source['first_capture'])):
+                raise RecoveryError('checkpoint_dedup_source_scope')
+            if prior is not None and (row['generation']<prior['generation'] or
+                row['generation']==prior['generation'] and (
+                    row['capture_session']!=prior['capture_session'] or row['capture_index']!=prior['capture_index']+1)):
+                raise RecoveryError('checkpoint_dedup_order')
+            prior=row
         if value['capture_index']is None:
-            if recent or value['prefix_sha256']!='0'*64:raise RecoveryError('checkpoint_empty_boundary')
+            if (recent or value['prefix_sha256']!='0'*64 or
+                (value['generation'],value['capture_session'])!=(source['generation'],source['capture_session'])):
+                raise RecoveryError('checkpoint_empty_boundary')
         elif not recent or (recent[-1]['capture_session'],recent[-1]['generation'],recent[-1]['capture_index'])!=(value['capture_session'],value['generation'],value['capture_index']):raise RecoveryError('checkpoint_recent_boundary')
         return value,digest
     def _restore(self,state):
         if type(state['canonical'])is not str or len(state['canonical'].encode())>MAX_PAYLOAD:raise RecoveryError('checkpoint_canonical_budget')
         c=self.contract
-        return gig.Replay.restore_checkpoint(state['image'],c['rules'],c['config'],c['limits'],state['canonical'],resource_budget_bytes=c['resource_budget_bytes'])
+        native=gig.Replay.restore_checkpoint(state['image'],c['rules'],c['config'],c['limits'],state['canonical'],resource_budget_bytes=c['resource_budget_bytes'])
+        committed=int(native.status()['journal_size'])
+        if len(state['recent'])!=min(32,committed):raise RecoveryError('checkpoint_native_source_count')
+        if committed<=32:
+            prefix=bytes(32)
+            for row in state['recent']:
+                prefix=hashlib.sha256(prefix+bytes.fromhex(row['sha256'])).digest()
+            if prefix.hex()!=state['prefix_sha256']:raise RecoveryError('checkpoint_source_prefix')
+            if committed and state['recent'][0]['generation']==c['source']['generation'] and state['recent'][0]['capture_index']!=c['source']['first_capture']:
+                raise RecoveryError('checkpoint_first_capture')
+        return native
     def _publish(self,state,native,*,initial=False):
         raw=encoded(state)
         if len(raw)>MAX_PAYLOAD:raise RecoveryError('checkpoint_payload_budget')
-        decode(raw)  # Refuse a state that the bounded restart reader could not admit.
+        decode(raw,numeric_policy='exact-integer')  # Refuse a state that the bounded restart reader could not admit.
         digest=hashlib.sha256(raw).hexdigest();stage='prepare'
         with self._connect()as db:
             try:
@@ -210,8 +239,10 @@ class NativeSourceRecovery:
             if doc['data']['payload']['tag']!='6':raise RecoveryError('complete_order_snapshot_required')
             return self._commit_event(record,doc,digest,recovery=True)
     def status(self):
-        return {'schema':'gig.native_source.status.v1','state':'PUBLICATION_UNCERTAIN'if self.uncertain else self._state['state'],'needs_recovery':self.uncertain or self._state['state']!='READY','generation':self._state['generation'],'capture_index':self._state['capture_index'],'capture_session':self._state['capture_session'],'diagnostic':self.local_reason or self._state['diagnostic'],'checkpoint_sha256':self._digest,'prefix_sha256':self._state['prefix_sha256'],'native_journal_records':self._native.status()['journal_size'],'origin':'HISTORICAL_SYNTHETIC','source_profile':'AUTHORED_TYPED_NATIVE_V1','provider_connected':False,'order_submission':False,'hot_restore':'Full native state import,not historical book-event reapplication','limits':'8MiB payload,20000JSON nodes/depth24,16MiB database,up to16MiB rollback journal,32dedup identities;source/authenticity not established by hashes'}
+        with self.lock:return {'schema':'gig.native_source.status.v1','state':'PUBLICATION_UNCERTAIN'if self.uncertain else self._state['state'],'needs_recovery':self.uncertain or self._state['state']!='READY','generation':self._state['generation'],'capture_index':self._state['capture_index'],'capture_session':self._state['capture_session'],'diagnostic':self.local_reason or self._state['diagnostic'],'checkpoint_sha256':self._digest,'prefix_sha256':self._state['prefix_sha256'],'native_journal_records':self._native.status()['journal_size'],'origin':'HISTORICAL_SYNTHETIC','source_profile':'AUTHORED_TYPED_NATIVE_V1','provider_connected':False,'order_submission':False,'hot_restore':'Full native state import,not historical book-event reapplication','limits':'8MiB payload,20000JSON nodes/depth24,16MiB database,up to16MiB rollback journal,32dedup identities;source/authenticity not established by hashes'}
     def snapshot(self,depth='10'):
-        if self.uncertain or self._state['state']!='READY':raise RecoveryError('unhealthy_source_snapshot_unavailable')
-        return self._native.snapshot(depth).to_dict()
-    def accepted_canonical(self):return self._state['canonical']
+        with self.lock:
+            if self.uncertain or self._state['state']!='READY':raise RecoveryError('unhealthy_source_snapshot_unavailable')
+            return self._native.snapshot(depth).to_dict()
+    def accepted_canonical(self):
+        with self.lock:return self._state['canonical']
