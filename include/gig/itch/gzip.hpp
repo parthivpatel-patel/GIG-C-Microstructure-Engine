@@ -68,4 +68,17 @@ public:
     GzipError error()const noexcept;
     std::size_t output_buffer_bytes()const noexcept;
 };
+
+inline constexpr std::size_t max_gzip_container_members=16;
+struct GzipContainerReceipt {
+    std::uint64_t compressed_bytes{},decompressed_bytes{};
+    std::size_t members{};
+};
+using GzipOutputVisitor=Error(*)(void*,std::span<const std::byte>) noexcept;
+// The visitor receives provisional bytes. Publish derived state only after
+// success, which requires every member's trailer and exact container EOF.
+Result<GzipContainerReceipt> visit_gzip_container(
+    std::span<const std::byte> input,GzipLimits limits,std::size_t member_limit,
+    GzipOutputVisitor visitor,void* state,
+    std::pmr::memory_resource* =std::pmr::get_default_resource()) noexcept;
 } // namespace gig::itch

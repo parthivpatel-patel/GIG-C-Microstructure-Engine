@@ -45,7 +45,7 @@ gig::Result<SyntheticReconstructor> resume_source(std::span<const std::byte> byt
  const auto prefix_count=engine.receipts().size();std::size_t seen=0;gig::Error error{};
  Sha256 decompressed_hash;
  std::size_t decoded_bytes=0;
- const auto consume=[&](std::span<const std::byte>b){
+ auto consume=[&](std::span<const std::byte>b) noexcept {
   if((decompressed||boundary_receipt) && !decompressed_hash.update(b)){
    error={gig::ErrorCode::capacity,"source_recovery.decompressed_hash"};
    return;
@@ -62,40 +62,24 @@ gig::Result<SyntheticReconstructor> resume_source(std::span<const std::byte> byt
  };
  if(a.container==RecoveryContainer::binary_file)consume(source);
  else if(a.container==RecoveryContainer::gzip_members) {
-  if(source.empty())return bad(gig::ErrorCode::malformed,"source_recovery.gzip_truncated");
-  if(source.size()>a.gzip.max_compressed_bytes)
-   return bad(gig::ErrorCode::capacity,"source_recovery.gzip_compressed_budget");
-  std::uint64_t compressed_bytes=0,decompressed_bytes=0;
-  for(std::size_t member=0;!source.empty()&&!error;++member){
-   if(member>=recovery_max_gzip_members)
-    return bad(gig::ErrorCode::capacity,"source_recovery.gzip_member_budget");
-   auto limits=a.gzip;
-   limits.max_compressed_bytes-=compressed_bytes;
-   limits.max_decompressed_bytes-=decompressed_bytes;
-   auto gzip=GzipReader::create(limits,r);
-   if(!gzip)return bad(gzip.error.code,gzip.error.field);
-   const auto accept=[&](const GzipFeed& feed){
-    compressed_bytes+=feed.consumed;
-    decompressed_bytes+=feed.output.size();
-    if(decompressed_bytes>a.gzip.expansion_slack_bytes &&
-       (decompressed_bytes-a.gzip.expansion_slack_bytes-1)/a.gzip.max_expansion_ratio>=compressed_bytes){
-     error={gig::ErrorCode::capacity,"source_recovery.gzip_expansion_budget"};
-     return;
-    }
-    consume(feed.output);
-   };
-   while(!gzip.data->member_verified()&&!error){
-    const auto feed=gzip.data->feed(source);
-    if(feed.error)return bad(gzip_code(feed.error.code),"source_recovery.gzip_integrity");
-    source=source.subspan(feed.consumed);
-    accept(feed);
-    if(!feed.consumed&&feed.output.empty()&&!feed.member_ended)break;
-   }
-   if(!error){
-    const auto finish=gzip.data->finish(EndKind::source_eof);
-    if(finish.error||!finish.member_verified||!finish.complete)
-     return bad(gzip_code(finish.error.code),"source_recovery.gzip_truncated");
-   }
+  struct Continuation {
+   decltype(consume)& apply;
+   gig::Error& error;
+  } continuation{consume,error};
+  const auto visit=[](void* state,std::span<const std::byte> output) noexcept {
+   auto& candidate=*static_cast<Continuation*>(state);
+   candidate.apply(output);
+   return candidate.error;
+  };
+  const auto decoded=visit_gzip_container(source,a.gzip,recovery_max_gzip_members,visit,&continuation,r);
+  if(!decoded){
+   const auto field=decoded.error.field;
+   if(field=="gzip.container_truncated")return bad(decoded.error.code,"source_recovery.gzip_truncated");
+   if(field=="gzip.container_compressed_budget")return bad(decoded.error.code,"source_recovery.gzip_compressed_budget");
+   if(field=="gzip.container_member_budget")return bad(decoded.error.code,"source_recovery.gzip_member_budget");
+   if(field=="gzip.container_expansion_budget")return bad(decoded.error.code,"source_recovery.gzip_expansion_budget");
+   if(field=="gzip.container_integrity")return bad(decoded.error.code,"source_recovery.gzip_integrity");
+   return R::failure(decoded.error.code,field,decoded.error.index);
   }
  }
  else {

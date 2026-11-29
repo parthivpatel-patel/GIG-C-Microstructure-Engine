@@ -139,35 +139,27 @@ py::tuple decode_observed_gzip(py::handle payload,py::handle expected,bool conca
  {
   py::gil_scoped_release release;
   if(raw.empty()||itch::sha256(raw)!=trusted)bad(ErrorCode::identity_mismatch,"itch.observed_gzip_digest");
-  auto remaining=raw;
-  while(!remaining.empty()){
-   if(members>=itch::recovery_max_gzip_members)bad(ErrorCode::capacity,"itch.observed_gzip_members");
-   itch::GzipLimits limits;
-   limits.max_compressed_bytes=remaining.size();
-   limits.max_decompressed_bytes=maximum-decoded.size();
-   auto reader=take(itch::GzipReader::create(limits,&memory));
-   while(!reader.member_verified()){
-    const auto feed=reader.feed(remaining);
-    if(feed.error){
-     using G=itch::GzipCode;
-     const auto code=feed.error.code;
-     const bool capacity=code==G::compressed_limit||code==G::decompressed_limit||code==G::expansion_limit||code==G::header_limit;
-     bad(capacity?ErrorCode::capacity:code==G::allocation_failure?ErrorCode::resource_exhausted:ErrorCode::malformed,
-         "itch.observed_gzip_integrity");
-    }
-    remaining=remaining.subspan(feed.consumed);
-    const auto expanded=decoded.size()+feed.output.size();
-    if(expanded>limits.expansion_slack_bytes&&
-       (expanded-limits.expansion_slack_bytes-1)/limits.max_expansion_ratio>=raw.size()-remaining.size())
-     bad(ErrorCode::capacity,"itch.observed_gzip_expansion");
-    decoded.insert(decoded.end(),feed.output.begin(),feed.output.end());
-    if(!feed.consumed&&feed.output.empty()&&!feed.member_ended)break;
-   }
-   const auto end=reader.finish(itch::EndKind::source_eof);
-   if(!end.complete||!end.member_verified)bad(ErrorCode::malformed,"itch.observed_gzip_truncated");
-   ++members;
-   if(!concatenate&&!remaining.empty())bad(ErrorCode::malformed,"itch.observed_gzip_trailing_data");
+  itch::GzipLimits limits;
+  limits.max_compressed_bytes=raw.size();
+  limits.max_decompressed_bytes=maximum;
+  const auto append=[](void* state,std::span<const std::byte> output) noexcept -> Error {
+   auto& bytes=*static_cast<std::pmr::vector<std::byte>*>(state);
+   try{bytes.insert(bytes.end(),output.begin(),output.end());}
+   catch(const std::bad_alloc&){return {ErrorCode::resource_exhausted,"itch.observed_gzip_storage"};}
+   return {};
+  };
+  const auto end=itch::visit_gzip_container(raw,limits,concatenate?itch::max_gzip_container_members:1,
+                                           append,&decoded,&memory);
+  if(!end){
+   const auto field=end.error.field;
+   if(field=="gzip.container_member_budget")bad(end.error.code,"itch.observed_gzip_members");
+   if(field=="gzip.container_integrity")bad(end.error.code,"itch.observed_gzip_integrity");
+   if(field=="gzip.container_expansion_budget")bad(end.error.code,"itch.observed_gzip_expansion");
+   if(field=="gzip.container_truncated")bad(end.error.code,"itch.observed_gzip_truncated");
+   if(field=="gzip.container_trailing_data")bad(end.error.code,"itch.observed_gzip_trailing_data");
+   bad(end.error.code,field);
   }
+  members=end.data->members;
   if(decoded.empty())bad(ErrorCode::malformed,"itch.observed_gzip_empty");
  }
  return py::make_tuple(py::bytes(reinterpret_cast<const char*>(decoded.data()),decoded.size()),write(members));

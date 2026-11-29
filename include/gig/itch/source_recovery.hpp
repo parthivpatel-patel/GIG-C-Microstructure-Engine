@@ -3,7 +3,7 @@
 #include "gig/itch/gzip.hpp"
 namespace gig::itch {
 enum class RecoveryContainer : std::uint8_t { binary_file, single_gzip, gzip_members };
-inline constexpr std::size_t recovery_max_gzip_members=16;
+inline constexpr std::size_t recovery_max_gzip_members=max_gzip_container_members;
 struct SourceRecoveryAdmission {
     RecoveryContainer container;
     Sha256Digest source_sha256;

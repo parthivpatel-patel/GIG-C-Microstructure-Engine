@@ -126,4 +126,51 @@ std::uint64_t GzipReader::decompressed_bytes()const noexcept{return state_?state
 bool GzipReader::member_verified()const noexcept{return state_&&state_->verified;}
 GzipError GzipReader::error()const noexcept{return state_?state_->error:GzipError{GzipCode::moved_from,0,0,0};}
 std::size_t GzipReader::output_buffer_bytes()const noexcept{return state_?state_->output.size():0;}
+
+Result<GzipContainerReceipt> visit_gzip_container(
+    std::span<const std::byte> input,GzipLimits limits,std::size_t member_limit,
+    GzipOutputVisitor visitor,void* state,std::pmr::memory_resource* resource) noexcept {
+    using R=Result<GzipContainerReceipt>;
+    if(!visitor||member_limit==0||member_limit>max_gzip_container_members)
+        return R::failure(ErrorCode::invalid_range,"gzip.container_limits");
+    if(input.empty())return R::failure(ErrorCode::malformed,"gzip.container_truncated");
+    if(input.size()>limits.max_compressed_bytes)return R::failure(ErrorCode::capacity,"gzip.container_compressed_budget");
+    GzipContainerReceipt totals{};
+    while(!input.empty()){
+        if(totals.members==member_limit)
+            return member_limit==1?R::failure(ErrorCode::malformed,"gzip.container_trailing_data"):
+                                  R::failure(ErrorCode::capacity,"gzip.container_member_budget");
+        auto member_limits=limits;
+        member_limits.max_compressed_bytes-=totals.compressed_bytes;
+        member_limits.max_decompressed_bytes-=totals.decompressed_bytes;
+        auto reader=GzipReader::create(member_limits,resource);
+        if(!reader)return R::failure(reader.error.code,reader.error.field,reader.error.index);
+        while(!reader.data->member_verified()){
+            const auto feed=reader.data->feed(input);
+            if(feed.error){
+                const auto code=feed.error.code;
+                const bool capacity=code==GzipCode::compressed_limit||code==GzipCode::decompressed_limit||
+                                    code==GzipCode::expansion_limit||code==GzipCode::header_limit;
+                return R::failure(capacity?ErrorCode::capacity:code==GzipCode::allocation_failure?
+                                  ErrorCode::resource_exhausted:ErrorCode::malformed,"gzip.container_integrity");
+            }
+            input=input.subspan(feed.consumed);
+            totals.compressed_bytes+=feed.consumed;
+            totals.decompressed_bytes+=feed.output.size();
+            if(totals.decompressed_bytes>limits.expansion_slack_bytes &&
+               (totals.decompressed_bytes-limits.expansion_slack_bytes-1)/limits.max_expansion_ratio>=totals.compressed_bytes)
+                return R::failure(ErrorCode::capacity,"gzip.container_expansion_budget");
+            if(!feed.output.empty()){
+                const auto error=visitor(state,feed.output);
+                if(error)return R::failure(error.code,error.field,error.index);
+            }
+            if(!feed.consumed&&feed.output.empty()&&!feed.member_ended)break;
+        }
+        const auto end=reader.data->finish();
+        if(!end.complete||!end.member_verified)
+            return R::failure(ErrorCode::malformed,"gzip.container_truncated");
+        ++totals.members;
+    }
+    return R::success(totals);
+}
 } // namespace gig::itch
