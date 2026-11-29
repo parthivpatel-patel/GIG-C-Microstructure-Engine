@@ -1,5 +1,6 @@
 """Fixed official listing sources;rights-gated,atomic two-file replacement,not feed entitlement."""
 import asyncio,bisect,datetime,hashlib,httpx,re,time
+from copy import deepcopy
 from pathlib import Path
 from .market_catalog import MarketCatalog
 from .identity import SYMBOL_PATTERN
@@ -30,7 +31,7 @@ class SearchIndex:
   ordered=list(prefix)+sorted(alias_hits)+sorted((names or set())-hits-alias_hits)
   if filters:ordered=[s for s in ordered if all(self.rows[s].get(k,'UNVERIFIED')==v for k,v in filters.items())]
   chosen=ordered[offset:offset+limit]
-  return {'results':[dict(self.rows[s]) for s in chosen],'matches':len(ordered),'returned':len(chosen),'offset':offset,'limit':limit,'next_offset':offset+limit if offset+limit<len(ordered) else None,'search_method':'exact ticker, ticker prefix, exact directory alias, all company-name word prefixes','filters_applied':filters,'available_filters':{k:v[:64] for k,v in self.filter_options.items()},'filter_options_truncated':any(len(v)>64 for v in self.filter_options.values())}
+  return {'results':[deepcopy(self.rows[s]) for s in chosen],'matches':len(ordered),'returned':len(chosen),'offset':offset,'limit':limit,'next_offset':offset+limit if offset+limit<len(ordered) else None,'search_method':'exact ticker, ticker prefix, exact directory alias, all company-name word prefixes','filters_applied':dict(filters),'available_filters':{k:v[:64] for k,v in self.filter_options.items()},'filter_options_truncated':any(len(v)>64 for v in self.filter_options.values())}
 def parse_files(files,origin='HISTORICAL_SYNTHETIC'):
  if type(files)is not dict or set(files)!=set(URLS)or origin not in ('HISTORICAL_SYNTHETIC','OBSERVED_OFFICIAL_RESPONSE'):
   raise ValueError('directory_source_contract')
@@ -185,7 +186,7 @@ class DirectoryService:
   elif self.state.get('reconciliation') and catalog.source.get('snapshot_sha256')!=self.state['reconciliation']['snapshot_sha256']:
    state={'status':'SUPERSEDED','last_error':None,'accepted_count':0,'last_success':None}
   else:state=self.state
-  return {**state,'approved':self.approved(),'source':catalog.source,'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':self.workspace.issuer_source,'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
+  return {**deepcopy(state),'approved':self.approved(),'source':deepcopy(catalog.source),'catalog_count':len(catalog.rows),'actual_official_count':state['accepted_count'] if catalog.source.get('authority')=='OFFICIAL_DIRECTORY_RESPONSE' else 0,'limits':{'bytes_per_file':MAX_BYTES,'max_rows_resource_budget':MAX_ROWS,'refresh_interval_seconds':21600},'retention':'Process-lifetime catalog only;no directory file persisted','identity_only':True,'sec_ready':sec_ready,'sec_identity_count':len(self.workspace.issuers),'sec_identity_source':deepcopy(self.workspace.issuer_source),'sec_reference_status':getattr(self,'sec_status','NOT_REQUESTED'),'asset_reference':self.workspace.asset_reference.view()}
  async def run(self):
   while True:
    if self.approved():

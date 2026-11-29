@@ -1,5 +1,6 @@
 """Private,owner-permitted directory import;listing identity never grants feed entitlement."""
 import json,hashlib,re,os,stat,datetime
+from copy import deepcopy
 from .identity import SEEDS,SYMBOL_PATTERN
 PATTERN=SYMBOL_PATTERN
 class MarketCatalog:
@@ -49,9 +50,9 @@ class MarketCatalog:
    value=cls();value.reason='configured_catalog_unavailable_or_unapproved';return value
  def instrument(self,symbol):
   if type(symbol) is not str or symbol not in self.rows:raise ValueError('unsupported_market_symbol')
-  return {**self.rows[symbol],'identity_source':self.source}
+  return {**deepcopy(self.rows[symbol]),'identity_source':deepcopy(self.source)}
  def search(self,query,offset=0,limit=20):
   if not hasattr(self,'search_index'):
    from .directory import SearchIndex
    self.search_index=SearchIndex(self.rows)
-  return {**self.search_index.search(query,offset,limit),'schema':'gig.market.search.v1','catalog_count':len(self.rows),'source':self.source,'reason':self.reason,'scope':self.source.get('coverage','Market identity only;not SEC CIK coverage,tradability or streaming entitlement')}
+  return {**self.search_index.search(query,offset,limit),'schema':'gig.market.search.v1','catalog_count':len(self.rows),'source':deepcopy(self.source),'reason':self.reason,'scope':self.source.get('coverage','Market identity only;not SEC CIK coverage,tradability or streaming entitlement')}

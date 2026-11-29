@@ -6,6 +6,18 @@ def files():
  def make(kind,rows):return ('|'.join(HEADERS[kind])+'\n'+'\n'.join('|'.join(r) for r in rows)+'\nFile Creation Time: 1028202616:00'+'|'*(len(HEADERS[kind])-1)+'\n').encode()
  return {'nasdaq':make('nasdaq',[[s,n,'Q','N','N','100','N','N'] for s,n in [('AAPL','Authored Apple'),('APLD','Authored Applied Digital'),('CRWV','Authored CoreWeave'),('GOOGL','Authored Alphabet Class A')]]),'other':make('other',[['EXMP.A','Authored Share Class A','N','EXMP.A','N','100','N','EXMP/A'],['ETFQ','Authored Index ETF','P','ETFQ','Y','100','N','ETFQ'],['TEST','Authored Test','A','TEST','N','100','Y','TEST']])}
 class Directory(unittest.TestCase):
+ def test_public_catalog_results_cannot_mutate_source_bound_aliases_or_receipts(self):
+  catalog=parse_files(files())
+  instrument=catalog.instrument('EXMP.A')
+  instrument['aliases']['NASDAQ Symbol']='REPLACED'
+  instrument['identity_source']['sources'][0]['sha256']='0'*64
+  search=catalog.search('EXMP/A')
+  self.assertEqual(search['results'][0]['aliases']['NASDAQ Symbol'],'EXMP/A')
+  self.assertNotEqual(search['source']['sources'][0]['sha256'],'0'*64)
+  search['results'][0]['aliases'].clear()
+  search['source']['sources'].clear()
+  self.assertEqual(catalog.instrument('EXMP.A')['aliases']['NASDAQ Symbol'],'EXMP/A')
+  self.assertEqual(len(catalog.instrument('EXMP.A')['identity_source']['sources']),2)
  def test_identity_and_explicit_classification(self):
   c=parse_files(files());self.assertEqual(len(c.rows),6);self.assertEqual(c.rows['ETFQ']['security_type'],'ETF');self.assertEqual(c.rows['GOOGL']['security_type'],'UNCLASSIFIED_LISTED_SECURITY');self.assertEqual(c.rows['EXMP.A']['aliases']['NASDAQ Symbol'],'EXMP/A');self.assertEqual(c.source['excluded']['test_issue'],1);self.assertEqual(c.source['sources'][0]['clock_zone'],'UNSPECIFIED_BY_FILE')
  def test_required_symbols_search_without_entitlement(self):
