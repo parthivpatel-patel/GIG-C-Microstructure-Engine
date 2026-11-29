@@ -20,20 +20,33 @@ def encoded(v):
  if len(raw)>MAX_BYTES:raise SessionRecoveryError('session_checkpoint_byte_budget')
  decode(raw);return raw
 def key(v):return type(v)is str and bool(re.fullmatch('[0-9a-f]{64}',v))
+def _bind_source_prefix(image,position):
+ data=image.get('data') if type(image)is dict else None
+ journal=data.get('journal') if type(data)is dict else None
+ if type(journal)is not list or len(journal)!=position:raise SessionRecoveryError('session_native_position')
+ for entry,source in zip(journal,EVENTS):
+  if (type(entry)is not dict or entry.get('disposition')!='0' or entry.get('restart') is not None or
+      entry.get('event')!=source['data']):
+   raise SessionRecoveryError('session_authored_source_prefix')
+
+
 def capture(session,implementation_sha256):
  if not key(implementation_sha256):raise SessionRecoveryError('session_implementation_identity')
  if session.mode!='HISTORICAL_REPLAY'or session.dataset!='terminal-authored-v2'or session.recorded_session is not None:raise SessionRecoveryError('authored_native_session_required')
  if type(session.position)is not int or not 0<=session.position<=len(EVENTS)or session.speed not in(1,2,4,8):raise SessionRecoveryError('session_control_state')
  if session.replay.status()['journal_size']!=str(session.position):raise SessionRecoveryError('session_native_position')
- value={'schema':'gig.authored_session.checkpoint','version':1,'fixture_sha256':FIXTURE_SHA256,'implementation_sha256':implementation_sha256,'native_binary_sha256':native_binary_identity(),'position':session.position,'speed':session.speed,'image':session.replay.checkpoint(),'canonical':session.replay.canonical(),'migration_history':[]}
+ image=session.replay.checkpoint()
+ _bind_source_prefix(image,session.position)
+ history=copy.deepcopy(list(getattr(session,'_session_migration_history',())))
+ value={'schema':'gig.authored_session.checkpoint','version':1,'fixture_sha256':FIXTURE_SHA256,'implementation_sha256':implementation_sha256,'native_binary_sha256':native_binary_identity(),'position':session.position,'speed':session.speed,'image':image,'canonical':session.replay.canonical(),'migration_history':history}
  encoded(value);return value
 
 def _admit(payload,expected_sha256,implementation_sha256,*,require_current_binary):
  if not key(expected_sha256)or not key(implementation_sha256):raise SessionRecoveryError('session_trusted_identity_required')
  raw=encoded(payload)
  if hashlib.sha256(raw).hexdigest()!=expected_sha256:raise SessionRecoveryError('session_checkpoint_digest')
- value=decode(raw)
- if type(value.get('version'))is not int or value.get('version')!=1:raise SessionRecoveryError('session_migration_profile_required')
+ value=decode(raw,numeric_policy='exact-integer')
+ if type(value)is not dict or type(value.get('version'))is not int or value.get('version')!=1:raise SessionRecoveryError('session_migration_profile_required')
  fields={'schema','version','fixture_sha256','implementation_sha256','native_binary_sha256','position','speed','image','canonical','migration_history'}
  if set(value)!=fields or value['schema']!='gig.authored_session.checkpoint'or value['fixture_sha256']!=FIXTURE_SHA256 or value['implementation_sha256']!=implementation_sha256 or not key(value['native_binary_sha256']):raise SessionRecoveryError('session_source_contract')
  if require_current_binary and value['native_binary_sha256']!=native_binary_identity():raise SessionRecoveryError('session_explicit_binary_migration_required')
@@ -45,6 +58,7 @@ def _admit(payload,expected_sha256,implementation_sha256,*,require_current_binar
  return value
 
 def _native(value):
+ _bind_source_prefix(value['image'],value['position'])
  native=gig.Replay.restore_checkpoint(value['image'],rules(),replay_config(),LIMITS,value['canonical'],resource_budget_bytes='33554432')
  if native.status()['journal_size']!=str(value['position']):raise SessionRecoveryError('session_native_position')
  return native
@@ -55,6 +69,7 @@ def restore(payload,expected_sha256,implementation_sha256,*,session_type=None):
   from terminal.server.engine import NativeSession
   session_type=NativeSession
  session=session_type.__new__(session_type);session._initialize();session.replay=native;session.position=value['position'];session.speed=value['speed']
+ session._session_migration_history=tuple(copy.deepcopy(value['migration_history']))
  # Network/feed handles,client counters,simulation and running playback stay fresh.
  return session
 

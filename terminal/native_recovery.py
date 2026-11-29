@@ -24,10 +24,26 @@ def integer(v):return type(v)is int and 0<=v<2**53-1
 @lru_cache(maxsize=1)
 def native_binary_identity():
     path=Path(gig._native.__file__)
-    if not 1<=path.stat().st_size<=256*1024*1024:raise RecoveryError('native_binary_identity_budget')
     digest=hashlib.sha256()
-    with path.open('rb')as stream:
-        while block:=stream.read(1024*1024):digest.update(block)
+    try:
+        with path.open('rb')as stream:
+            before=os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or not 1<=before.st_size<=256*1024*1024:
+                raise RecoveryError('native_binary_identity_budget')
+            remaining=before.st_size
+            while remaining:
+                block=stream.read(min(remaining,1024*1024))
+                if not block:raise RecoveryError('native_binary_identity_changed')
+                digest.update(block);remaining-=len(block)
+            if stream.read(1):raise RecoveryError('native_binary_identity_changed')
+            after=os.fstat(stream.fileno())
+            named=path.stat()
+            expected=(before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
+            if any((state.st_dev,state.st_ino,state.st_size,state.st_mtime_ns,state.st_ctime_ns)!=expected
+                   for state in (after,named)):
+                raise RecoveryError('native_binary_identity_changed')
+    except OSError:
+        raise RecoveryError('native_binary_identity_unavailable')from None
     return digest.hexdigest()
 
 
