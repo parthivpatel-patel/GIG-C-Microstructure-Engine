@@ -1,5 +1,6 @@
 """Exact aligned-input constant-weight portfolio research;no inferred holdings."""
 import hashlib,json,math,re
+from decimal import Decimal,localcontext
 from fractions import Fraction
 from statistics import NormalDist
 
@@ -7,6 +8,19 @@ from statistics import NormalDist
 def number(v):
     if type(v) is not str or not re.fullmatch(r'-?\d{1,3}(?:\.\d{1,12})?',v):raise ValueError('portfolio_decimal')
     return Fraction(v)
+
+def standard_deviation(variance):
+    # Keep tiny exact rational variances representable until after the square
+    # root. A float conversion before the root can underflow to zero.
+    with localcontext() as context:
+        context.prec=34
+        return float((Decimal(variance.numerator)/Decimal(variance.denominator)).sqrt())
+
+def correlation(covariance,left_variance,right_variance):
+    if not left_variance or not right_variance:
+        return None
+    magnitude=standard_deviation(covariance*covariance/(left_variance*right_variance))
+    return (-1. if covariance<0 else 1.)*min(1.,magnitude)
 
 
 def analyze(data,*,_rational=False):
@@ -34,9 +48,9 @@ def analyze(data,*,_rational=False):
     portfolio=[sum(w[j]*series[j][i] for j in range(len(names))) for i in range(n)];mu=sum(portfolio)/n
     variance=sum((r-mu)**2 for r in portfolio)/(n-1)
     if variance!=sum(w[i]*w[j]*cov[i][j] for i in range(len(names)) for j in range(len(names))):raise ValueError('portfolio_covariance_invariant')
-    sd=math.sqrt(float(variance));z=NormalDist().inv_cdf(.95);losses=sorted([-v for v in portfolio],reverse=True);tail=(n+19)//20
+    sd=standard_deviation(variance);z=NormalDist().inv_cdf(.95);losses=sorted([-v for v in portfolio],reverse=True);tail=(n+19)//20
     def wire(v):return {'numerator':str(v.numerator),'denominator':str(v.denominator)} if max(v.numerator.bit_length(),v.denominator.bit_length())<=4096 else None
-    corr=[[max(-1.,min(1.,float(cov[i][j])/math.sqrt(float(cov[i][i]*cov[j][j])))) if cov[i][i] and cov[j][j] else None for j in range(len(names))] for i in range(len(names))]
+    corr=[[correlation(cov[i][j],cov[i][i],cov[j][j]) for j in range(len(names))] for i in range(len(names))]
     wealth=Fraction(1);peak=wealth;drawdown=Fraction();dd_reason=None
     for r in portfolio:
         wealth*=1+r
@@ -56,5 +70,5 @@ def analyze(data,*,_rational=False):
     dataset=canonical({'assets':assets,'horizon':horizon})
     rolling=[]
     for i in range(19,n):
-        row=portfolio[i-19:i+1];m=sum(row)/20;rolling.append({'end_index':i,'sample_standard_deviation':math.sqrt(float(sum((v-m)**2 for v in row)/19))})
+        row=portfolio[i-19:i+1];m=sum(row)/20;rolling.append({'end_index':i,'sample_standard_deviation':standard_deviation(sum((v-m)**2 for v in row)/19)})
     return {'schema':'gig.portfolio.v1','classification':'USER_SUPPLIED_RESEARCH_INPUT_NOT_VERIFIED_OBSERVATIONS','dataset_sha256':dataset,'analysis_sha256':canonical(data),'assets':names,'weights':[wire(v) for v in w],'observations':n,'confidence':'0.95','horizon':horizon,'units':'fraction of portfolio equity per supplied interval;not currency P&L','net_exposure':wire(sum(w)),'gross_exposure':wire(gross),'portfolio_returns':[wire(v) for v in portfolio],'sample_covariance':[[wire(v) for v in row] for row in cov],'correlation_approximate':corr,'historical_var':wire(losses[tail-1]),'historical_es':wire(sum(losses[:tail])/tail),'gaussian_var':-float(mu)+z*sd,'gaussian_es':-float(mu)+math.exp(-z*z/2)/math.sqrt(2*math.pi)/.05*sd,'maximum_drawdown':dd,'drawdown_reason':dd_reason,'rolling20':rolling,'scenarios':scenarios,'method':'Constant weights rebalanced each aligned interval;sample n-1 covariance;historical worst ceil(5%N) losses/ES;Gaussian sample-mean/covariance tail;confidence.95','limitations':['Caller declares aligned observations;no timestamps/point-in-time authority inferred','No missing-value imputation;unmatched lengths rejected;zero variance correlation undefined','No actual holdings inferred from stock selection;borrowing,transaction costs and liquidity omitted','Small in-sample empirical tails and Gaussian assumptions are not calibrated forecasts','Long compounded paths may exceed4096-bit display capacity;not silently rounded']}
