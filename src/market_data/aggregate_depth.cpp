@@ -104,10 +104,11 @@ Error AggregateDepth::apply(std::span<const Level> bids,std::span<const Level>as
             }
             auto end=order.begin()+static_cast<std::ptrdiff_t>(first_invalid);
             std::iota(order.begin(),end,std::size_t{0});
-            std::sort(order.begin(),end,[&](auto i,auto j){
+            const auto ordered=[&](auto i,auto j){
                 const auto left=updates[i].price_ticks,right=updates[j].price_ticks;
                 return left==right?i<j:precedes(left,right);
-            });
+            };
+            if(!std::is_sorted(order.begin(),end,ordered))std::sort(order.begin(),end,ordered);
             auto duplicate=first_invalid;
             for(std::size_t i=1;i<first_invalid;++i)
                 if(updates[order[i]].price_ticks==updates[order[i-1]].price_ticks)
