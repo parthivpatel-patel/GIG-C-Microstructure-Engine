@@ -1,5 +1,5 @@
 import {ItchExecutions} from './ItchExecutions';
-import {KrakenStatus} from './KrakenStatus';
+import {KrakenStatus,KrakenConnectionProbe} from './KrakenStatus';
 import {NativeQuoteFlow} from './NativeQuoteFlow';
 import {completedItchSource,decodedItchPrefix,itchBookChoices,partialSourceTail,replayMinimum,replayProgress} from './itchSession';
 import { ConcentrationPanel } from './ConcentrationPanel';
@@ -328,7 +328,7 @@ export default function App() {
    {section === 'Operations' && <div className="operations-workbench"><OptionalBoundary><Suspense fallback={<p role="status">Loading equity health…</p>}><MarketHealth /></Suspense></OptionalBoundary><Panel title="Runtime diagnostics" eyebrow="SYSTEM HEALTH"><div className="integrity-item"><span>Browser streaming</span><Status value={transport}/></div><div className="integrity-item"><span>Provider feed</span><Status value={state.feed.state}/></div><div className="integrity-item"><span>Native state position</span><b>{state.position}</b></div><div className="integrity-item"><span>WebGL preference</span><button onClick={() => setFallback(!fallback)} aria-pressed={fallback}>{fallback ? 'Use WebGL' : 'Force 2D fallback'}</button></div><JsonView value={state.diagnostics || health || { status: 'UNAVAILABLE' }} label="Resource and queue diagnostics"/><JsonView value={state.engine || {}} label="Native build information"/></Panel><Panel title="Source and safety controls" eyebrow="OBSERVATION-ONLY"><p className="panel-note">No trading, credentials, uploads or filesystem paths are exposed through this interface. Recording remains disabled unless explicit applicable permission is established. Restricted historical data is never read by selecting a mode.</p>{(['book','trade'] as const).map(channel=>{
     const status=state.feed[channel+'_unsubscription'];
     return status==='ACKNOWLEDGED'||status==='CLOSED_WITHOUT_ACK'?<p key={channel}>Kraken {channel} unsubscription · {status==='ACKNOWLEDGED'?'acknowledgment received':'socket closed without acknowledgment'}</p>:null;
-   })}<KrakenStatus value={state.feed.exchange_status_receipt}/><JsonView value={state.feed} label="Feed state and recovery reason"/><JsonView value={state.capabilities || {}} label="Available source capabilities"/></Panel></div>}
+   })}<KrakenStatus value={state.feed.exchange_status_receipt}/><KrakenConnectionProbe value={state.feed.application_pong} capture={state.provenance.session_segment}/><JsonView value={state.feed} label="Feed state and recovery reason"/><JsonView value={state.capabilities || {}} label="Available source capabilities"/></Panel></div>}
    {!hasData && <div className="notice">Current source has no accepted displayed depth. Empty display is not evidence of a historically empty market.</div>}
    </>}
    </div><footer className="page-footer"><span><i className="dot bid"/> NATIVE ENGINE · OBSERVATION-ONLY</span><span>Exact financial values · bounded history · source-aware research</span><span>GIG / MICROSTRUCTURE</span></footer></div>

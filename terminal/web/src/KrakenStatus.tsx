@@ -51,3 +51,28 @@ export function KrakenStatus({value}:{value:unknown}){
   <p>Original status frame <code>{receipt.source_sha256}</code></p>
  </details>;
 }
+
+
+type Pong={schema:string;origin:string;capture:string;request_id:string;sent_monotonic_ns:string;
+ received_monotonic_ns:string;round_trip_ns:string;time_in_ns:string|null;time_out_ns:string|null;
+ source_sha256:string;market_data_freshness_established:false};
+
+export function KrakenConnectionProbe({value,capture}:{value:unknown;capture:unknown}){
+ if(value===undefined)return null;
+ const pong=value as Pong;
+ if(!pong||pong.schema!=='gig.kraken.application_pong.v1'||pong.origin!=='LIVE_OBSERVED'||
+    typeof capture!=='string'||pong.capture!==capture||!/^kraken:\d+:\d+$/.test(capture)||
+    !exact(pong.request_id)||BigInt(pong.request_id)<1000000000n||BigInt(pong.request_id)>2147483647n||
+    !exact(pong.sent_monotonic_ns)||!exact(pong.received_monotonic_ns)||!exact(pong.round_trip_ns)||
+    BigInt(pong.received_monotonic_ns)-BigInt(pong.sent_monotonic_ns)!==BigInt(pong.round_trip_ns)||
+    !digest(pong.source_sha256)||pong.market_data_freshness_established!==false||
+    (pong.time_in_ns===null)!==(pong.time_out_ns===null)||
+    pong.time_in_ns!==null&&(!exact(pong.time_in_ns)||!exact(pong.time_out_ns)||BigInt(pong.time_out_ns!)<BigInt(pong.time_in_ns)))
+  return <p role="status">Kraken application ping receipt unavailable.</p>;
+ return <details>
+  <summary>Kraken application ping · {pong.round_trip_ns} ns round trip</summary>
+  <p>Local capture {capture} · request {pong.request_id}. Market-data freshness is evaluated separately.</p>
+  {!!pong.time_in_ns&&<p>Provider receive time {pong.time_in_ns} ns · send time {pong.time_out_ns} ns.</p>}
+  <p>Original response <code>{pong.source_sha256}</code></p>
+ </details>;
+}

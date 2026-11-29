@@ -50,6 +50,7 @@ class FeedSupervisor:
         self.session_profile=None;self.coordinator=None;self.capture_token=None
         self.coordinated_receipt=None;self.joint_research_ready=False;self.joint_sources={};self.joint_book_ordinal=None
         self.exchange_status_receipt=None
+        self.application_probe_receipt=None
         self._book_close_commands=None
         self._book_close_ack=None
         self._close_pending_channels=set()
@@ -136,6 +137,7 @@ class FeedSupervisor:
         self.state,self.reason='DISCONNECTED','operator_disconnected'
         if self.coordinator:self.coordinator.disconnected()
         self.capture_token=None
+        self.application_probe_receipt=None
         if self.adapter:self.adapter.disconnected()
         self.received_at_ns=self.exchange_ns=None
         return old
@@ -269,6 +271,20 @@ class FeedSupervisor:
                             self.environment.get('GIG_LIVE_KRAKEN_GRACEFUL_JOINT_UNSUBSCRIBE')=='1'):
                         commands=asyncio.Queue(maxsize=1)
                         options['book_close_commands']=commands
+                if self.provider=='kraken' and self.observed_transport:
+                    use_probe=self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1'
+                    def scope():
+                        if (epoch!=self.epoch or self.stop_event.is_set() or
+                                use_probe!=(self.environment.get('GIG_LIVE_KRAKEN_APPLICATION_PING')=='1')):
+                            raise ProviderError('provider_permission_changed')
+                        self._require_active_permission()
+                    options['require_scope']=scope
+                    if use_probe:
+                        segment=f'kraken:{epoch}:{self.reconnects}'
+                        def admitted_probe(receipt):
+                            scope()
+                            self.application_probe_receipt={**receipt,'capture':segment,'origin':'LIVE_OBSERVED'}
+                        options['application_probe']=admitted_probe
                 self._book_close_commands=commands
                 stream=self.transport(self.permission,stop=self.stop_event,symbol=self.symbol,**options)
                 try:
@@ -375,6 +391,7 @@ class FeedSupervisor:
                         self.joint_sources={}
                         if self.coordinator:self.coordinator.disconnected()
                         self.capture_token=None
+                        self.application_probe_receipt=None
                         if self.capture is not None:await self.capture.abort('source_interrupted')
                     # Explicit generator closure closes socket even on parsing/native rejection.
                     if hasattr(stream,'aclose'):await stream.aclose()
@@ -405,7 +422,7 @@ class FeedSupervisor:
     def view(self):
         now=self.clock()
         trusted=self.state in ('LIVE_VERIFIED','TESTED_WITH_FIXTURES')
-        if (trusted or self.exchange_status_receipt is not None) and self.observed_transport:
+        if (trusted or self.exchange_status_receipt is not None or self.application_probe_receipt is not None) and self.observed_transport:
             try:self._require_active_permission()
             except ProviderError:
                 trusted=False
@@ -413,6 +430,7 @@ class FeedSupervisor:
                 self.received_at_ns=self.exchange_ns=None
                 self.joint_sources={}
                 self.exchange_status_receipt=None
+                self.application_probe_receipt=None
                 if self.coordinator:self.coordinator.disconnected()
                 if self.task and not self.task.done():self.task.cancel()
         joint=None
@@ -468,6 +486,7 @@ class FeedSupervisor:
                 **({'book_unsubscription':self.last_book_unsubscription} if self.last_book_unsubscription else {}),
                 **({'trade_unsubscription':self.last_trade_unsubscription} if self.last_trade_unsubscription else {}),
                 **({'exchange_status_receipt':exchange_status} if exchange_status else {}),
+                **({'application_pong':dict(self.application_probe_receipt)} if self.application_probe_receipt is not None else {}),
                 'depth':self.depth,'native_depth_counts':{s:len(native[s]) if native else 0 for s in ('bids','asks')},'last_kind':self.kind,'pending_receive':self.pending,
                 'snapshots':self.adapter.snapshots if self.adapter else 0,
                 'updates':self.adapter.updates if self.adapter else 0,

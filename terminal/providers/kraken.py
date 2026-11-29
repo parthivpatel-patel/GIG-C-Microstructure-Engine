@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+import time
 import zlib
 from typing import Callable, AsyncIterator
 
@@ -527,13 +528,37 @@ def transport_subscriptions(symbol, subscriptions=None, *, book_profile=None):
     return result
 
 
-async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='BTC/USD', subscriptions=None, book_profile=None, book_close_commands=None) -> AsyncIterator[str]:
+def application_pong(raw,request_id,sent_at_ns,received_at_ns):
+    # Kraken Spot v2 ping uses an application request ID and provider timestamps.
+    # Neither its latency nor its response establishes book liveness.
+    payload=decode(raw)
+    if (payload.get('method')!='pong' or payload.get('success') is not True or
+        bounded_integer(payload.get('req_id'),2**31-1,'application_pong_request')!=request_id or
+        set(payload)-{'method','success','req_id','time_in','time_out'} or
+        ('time_in'in payload)!=('time_out'in payload)):
+        raise ProviderError('application_pong_rejected')
+    if type(sent_at_ns)is not int or type(received_at_ns)is not int or not 0<=sent_at_ns<=received_at_ns<=UINT64_MAX:
+        raise ProviderError('application_pong_receive_clock')
+    first=timestamp_ns(payload['time_in']) if 'time_in'in payload else None
+    last=timestamp_ns(payload['time_out']) if 'time_out'in payload else None
+    if first is not None and int(last)<int(first):raise ProviderError('application_pong_source_clock')
+    return {'schema':'gig.kraken.application_pong.v1','request_id':str(request_id),
+            'sent_monotonic_ns':str(sent_at_ns),'received_monotonic_ns':str(received_at_ns),
+            'round_trip_ns':str(received_at_ns-sent_at_ns),'time_in_ns':first,'time_out_ns':last,
+            'source_sha256':hashlib.sha256(raw.encode('utf-8')).hexdigest(),
+            'market_data_freshness_established':False}
+
+
+async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='BTC/USD', subscriptions=None, book_profile=None, book_close_commands=None,
+                        require_scope=None, application_probe=None) -> AsyncIterator[str]:
     """Explicit future opt-in transport; NEVER invoked by synthetic/default startup.
 
     Requires reviewed current protocol and legal evidence. Retains no market payload.
     No retries beyond caller-controlled lifecycle. ws client honors inherited proxy.
     """
     permission.require_live()
+    if require_scope is not None:require_scope()
+    if application_probe is not None and not callable(application_probe):raise ProviderError('application_probe_profile')
     requests=transport_subscriptions(symbol,subscriptions,book_profile=book_profile)
     import websockets.asyncio.client
     class FixedEndpoint(websockets.asyncio.client.connect):
@@ -543,8 +568,29 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
     async with FixedEndpoint(
             'wss://ws.kraken.com/v2', max_size=LARGE_BOOK_PAYLOAD if book_profile == BOOK_LARGE_DEPTH_PROFILE else MAX_PAYLOAD, max_queue=4,
             open_timeout=10, close_timeout=3, ping_interval=20, ping_timeout=10) as ws:
-        for request in requests:await ws.send(json.dumps(request))
+        loop=asyncio.get_running_loop()
+        counter=1_000_000_000
+        reserved={0}
+        for request in requests:
+            reply=request.get('req_id')
+            if reply is not None:reserved.update((reply,reply+1))
+            if require_scope is not None:require_scope()
+            if stop.is_set():return
+            await ws.send(json.dumps(request))
+        probe_at=loop.time()+20
+        pending=None
         while not stop.is_set():
+            if require_scope is not None:require_scope()
+            now=loop.time()
+            if pending is not None and now>=pending[2]:raise ProviderError('application_pong_deadline')
+            closing=book_close_commands is not None and not book_close_commands.empty()
+            if application_probe is not None and not closing and pending is None and now>=probe_at:
+                while counter in reserved:counter+=1
+                if counter>2**31-1:raise ProviderError('application_ping_request_budget')
+                sent=time.monotonic_ns()
+                await asyncio.wait_for(ws.send(json.dumps({'method':'ping','req_id':counter})),timeout=1)
+                pending=(counter,sent,now+5)
+                counter+=1
             if book_close_commands is not None and not book_close_commands.empty():
                 command=book_close_commands.get_nowait()
                 expected={'method':'unsubscribe','req_id':0,'params':{
@@ -566,4 +612,15 @@ async def live_messages(permission: Permission, *, stop: asyncio.Event, symbol='
                 continue
             if type(raw) is not str:
                 raise ProviderError('text_frame_required')
+            if require_scope is not None:require_scope()
+            if pending is not None and loop.time()>=pending[2]:
+                raise ProviderError('application_pong_deadline')
+            if application_probe is not None and (pending is not None or '"pong"' in raw):
+                frame=_decode_frame(raw,LARGE_BOOK_PAYLOAD if book_profile==BOOK_LARGE_DEPTH_PROFILE else MAX_PAYLOAD)
+                if frame.get('method')=='pong':
+                    if pending is None:raise ProviderError('application_pong_unsolicited')
+                    application_probe(application_pong(raw,pending[0],pending[1],time.monotonic_ns()))
+                    pending=None
+                    probe_at=loop.time()+20
+                    continue
             yield raw
