@@ -17,7 +17,7 @@ TEMPORAL_PROFILE='TYPED_DOMAIN_SCALAR_V4'
 SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
 TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay','duration')}
 BINARY_TYPES={tag(XS,k):k for k in ('hexBinary','base64Binary')}
-STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN')}
+STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN','NMTOKENS')}
 NAME_LEXICAL={
  'Name':r'[A-Za-z_:][A-Za-z0-9_.:-]*',
  'NCName':r'[A-Za-z_][A-Za-z0-9_.-]*',
@@ -168,6 +168,8 @@ def _string_value(text,kind,whitespace=None):
   raise XBRLError('typed_language_lexical')
  if kind in NAME_LEXICAL and not re.fullmatch(NAME_LEXICAL[kind],value):
   raise XBRLError('typed_ascii_xml_name_lexical')
+ if kind=='NMTOKENS' and not re.fullmatch(r'[A-Za-z0-9_.:-]+(?: [A-Za-z0-9_.:-]+)*',value):
+  raise XBRLError('typed_ascii_xml_name_list_lexical')
  return value
 
 def _named_string(declared,definitions,types):
