@@ -8,7 +8,7 @@ type CostSummary={
  slippage?:Fraction;opportunity_cost?:Fraction;implementation_shortfall?:Fraction;currency_shortfall:Fraction;
 };
 type SimulationResult={
- origin?:string;algorithm?:string;provenance?:{scenario?:string;terminal_midpoint_ticks?:string};
+ origin?:string;algorithm?:string;provenance?:{scenario?:string;terminal_midpoint_ticks?:string;authored_fee_input?:string};
  costs?:{data?:{result?:{summary?:CostSummary}}};
  plan?:{data?:{children?:{decision_time:string;order:{id:string;quantity:string}}[]}};
  simulation?:{data?:{state?:{exchange_fills?:{maker:string;taker:string;price:string;quantity:string}[]}}};
@@ -44,6 +44,7 @@ export function SimulationSummary({value}:{value:unknown}){
  return <>
   <p>{x.algorithm??'Native schedule'} · {x.provenance?.scenario??'authored simulation'}</p>
   {x.provenance?.terminal_midpoint_ticks&&<p>Authored terminal midpoint {x.provenance.terminal_midpoint_ticks} ticks</p>}
+  {x.provenance?.authored_fee_input!==undefined&&<p>Authored fee per filled lot <code>{x.provenance.authored_fee_input}</code> ticks. Negative values represent rebates.</p>}
   <div className="atlas-financial-grid">
    {[['Filled lots',s.filled_lots],['Unfilled lots',s.unfilled_lots],
      ['Opportunity cost · tick lots',rational(s.opportunity_cost)],

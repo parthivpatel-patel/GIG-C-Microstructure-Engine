@@ -1069,13 +1069,15 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     @json_endpoint
     async def simulate(request: Request):
         data = await bounded_json(request)
-        if set(data) - {'algorithm', 'quantity', 'slices', 'side', 'available_liquidity', 'volume_profile'}:
+        if set(data) - {'algorithm', 'quantity', 'slices', 'side', 'available_liquidity', 'volume_profile', 'fee_ticks_per_lot'}:
             raise ControlError('INVALID_SIMULATION', 'unexpected simulation fields')
+        if 'fee_ticks_per_lot'in data and type(data['fee_ticks_per_lot'])is not str:
+            raise ControlError('INVALID_SIMULATION_FEE','fee must be an exact decimal string')
         async with lock:
             # Bounded native run; no await while native session is being accessed.
             return native.simulation(data.get('algorithm', 'TWAP'), data.get('quantity', '100'),
                                      data.get('slices', 5), data.get('side', 'buy'), data.get('available_liquidity'),
-                                     data.get('volume_profile'))
+                                     data.get('volume_profile'),**{key:data[key] for key in ('fee_ticks_per_lot',) if key in data})
 
     @route('/api/v1/validate', methods=['POST'])
     @json_endpoint

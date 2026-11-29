@@ -1,6 +1,7 @@
 """Single-owner native research session. All financial calculations remain in C++."""
 from collections import deque
 from copy import deepcopy
+from fractions import Fraction
 import hashlib
 import json
 import re
@@ -23,6 +24,15 @@ def exact_quantity(value):
     if not 1 <= int(value) <= 1_000_000:
         raise ControlError('INVALID_QUANTITY', 'quantity exceeds simulation budget')
     return value
+
+
+def exact_simulation_fee(value):
+    if type(value)is not str or not re.fullmatch(r'-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,6})?',value):
+        raise ControlError('INVALID_SIMULATION_FEE','enter signed ticks per lot with up to six decimal places')
+    fee=Fraction(value)
+    if abs(fee)>1000:
+        raise ControlError('INVALID_SIMULATION_FEE','fees or rebates must be within 1000 ticks per lot')
+    return {'numerator':str(fee.numerator),'denominator':str(fee.denominator)}
 
 
 def _simulation_volumes(profile,algorithm,slices):
@@ -381,7 +391,7 @@ class NativeSession:
         result['research_metrics']={'concentration':calculate(result)}
         return result
 
-    def simulation(self, algorithm, quantity='100', slices=5, side='buy', available_liquidity=None, volume_profile=None):
+    def simulation(self, algorithm, quantity='100', slices=5, side='buy', available_liquidity=None, volume_profile=None, fee_ticks_per_lot=None):
         if self.mode != 'SIMULATION':
             raise ControlError('MODE_RESTRICTION', 'simulation requires Simulation mode')
         if algorithm not in ('TWAP', 'VWAP', 'POV'):
@@ -400,6 +410,7 @@ class NativeSession:
         else:
             available_liquidity = quantity
         custom_volume=_simulation_volumes(volume_profile,algorithm,slices) if volume_profile is not None else None
+        fee=exact_simulation_fee(fee_ticks_per_lot) if fee_ticks_per_lot is not None else {'numerator':'0','denominator':'1'}
         config = plan_config(quantity, slices)
         is_sell = side == 'sell'
         if is_sell:
@@ -434,7 +445,7 @@ class NativeSession:
             decision_time = child['decision_time']
             cost_fills.append({'fill': fill, 'child': fill['taker'], 'decision_time': decision_time,
                                'decision_benchmark': benchmark(9901, decision_time),
-                               'fee_ticks_per_lot': {'numerator': '0', 'denominator': '1'}})
+                               'fee_ticks_per_lot': fee})
         costs = gig.transaction_costs({'run_id': 'terminal-tca-v1', 'simulation_run_id': 'terminal-simulation-v1',
             'rules': rules(), 'side': config['side'], 'target': quantity, 'arrival': benchmark(9901),
             'terminal': benchmark(terminal_price, '1000000005'), 'as_of': '1000000005'}, cost_fills).to_dict()
@@ -453,6 +464,9 @@ class NativeSession:
                 assumptions='Authored available lots and adverse terminal mark; zero fees; execution-report delay 5 logical ns.')
         if custom_volume is not None:
             result['provenance']['authored_volume_profile']=custom_volume
+        if fee_ticks_per_lot is not None:
+            result['provenance'].update(authored_fee_ticks_per_lot=fee,authored_fee_input=fee_ticks_per_lot,
+                assumptions=result['provenance']['assumptions'].replace('zero fees','supplied fee or rebate on filled lots'))
         canonical = json.dumps(result, sort_keys=True, separators=(',', ':'))
         result['sha256'] = hashlib.sha256(canonical.encode()).hexdigest()
         self.last_simulation = result

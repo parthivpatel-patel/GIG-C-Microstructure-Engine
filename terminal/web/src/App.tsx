@@ -213,6 +213,7 @@ export default function App() {
         setBusy(false);
     } };
     const [simulationVolumes,setSimulationVolumes]=useState('');
+    const [simulationFee,setSimulationFee]=useState('');
     const [participationNumerator,setParticipationNumerator]=useState('1');
     const [participationDenominator,setParticipationDenominator]=useState('10');
     const runSimulation = async () => { if (!/^[1-9][0-9]{0,6}$/.test(quantity) || Number(quantity) > 1_000_000) {
@@ -225,6 +226,11 @@ export default function App() {
     }
     if(!Number.isInteger(slices)||slices<1||slices>16||slices>Number(quantity)){
         setError('Choose one to sixteen slices, up to the target lot count.');
+        return;
+    }
+    const fee=simulationFee.trim();
+    if(fee&&(!/^-?(?:0|[1-9][0-9]{0,3})(?:\.[0-9]{1,6})?$/.test(fee)||Math.abs(Number(fee))>1000)){
+        setError('Enter a fee or rebate within 1000 ticks per lot, with up to six decimal places.');
         return;
     }
     const configured=algorithm!=='TWAP'&&simulationVolumes.trim()!=='';
@@ -243,7 +249,8 @@ export default function App() {
         {lots_per_slice:values,numerator:participationNumerator,denominator:participationDenominator};
     setBusy(true); setError(''); try {
         setSimulation(await request('/simulate', { algorithm, quantity, slices, side:simulationSide,
-            ...(simulationLiquidity ? {available_liquidity:simulationLiquidity} : {}), ...(volume_profile?{volume_profile}:{}) }));
+            ...(simulationLiquidity ? {available_liquidity:simulationLiquidity} : {}), ...(volume_profile?{volume_profile}:{}),
+            ...(fee?{fee_ticks_per_lot:fee}:{}) }));
         await refreshSnapshot();
     }
     catch (e) {
@@ -319,6 +326,7 @@ export default function App() {
    <label>Participation numerator<input value={participationNumerator} onChange={e=>setParticipationNumerator(e.target.value)} inputMode="numeric" maxLength={19}/></label>
    <label>Participation denominator<input value={participationDenominator} onChange={e=>setParticipationDenominator(e.target.value)} inputMode="numeric" maxLength={19}/></label>
   </>}
+  <label>Fee or rebate (ticks per filled lot)<input value={simulationFee} onChange={e=>setSimulationFee(e.target.value)} inputMode="decimal" maxLength={12}/></label>
  <button className="primary-button" disabled={busy} type="submit">{busy ? 'Running native simulation…' : 'Run simulation'}</button></form><p className="panel-note">Schedules, matching, fills and costs are calculated by the native engine. VWAP/POV use declared authored volume profiles; they are not observed market forecasts.</p></Panel><Panel title="Native result" eyebrow="SIMULATION OUTPUT">{simulation ? <><div className="simulation-result" data-testid="simulation-result"><p className="bid-text">Native simulation response received</p><SimulationSummary value={simulation}/><JsonView value={simulation} label="Exact native simulation,costs and provenance"/></div><button onClick={() => download(simulation, 'gig-simulated-research.json')}>Export simulated report ↓</button></> : <div className="empty-state">Configure an authored scenario and run the native simulator.</div>}</Panel></div>}
    {(['Market Depth', 'Historical Replay', 'Order Flow'].includes(section)||section==='Research & Validation'&&researchView==='3D laboratory') && <OptionalBoundary><Suspense fallback={<p role="status">Loading research laboratory…</p>}><ResearchLab history={history} sourceStatus={visualPaused ? 'PARENT_DISPLAY_PAUSED' : transport === 'CONNECTED' ? state?.feed.state : transport}/></Suspense></OptionalBoundary>}
    {section === 'Execution Simulator' && executionView==='Offline paper sandbox' && <OptionalBoundary><Suspense fallback={<p role="status">Loading offline paper sandbox…</p>}><PaperSandbox /></Suspense></OptionalBoundary>}
