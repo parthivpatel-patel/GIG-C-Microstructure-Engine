@@ -630,6 +630,12 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         if not market_events.reserve():return error('MARKET_STREAM_CAPACITY','bounded stock-stream capacity reached',429)
         return market_events.response(data.get('profile'))
 
+    @route('/api/v1/stocks/live-health', methods=['GET'])
+    @json_endpoint
+    async def stock_live_health(request):
+        if request.query_params:return error('LIVE_QUERY','no query parameters accepted',422)
+        return stock_live.health()
+
     @route('/api/v1/stocks/live', methods=['GET','POST'])
     @json_endpoint
     async def stock_live_control(request):

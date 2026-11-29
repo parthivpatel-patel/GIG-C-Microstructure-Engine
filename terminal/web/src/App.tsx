@@ -153,6 +153,7 @@ export default function App() {
             return;
         }
         const currentSocket=socket;
+        if(!currentSocket)return;
         const active=()=>!closed&&socket===currentSocket;
         currentSocket.onopen = () => { if(active()){attempt = 0;setTransport('CONNECTED');setError('')} };
         currentSocket.onmessage = e => { if(!active())return;try {
