@@ -2,11 +2,13 @@
 """Fingerprint the official December 30, 2019 ITCH sample in private storage."""
 
 import argparse
+import gzip
 import hashlib
 import os
 from pathlib import Path
 import stat
 import sys
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -16,14 +18,18 @@ from terminal.verification.artifacts import digest, write_private
 NAME = '12302019.NASDAQ_ITCH50.gz'
 SOURCE_URL = 'https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/' + NAME
 PUBLISHED_BYTES = 3_524_013_057
+MAX_DECODED_BYTES = 12 * 1024**3
+BLOCK_BYTES = 1024**2
 
 
-def fingerprint(path, permission_reference, expected_sha256=None):
+def fingerprint(path, permission_reference, expected_sha256=None, *, verify_gzip=False):
     if (not 1 <= len(permission_reference) <= 128
             or any(not 33 <= ord(c) <= 126 for c in permission_reference)):
         raise ValueError('private_permission_reference_required')
     if expected_sha256 is not None:
         digest(expected_sha256)
+    if verify_gzip and expected_sha256 is None:
+        raise ValueError('gzip_verification_requires_compressed_pin')
     path = Path(path).absolute()
     if path.name != NAME or path.resolve().is_relative_to(ROOT):
         raise ValueError('private_official_sample_path_required')
@@ -44,17 +50,32 @@ def fingerprint(path, permission_reference, expected_sha256=None):
         sha = hashlib.sha256()
         remaining = PUBLISHED_BYTES
         while remaining:
-            block = source.read(min(1024 * 1024, remaining))
+            block = source.read(min(BLOCK_BYTES, remaining))
             if not block:
                 raise ValueError('sample_changed')
             sha.update(block)
             remaining -= len(block)
         if source.read(1) or _identity(before) != _identity(os.fstat(source.fileno())):
             raise ValueError('sample_changed')
-    sha256 = sha.hexdigest()
-    if expected_sha256 is not None and expected_sha256 != sha256:
-        raise ValueError('sample_sha256_mismatch')
-    return {
+        sha256 = sha.hexdigest()
+        if expected_sha256 is not None and expected_sha256 != sha256:
+            raise ValueError('sample_sha256_mismatch')
+        if verify_gzip:
+            source.seek(0)
+            decoded_size = 0
+            decoded_hash = hashlib.sha256()
+            try:
+                with gzip.GzipFile(fileobj=source, mode='rb') as stream:
+                    while block := stream.read(min(BLOCK_BYTES, MAX_DECODED_BYTES - decoded_size + 1)):
+                        decoded_size += len(block)
+                        if decoded_size > MAX_DECODED_BYTES:
+                            raise ValueError('sample_gzip_expansion_budget')
+                        decoded_hash.update(block)
+            except (OSError, EOFError, zlib.error) as error:
+                raise ValueError('sample_gzip_integrity') from error
+            if _identity(before) != _identity(os.fstat(source.fileno())):
+                raise ValueError('sample_changed')
+    receipt = {
         'schema': 'gig.itch.private_sample_fingerprint.v1',
         'source_url': SOURCE_URL,
         'sample_session': '2019-12-30',
@@ -67,6 +88,11 @@ def fingerprint(path, permission_reference, expected_sha256=None):
         'decoded': False,
         'full_l3_complete': False,
     }
+    if verify_gzip:
+        receipt.update(schema='gig.itch.private_sample_gzip_receipt.v1', decoded=True,
+                       decoded_bytes=decoded_size, decoded_sha256=decoded_hash.hexdigest(),
+                       decoded_file_written=False, itch_frames_validated=False)
+    return receipt
 
 
 def main():
@@ -74,12 +100,15 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('--permission-reference', required=True)
     parser.add_argument('--expected-sha256')
+    parser.add_argument('--verify-gzip', action='store_true',
+                        help='When local processing is authorized, verify gzip integrity without writing a decoded file.')
     parser.add_argument('--receipt', type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.receipt.resolve().is_relative_to(ROOT):
             raise ValueError('private_receipt_path_required')
-        result = fingerprint(args.source, args.permission_reference, args.expected_sha256)
+        result = fingerprint(args.source, args.permission_reference, args.expected_sha256,
+                             verify_gzip=args.verify_gzip)
         write_private(args.receipt, result)
     except (OSError, ValueError, NotImplementedError):
         parser.exit(2, 'Private sample fingerprint refused.\n')

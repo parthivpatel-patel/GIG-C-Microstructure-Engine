@@ -129,9 +129,22 @@ ctest --test-dir "$reference/build" --output-on-failure
 ```
 
 Only after confirming local-processing permission, reviewing the tool and
-checking available storage, run the following on the approved local machine.
-This uses a new private decoded file and writes the candidate's summary
-privately. Keep the decoded copy only for the approved retention period.
+checking available storage, run from the GIG checkout on the approved machine.
+This first checks gzip integrity and hashes the decoded bytes without creating
+a decoded file. The check is capped at 12 GiB of decoded bytes. It does not
+validate ITCH messages or establish exchange completeness.
+
+```bash
+private="$HOME/gig-private-samples"
+archive="$private/12302019.NASDAQ_ITCH50.gz"
+python scripts/fingerprint_nasdaq_itch_sample.py "$archive" \
+  --permission-reference 'local-permission-record' \
+  --expected-sha256 "$(cut -d ' ' -f 1 "$archive.sha256")" \
+  --verify-gzip --receipt "$private/nasdaq-gzip-integrity.json"
+```
+
+The independent replay below requires a new private decoded file. Keep the
+decoded copy and the candidate's private summary only for the approved period.
 
 ```bash
 (
@@ -140,7 +153,6 @@ privately. Keep the decoded copy only for the approved retention period.
   umask 077
   cd "$private"
   sha256sum --check 12302019.NASDAQ_ITCH50.gz.sha256
-  gzip -t -- 12302019.NASDAQ_ITCH50.gz
   gzip -dc -- 12302019.NASDAQ_ITCH50.gz > nasdaq.raw.itch
   sha256sum -- nasdaq.raw.itch > nasdaq.raw.itch.sha256
   "$reference/build/itch-replay" nasdaq.raw.itch --book > itch-book-summary.txt
