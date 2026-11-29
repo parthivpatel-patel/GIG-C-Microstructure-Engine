@@ -50,3 +50,27 @@ The fourteen initial deliverables map in order to (1) project objective in `READ
 A18's missing H08 scope is now traceable to the supplied original authority. This resolves that provenance gap. A18's wider historical coverage claim still depends on the original directives and acceptance evidence for any remaining unknowns.
 
 H02 is catalogued as the 46,796-byte Unified Original Terminal Directive, SHA-256 `f49e62241e0c24c3ed3067dff6d274a4ba940307f15394b7b134e6dcf57f6bd4`. The [Sprint 1 contract](../../remediation/sprint-1/CONCENTRATION_RESEARCH_CONTRACT.md) retains the A19/QUANT-13 wording “Liquidity concentration” at H02 §16 lines 542–553 and §26C. H08 lists liquidity measures generally and gives no concentration estimator. The original H02 bytes were absent from the catalogued path and no available attachment matched its digest. A19 retains the documented supplied-depth HHI as a research proposal. Historical approval still requires the formula, population, depth, side aggregation, normalization, units and independent oracle.
+
+### Remaining A18 evidence and decisions
+
+Record each outstanding obligation as an explicit gap, with its original
+authority and the smallest receipt that can close it. H08 section numbers and
+phase names above remain the principal source for the recovered scope.
+
+| Scope | Next A18 acceptance evidence |
+| --- | --- |
+| §§1–3, 7, 9 and phases 1–2 | Current source SHA, supported host/configuration, compiler, run results and frozen fixture identities linked to the native replay, invariants, numeric bounds and recovery rows. Retain unsupported native formats and real-data reconstruction as separate scope. |
+| §§4–6 and phases 3–6 | Bind each metric/model to its applicable definition and test vectors. Record exact math and authored behavior separately from observed calibration, model fitness and trading results. A19 has a separate prospective decision. |
+| §8 and phase 7 | For each performance claim retain exact workload, units, sample size, host, compiler, flags, build, warmup, repetition, threads and SHA. Attach current benchmark/correctness results only to the workloads actually measured. |
+| §§10–11 and phases 8–9 | Verify standalone versioned integration and built artifacts on supported hosts. Retain genuine current-candidate ARM64 receipts before marking native ARM64 accepted. No sibling repository changes are required. |
+| §§12, 14–16 | Record source ownership, approval scope, identities and verified limits for observed files, feeds and any deployment. Include the actual source/build verification and push receipt. Separate configuration-gate tests from authorized provider or deployment evidence. |
+| §§13, 17 and Phase 0 | The initial design artifacts are mapped above. Any assertion about the exact original Phase 0 response still needs that response or a contemporaneous acceptance record. |
+
+The retained original acceptance language requires source, code, tests and
+acceptance mapping per mandatory requirement, with unknowns explicitly
+resolved. For requirements whose authority predates or extends beyond H08,
+retain the archived audit rows and distinguish the missing original directive
+or decision from gaps in current code. Link a recovered source, or record
+specific prospective owner-approved coverage while keeping the historical
+unknown visible. [Original acceptance language](ORIGINAL_ACCEPTANCE_AUTHORITY.md)
+· [December execution path](DEC14_CRITICAL_PATH.md)
