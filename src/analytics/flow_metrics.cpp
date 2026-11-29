@@ -119,8 +119,14 @@ Result<FlowMetrics> calculate_flow_impl(std::span<const FlowQuote> quotes,std::s
             if(first && last && first->numerator()>0 && last->numerator()>0) summary.window_return=safe_metric([&]{return *last/ *first-Fraction(1);});
             else if(first && last)summary.window_return=unavailable(first->numerator()==0?Unavailable::zero_denominator:Unavailable::nonpositive_reference);
             bool valid_sampling=true;Fraction variance;auto previous_mid=first;
+            std::size_t sample_cursor=0;
             for(Wide time=start+config.sampling_interval.value();time<=end;time+=config.sampling_interval.value()) {
-                auto current=midpoint(quote_at(quotes,time,age));
+                while(sample_cursor<quotes.size()&&quotes[sample_cursor].timestamp.value()<=time)
+                    ++sample_cursor;
+                // Use the same inclusive time and age rules as quote_at. The
+                // regular grid advances monotonically, so each quote is visited once.
+                const auto* latest=sample_cursor?&quotes[sample_cursor-1]:nullptr;
+                const auto current=midpoint(latest&&time-latest->timestamp.value()<=age?latest:nullptr);
                 if(!previous_mid || !current || previous_mid->numerator()<=0 || current->numerator()<=0) {
                     valid_sampling=false;
                     if(previous_mid && current)summary.realized_variance=unavailable(previous_mid->numerator()==0?Unavailable::zero_denominator:Unavailable::nonpositive_reference);
