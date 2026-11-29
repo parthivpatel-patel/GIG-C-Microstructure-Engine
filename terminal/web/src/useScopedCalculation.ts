@@ -5,6 +5,7 @@ export function useScopedCalculation<T>(scope:string){
  const [state,setState]=useState<{scope:string;pending:boolean;result:T|null;error:string}>({
   scope,pending:false,result:null,error:'',
  });
+ if(state.scope!==scope)setState({scope,pending:false,result:null,error:''});
  useEffect(()=>()=>{
   active.current?.abort();
   active.current=null;
