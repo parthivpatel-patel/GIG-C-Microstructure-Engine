@@ -8,7 +8,7 @@ import base64,binascii,hashlib,re
 from urllib.parse import urljoin,urldefrag
 from .xbrl_instance import X,I,tag,qname,parse_xml,canonical,digest,XBRLError,MAX_CONTEXTS,MAX_FACTS
 from .xbrl_dts import _supplied_documents,uri
-from .xbrl_types import XS,RESTRICTION_PROFILE,declaration,_resolve,_numeric_lexical,_facet_checks,_enumeration_definitions
+from .xbrl_types import XS,LENGTH_FACETS,RESTRICTION_PROFILE,declaration,_resolve,_numeric_lexical,_facet_checks,_enumeration_definitions
 
 D='http://xbrl.org/2005/xbrldt';PROFILE='TYPED_DOMAIN_SCALAR_V1'
 BOUNDS_PROFILE='TYPED_DOMAIN_SCALAR_V2'
@@ -189,18 +189,42 @@ def _named_string(declared,definitions,types):
       or entry['declaration']['unsupported'] or 'derivation'in entry['declaration']):
    return None
   record=entry['declaration']
-  if any(f['kind']!='whiteSpace' or f['value'] not in ('preserve','replace','collapse') for f in record['facets']):return None
+  if any(f['kind'] not in LENGTH_FACETS|{'whiteSpace'} for f in record['facets']):return None
   path.append({'type':current,**entry});current=record['base']
   if current is None:return None
  whitespace={'string':'preserve','normalizedString':'replace'}.get(STRING_TYPES.get(current,'string'),'collapse')
  ranks={'preserve':0,'replace':1,'collapse':2};fixed=False
+ lengths={};fixed_lengths={}
+ lowest=1 if current==tag(XS,'NMTOKENS') else 0
+ minimum,highest=lowest,None
  for entry in reversed(path):
-  for facet in entry['declaration']['facets']:
+  facets=entry['declaration']['facets']
+  kinds={f['kind'] for f in facets}
+  if 'length' in kinds and kinds&{'minLength','maxLength'}:
+   raise XBRLError('typed_string_length_facet_combination_unsupported')
+  for facet in facets:
+   kind=facet['kind']
    value=facet['value']
+   if kind in LENGTH_FACETS:
+    if not re.fullmatch('0|[1-9][0-9]{0,6}',value):raise XBRLError('typed_string_length_facet')
+    value=int(value)
+    if ((kind in fixed_lengths and fixed_lengths[kind]!=value) or
+        (kind=='length' and kind in lengths and lengths[kind]!=value) or
+        (kind=='minLength' and value<lengths.get(kind,lowest)) or
+        (kind=='maxLength' and value>lengths.get(kind,value))):
+     raise XBRLError('typed_string_length_inheritance')
+    lengths[kind]=value
+    if facet.get('fixed'):fixed_lengths[kind]=value
+    continue
+   if value not in ranks:raise XBRLError('typed_string_whitespace_facet')
    if ranks[value]<ranks[whitespace] or fixed and value!=whitespace:
     raise XBRLError('typed_string_whitespace_inheritance')
    whitespace=value;fixed=fixed or facet.get('fixed',False)
- return current,path,whitespace
+  minimum=max(lowest,lengths.get('minLength',lowest),lengths.get('length',lowest))
+  ceilings=[lengths[k] for k in ('maxLength','length') if k in lengths]
+  highest=min(ceilings) if ceilings else None
+  if highest is not None and minimum>highest:raise XBRLError('typed_string_length_inheritance')
+ return current,path,whitespace,minimum,highest
 
 
 def _scalar(member,domain,dts,types,*,profile=PROFILE):
@@ -242,11 +266,15 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
    return None,{'resolved_type':declared,'validation':'XML_WHITESPACE_NORMALIZED','normalized_value':normalized}
   string_type=_named_string(declared,dts.get('type_declarations',{}),types)
   if string_type is not None:
-   base,path,whitespace=string_type
+   base,path,whitespace,minimum,maximum=string_type
    result={'resolved_type':base,'declared_type':declared,'restrictions':path}
    if nil:result['validation']='DECLARED_NIL_TYPED_SCALAR'
-   else:result.update(validation='XML_WHITESPACE_NORMALIZED',normalized_value=_string_value(
-       text,STRING_TYPES.get(base,'string'),whitespace))
+   else:
+    kind=STRING_TYPES.get(base,'string')
+    value=_string_value(text,kind,whitespace)
+    length=len(value.split(' ')) if kind=='NMTOKENS' else len(value)
+    if length<minimum or maximum is not None and length>maximum:raise XBRLError('typed_string_length_violation')
+    result.update(validation='XML_WHITESPACE_NORMALIZED',normalized_value=value)
    return None,result
  if declared==tag(XS,'QName') and expanded:
   return None,{'resolved_type':declared,'validation':'QNAME_LEXICAL_VALIDATED',

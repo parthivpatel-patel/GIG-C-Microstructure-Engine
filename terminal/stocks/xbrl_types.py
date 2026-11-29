@@ -19,6 +19,7 @@ PROFILES=(PROFILE,COMPLEX_PROFILE,WHITESPACE_PROFILE,ENUMERATION_PROFILE,RESTRIC
 MAX_OUTPUT_BYTES=8*1024*1024
 FACETS={'minInclusive','maxInclusive','minExclusive','maxExclusive','totalDigits','fractionDigits'}
 RANGE_FACETS={'minInclusive','maxInclusive','minExclusive','maxExclusive'}
+LENGTH_FACETS={'length','minLength','maxLength'}
 DECIMAL=re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\Z')
 INTEGER_BOUNDS={'integer':(None,None),'nonPositiveInteger':(None,0),'negativeInteger':(None,-1),
  'long':(-(2**63),2**63-1),'int':(-(2**31),2**31-1),'short':(-(2**15),2**15-1),'byte':(-128,127),
@@ -70,6 +71,15 @@ def declaration(node):
    if n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen or n.attrs.get('value')not in('preserve','replace','collapse')or n.attrs.get('fixed','false')not in('true','false','1','0'):
     result['unsupported'].append('WHITESPACE_FACET_UNSUPPORTED');continue
    seen.add(kind);result['facets'].append({'kind':kind,'value':n.attrs['value'],'fixed':n.attrs.get('fixed','false')in('true','1')});continue
+  if kind in LENGTH_FACETS:
+   value=n.attrs.get('value','').strip(' \t\r\n')
+   if (n.children or n.text().strip() or set(n.attrs)-{'value','id','fixed'} or kind in seen or
+       not re.fullmatch('[+]?[0-9]{1,7}',value) or n.attrs.get('fixed','false') not in ('true','false','1','0')):
+    result['unsupported'].append('LENGTH_FACET_UNSUPPORTED');continue
+   seen.add(kind)
+   result['facets'].append({'kind':kind,'value':str(int(value)),'fixed':n.attrs.get('fixed','false')in('true','1')})
+   if len(result['facets'])>16:raise XBRLError('dts_type_facet_budget')
+   continue
   if kind not in FACETS or n.children or n.text().strip()or set(n.attrs)-{'value','id','fixed'}or kind in seen:
    result['unsupported'].append('FACET_OR_STRUCTURE_UNSUPPORTED');continue
   seen.add(kind);value=n.attrs.get('value')
@@ -97,6 +107,8 @@ def _resolve(name,definitions,profile):
   if len(path)>=8:raise XBRLError('dts_type_depth')
   seen.add(current)
   if _built_in_numeric(current):
+   if any(f['kind'] in LENGTH_FACETS for row in path for f in row['declaration']['facets']):
+    raise XBRLError('dts_numeric_length_facet_unsupported')
    if any(f['kind']=='whiteSpace' and f['value']!='collapse' for row in path for f in row['declaration']['facets']):
     raise XBRLError('dts_numeric_whitespace_fixed_collapse')
    if profile in(RESTRICTION_PROFILE,BOUNDS_PROFILE):_restriction_constraints(current,path)
@@ -276,11 +288,13 @@ def _bound_sources(parsed):
   seen=set()
   for f in decl['facets']:
    if type(f)is not dict or not {'kind','value'}<=set(f)or type(f['kind'])is not str or type(f['value'])is not str or not 1<=len(f['value'])<=64:raise XBRLError('dts_bound_facet_contract')
-   kind=f['kind'];allowed={'kind','value'}|({'fixed'}if kind in FACETS|{'whiteSpace'}else set())
-   if kind not in FACETS|{'whiteSpace','enumeration'}or set(f)-allowed or kind!='enumeration'and kind in seen or 'fixed'in f and type(f['fixed'])is not bool:raise XBRLError('dts_bound_facet_contract')
+   kind=f['kind'];allowed={'kind','value'}|({'fixed'}if kind in FACETS|LENGTH_FACETS|{'whiteSpace'}else set())
+   if kind not in FACETS|LENGTH_FACETS|{'whiteSpace','enumeration'}or set(f)-allowed or kind!='enumeration'and kind in seen or 'fixed'in f and type(f['fixed'])is not bool:raise XBRLError('dts_bound_facet_contract')
    seen.add(kind)
    if kind=='whiteSpace':
     if f['value'] not in ('preserve','replace','collapse'):raise XBRLError('dts_bound_facet_contract')
+   elif kind in LENGTH_FACETS:
+    if not re.fullmatch('0|[1-9][0-9]{0,6}',f['value']):raise XBRLError('dts_bound_facet_contract')
    elif kind in('totalDigits','fractionDigits'):
     if not re.fullmatch('[0-9]{1,2}',f['value'])or not(1 if kind=='totalDigits'else 0)<=int(f['value'])<=64:raise XBRLError('dts_bound_facet_contract')
    elif not DECIMAL.fullmatch(f['value'].strip(' \t\r\n')if kind=='enumeration'else f['value']):raise XBRLError('dts_bound_facet_contract')
