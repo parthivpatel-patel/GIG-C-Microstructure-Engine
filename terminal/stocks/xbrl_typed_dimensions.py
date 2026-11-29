@@ -18,10 +18,17 @@ SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
 TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay','duration')}
 BINARY_TYPES={tag(XS,k):k for k in ('hexBinary','base64Binary')}
 STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN','NMTOKENS')}
+# XML 1.0 Fifth Edition productions 4 and 4a. NCName excludes colon.
+NAME_START=('_A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff'
+            '\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef'
+            '\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\U00010000-\U000effff')
+NAME_TAIL='0-9.\u00b7\u0300-\u036f\u203f-\u2040-'
+NAME_TOKEN=f'[:{NAME_START}{NAME_TAIL}]+'
 NAME_LEXICAL={
- 'Name':r'[A-Za-z_:][A-Za-z0-9_.:-]*',
- 'NCName':r'[A-Za-z_][A-Za-z0-9_.-]*',
- 'NMTOKEN':r'[A-Za-z0-9_.:-]+',
+ 'Name':f'[:{NAME_START}][:{NAME_START}{NAME_TAIL}]*',
+ 'NCName':f'[{NAME_START}][{NAME_START}{NAME_TAIL}]*',
+ 'NMTOKEN':NAME_TOKEN,
+ 'NMTOKENS':f'{NAME_TOKEN}(?: {NAME_TOKEN})*',
 }
 XML_NAMESPACE='http://www.w3.org/XML/1998/namespace'
 NCNAME=re.compile('[A-Za-z_][A-Za-z0-9_.-]{0,127}')
@@ -167,9 +174,7 @@ def _string_value(text,kind,whitespace=None):
  if kind=='language' and not re.fullmatch('[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*',value):
   raise XBRLError('typed_language_lexical')
  if kind in NAME_LEXICAL and not re.fullmatch(NAME_LEXICAL[kind],value):
-  raise XBRLError('typed_ascii_xml_name_lexical')
- if kind=='NMTOKENS' and not re.fullmatch(r'[A-Za-z0-9_.:-]+(?: [A-Za-z0-9_.:-]+)*',value):
-  raise XBRLError('typed_ascii_xml_name_list_lexical')
+  raise XBRLError('typed_xml_name_lexical')
  return value
 
 def _named_string(declared,definitions,types):
