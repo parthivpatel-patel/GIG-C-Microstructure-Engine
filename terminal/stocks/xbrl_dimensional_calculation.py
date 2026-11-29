@@ -7,7 +7,7 @@ import copy,re
 from collections import deque
 from decimal import Decimal,InvalidOperation
 from . import sec
-from .xbrl_instance import X,L,tag,digest,canonical,XBRLError
+from .xbrl_instance import X,L,tag,digest,canonical,XBRLError,validate_unit_measures
 from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import D,INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE,corroborate
 from .xbrl_accuracy import ROUNDING_MODES,calculation_duplicates,calculation_consistency
@@ -186,6 +186,7 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
   if context['opaque_segment']or context['period']['kind']=='forever':raise XBRLError('dimcalc_opaque_or_forever_context')
  for unit in units.values():
   if type(unit)is not dict or set(unit)!={'numerator','denominator','semantic_sha256'}or type(unit['numerator'])is not list or not 1<=len(unit['numerator'])<=8 or type(unit['denominator'])is not list or len(unit['denominator'])>8 or any(type(q)is not str or not QNAME.fullmatch(q)for q in unit['numerator']+unit['denominator'])or digest({k:unit[k]for k in('numerator','denominator')})!=unit['semantic_sha256']:raise XBRLError('dimcalc_unit_identity')
+  validate_unit_measures(unit['numerator'],unit['denominator'])
  groups={};aspects={};lineage={};ids=set();placements=set();footprint=0;entity_identifiers={}
  for fact in facts:
   if type(fact.get('source_fact_id'))is not str or not HEX.fullmatch(fact['source_fact_id'])or fact['source_fact_id']in ids:raise XBRLError('dimcalc_fact_identity')

@@ -5,7 +5,7 @@ semantic consistency; these receipts do not authenticate source bytes or issuers
 Scalar checks preserve reported trees and never establish typed-value equality.
 """
 import copy,re
-from .xbrl_instance import X,tag,canonical,digest,parse_xml,XBRLError,MAX_FACTS
+from .xbrl_instance import X,tag,canonical,digest,parse_xml,XBRLError,MAX_FACTS,validate_unit_measures
 from .xbrl_types import XS,QN,_bound_sources
 from .xbrl_typed_dimensions import BOUNDS_PROFILE as SCALAR_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE,_scalar
 from .xbrl_effective_cross_role import _schema_sources,_validate_schema_sources
@@ -198,6 +198,7 @@ def _diagnostics(parsed,dts,type_kinds,domains,scalar_profile):
   for side in('numerator','denominator'):
    values=unit[side]
    if type(values)is not list or not(1 if side=='numerator'else 0)<=len(values)<=8 or any(type(v)is not str or not QN.fullmatch(v)for v in values)or values!=sorted(values):raise XBRLError('drs_typed_bound_unit')
+  validate_unit_measures(unit['numerator'],unit['denominator'])
   if unit['semantic_sha256']!=digest({k:unit[k]for k in('numerator','denominator')}):raise XBRLError('drs_typed_bound_unit')
  for key,context in sorted(parsed['contexts'].items()):
   identifier(key);_context(context,issuer);rows=[];axes=set()

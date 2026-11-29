@@ -175,17 +175,36 @@ def context(node,cik):
  if reported is not None:result['reported_period']=reported
  return result
 
+def validate_unit_measures(numerator,denominator):
+ # XBRL 2.1 §4.8.2–4: repeated measures on one side form a
+ # product. Opposite-side overlaps are forbidden, never cancelled here.
+ if (type(numerator)is not list or not 1<=len(numerator)<=8 or
+     type(denominator)is not list or len(denominator)>8):
+  raise XBRLError('xbrl_unit_profile')
+ for measure in numerator+denominator:
+  if type(measure)is not str or not re.fullmatch(r'\{[^{}]{1,512}\}[A-Za-z_][A-Za-z0-9_.-]{0,127}',measure):
+   raise XBRLError('xbrl_unit_measure')
+  if measure.startswith('{'+X+'}') and measure not in (tag(X,'shares'),tag(X,'pure')):
+   raise XBRLError('xbrl_reserved_unit_measure')
+  if measure.startswith('{'+ISO+'}') and not re.fullmatch('[A-Z]{3}',measure.rsplit('}',1)[-1]):
+   raise XBRLError('xbrl_currency_measure')
+ if numerator!=sorted(numerator) or denominator!=sorted(denominator) or set(numerator)&set(denominator):
+  raise XBRLError('xbrl_unit_not_in_lowest_terms')
+
+
 def unit(node):
  structural_text(node)
  if children(node,tag(X,'divide')):
   d=one(node,tag(X,'divide'))
-  if len(node.children)!=1 or len(d.children)!=2:raise XBRLError('xbrl_unit_structure')
+  if len(node.children)!=1 or [part.name for part in d.children]!=[tag(X,'unitNumerator'),tag(X,'unitDenominator')]:
+   raise XBRLError('xbrl_unit_structure')
   numerator=one(d,tag(X,'unitNumerator'));denominator=one(d,tag(X,'unitDenominator'));num=numerator.children;den=denominator.children
   structural_text(d,numerator,denominator)
   if not den:raise XBRLError('xbrl_unit_profile')
  else:num=node.children;den=[]
  if not 1<=len(num)<=8 or len(den)>8 or any(n.name!=tag(X,'measure')or n.children for n in num+den):raise XBRLError('xbrl_unit_profile')
  core={'numerator':sorted(qname(n.text(),n)for n in num),'denominator':sorted(qname(n.text(),n)for n in den)}
+ validate_unit_measures(core['numerator'],core['denominator'])
  return {**core,'semantic_sha256':digest(core)}
 
 def validate_manifest(raw,manifest,allow_observed):

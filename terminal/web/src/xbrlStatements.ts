@@ -1,3 +1,4 @@
+import {xbrlUnitMeasures} from './xbrlUnits.ts';
 /** Separate supplied-XBRL contract;never substitutes companyfacts or infers rows. */
 import {decimalFraction} from './financial.ts';
 import {acceptanceNanoseconds} from './acceptanceContract.ts';
@@ -31,7 +32,7 @@ export function validateXbrl(x:unknown,symbol:string,cik:string|null):XbrlCompan
    if(!row||!text(row.concept,640)||concepts.has(row.concept)||!['REPORTED','MISSING','ABSTRACT','CONFLICT','AMBIGUOUS_UNITS','UNSUPPORTED_INPUT'].includes(row.status)||!Array.isArray(row.facts)||row.facts.length>8)fail();concepts.add(row.concept);
    const ids=new Set<string>();for(const fact of row.facts){if(!fact||!hash(fact.source_fact_id)||ids.has(fact.source_fact_id)||fact.concept!==row.concept||!text(fact.context_ref,128)||!text(fact.lexical_value,16384)||typeof fact.nil!=='boolean'||(fact.nil?fact.value!==null:typeof fact.value!=='string'))fail();ids.add(fact.source_fact_id);}
    if(row.status==='REPORTED'){
-    if(typeof row.value!=='string'||!row.unit||!Array.isArray(row.unit.numerator)||!Array.isArray(row.unit.denominator)||!hash(row.unit.semantic_sha256)||row.unit.numerator.length>16||row.unit.denominator.length>16||[...row.unit.numerator,...row.unit.denominator].some(u=>!text(u,640))||!row.facts.length)fail();if(typeof row.value!=='string')throw Error('Missing exact reported value');const exact=decimalFraction(row.value);for(const fact of row.facts){if(fact.nil||typeof fact.value!=='string')throw Error('Missing exact fact value');const v=decimalFraction(fact.value);if(v[0]*exact[1]!==exact[0]*v[1])fail();}
+    if(typeof row.value!=='string'||!row.unit||!hash(row.unit.semantic_sha256)||!xbrlUnitMeasures(row.unit.numerator,row.unit.denominator))fail();if(typeof row.value!=='string')throw Error('Missing exact reported value');const exact=decimalFraction(row.value);for(const fact of row.facts){if(fact.nil||typeof fact.value!=='string')throw Error('Missing exact fact value');const v=decimalFraction(fact.value);if(v[0]*exact[1]!==exact[0]*v[1])fail();}
    }else if(row.value!==null||row.unit!==null)fail();
   }
   for(const c of per.calculations){if(c?.parent!==undefined&&!text(c.parent,640))fail();if(!c||!['EXACT_MATCH','EXACT_DIFFERENCE','INCOMPLETE','UNSUPPORTED'].includes(c.status))fail();if(c.status.startsWith('EXACT_')&&(!c.reported||!c.weighted_sum||!c.residual||!c.parent))fail();for(const r of[c.reported,c.weighted_sum,c.residual])if(r&&(!text(r.numerator,256)||!/^[-]?\d+$/.test(r.numerator)||!text(r.denominator,256)||!/^\d+$/.test(r.denominator)||BigInt(r.denominator)<=0n))fail();}

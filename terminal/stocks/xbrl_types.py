@@ -6,7 +6,7 @@ types fail closed only when this explicit profile is requested.
 """
 import copy,re
 from decimal import Decimal
-from .xbrl_instance import X,ISO,tag,qname,digest,canonical,XBRLError
+from .xbrl_instance import X,ISO,tag,qname,digest,canonical,XBRLError,validate_unit_measures
 
 XS='http://www.w3.org/2001/XMLSchema'
 PROFILE='NUMERIC_VALUE_FACETS_V1'
@@ -312,6 +312,7 @@ def validate_bound_numeric_result(parsed):
    for side in('numerator','denominator'):
     values=unit[side]
     if type(values)is not list or not(1 if side=='numerator'else 0)<=len(values)<=8 or any(type(v)is not str or not QN.fullmatch(v)for v in values)or values!=sorted(values):raise XBRLError('dts_bound_result_contract')
+   validate_unit_measures(unit['numerator'],unit['denominator'])
    if unit['semantic_sha256']!=digest({k:unit[k]for k in('numerator','denominator')}):raise XBRLError('dts_bound_result_contract')
   # The existing source-fact verifier dispatches on the original schema. Dimensional
   # profiles preserve those exact fact IDs; normalize only this dispatch view.

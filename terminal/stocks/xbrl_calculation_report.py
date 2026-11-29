@@ -7,7 +7,7 @@ import copy,re
 from decimal import Decimal,InvalidOperation
 from fractions import Fraction
 from . import sec
-from .xbrl_instance import X,L,tag,digest,canonical,XBRLError,validate_calendar_source
+from .xbrl_instance import X,L,tag,digest,canonical,XBRLError,validate_calendar_source,validate_unit_measures
 from .xbrl_binding import bind_declarations
 from .xbrl_types import _resolve,_value_check,COMPLEX_PROFILE
 from .xbrl_accuracy import calculation_duplicates,calculation_consistency,ROUNDING_MODES
@@ -123,6 +123,7 @@ def bind_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-neare
  supported={key:_context(ctx,issuer)for key,ctx in contexts.items()}
  for unit in units.values():
   if type(unit)is not dict or set(unit)!={'numerator','denominator','semantic_sha256'}or type(unit['numerator'])is not list or not 1<=len(unit['numerator'])<=8 or type(unit['denominator'])is not list or len(unit['denominator'])>8 or digest({k:unit[k]for k in('numerator','denominator')})!=unit['semantic_sha256']:raise XBRLError('calculation_report_unit_identity')
+  validate_unit_measures(unit['numerator'],unit['denominator'])
  groups={};excluded=[];ids=set();provenance={};footprint=0;entity_identifiers={}
  for fact in facts:
   if type(fact)is not dict or type(fact.get('source_fact_id'))is not str or not HEX.fullmatch(fact['source_fact_id'])or fact['source_fact_id']in ids:raise XBRLError('calculation_report_fact_identity')
