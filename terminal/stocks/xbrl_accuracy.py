@@ -35,13 +35,14 @@ def enclosure(value,decimals=None,precision=None,*,nil=False):
  if type(nil)is not bool:raise XBRLError('accuracy_nil_contract')
  if decimals is not None and precision is not None:raise XBRLError('accuracy_declaration_conflict')
  if decimals is not None and(type(decimals)is not str or not re.fullmatch(r'INF|-?(?:0|[1-9][0-9]{0,2})',decimals)):raise XBRLError('accuracy_decimals_contract')
- if precision is not None and(type(precision)is not str or not re.fullmatch(r'INF|[1-9][0-9]{0,2}',precision)):raise XBRLError('accuracy_precision_contract')
+ if precision is not None and(type(precision)is not str or not re.fullmatch(r'INF|0|[1-9][0-9]{0,2}',precision)):raise XBRLError('accuracy_precision_contract')
  result={'profile':PROFILE,'status':'UNAVAILABLE','reason':None,'declared_decimals':decimals,'declared_precision':precision,'effective_decimals':None,'interval':None}
  if nil:
   if value is not None:raise XBRLError('accuracy_nil_value')
   result['reason']='NIL_REPORTED';return result
  v=_number(value)
  if decimals is None and precision is None:result['reason']='ACCURACY_NOT_DECLARED';return result
+ if precision=='0':result['reason']='PRECISION_ZERO_ACCURACY_UNKNOWN';return result
  if decimals=='INF'or precision=='INF':result.update(status='EXACT',effective_decimals='INF',interval=_record(v,v));return result
  if decimals is not None:d=int(decimals)
  else:

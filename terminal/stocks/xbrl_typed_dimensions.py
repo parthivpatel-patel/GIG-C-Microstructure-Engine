@@ -15,7 +15,7 @@ BOUNDS_PROFILE='TYPED_DOMAIN_SCALAR_V2'
 QNAME_NIL_PROFILE='TYPED_DOMAIN_SCALAR_V3'
 TEMPORAL_PROFILE='TYPED_DOMAIN_SCALAR_V4'
 SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
-TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay')}
+TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay','duration')}
 BINARY_TYPES={tag(XS,k):k for k in ('hexBinary','base64Binary')}
 STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN')}
 NAME_LEXICAL={
@@ -97,6 +97,14 @@ def _qname_value(lexical,namespaces):
  return {'namespace':namespace,'local_name':local}
 
 def _temporal(lexical,kind):
+ if kind=='duration':
+  number=r'[0-9]{1,18}'
+  calendar=rf'({number}Y)?({number}M)?({number}D)?'
+  clock=rf'(T({number}H)?({number}M)?({number}(?:\.[0-9]{{1,18}})?S)?)?'
+  match=re.fullmatch('-?P'+calendar+clock,lexical)
+  if match is None or not any(match.groups()[:3]+match.groups()[4:]) or lexical.endswith('T'):
+   raise XBRLError('typed_duration_lexical_subset')
+  return {'validation':'DURATION_LEXICAL_VALIDATED'}
  day=r'(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})'
  clock=r'(?P<h>[0-9]{2}):(?P<m>[0-9]{2}):(?P<s>[0-9]{2})(?:\.(?P<f>[0-9]{1,18}))?'
  timezone=r'(?P<zone>Z|[+-][0-9]{2}:[0-9]{2})?'

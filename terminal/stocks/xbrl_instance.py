@@ -194,7 +194,7 @@ def parse_instance(raw,manifest,concepts,*,allow_observed=False):
 
 def _reported_numeric_value(lexical):
     text = lexical.strip()
-    if not re.fullmatch(r'[+-]?[0-9]+(?:\.[0-9]+)?', text):
+    if not re.fullmatch(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)', text):
         raise XBRLError('xbrl_numeric_profile')
     return sec.exact(Decimal(text))
 
@@ -202,7 +202,7 @@ def _reported_numeric_value(lexical):
 def _validate_fact_accuracy(decimals, precision):
     if decimals is not None and precision is not None:raise XBRLError('xbrl_precision_conflict')
     if decimals is not None and not re.fullmatch(r'INF|-?(?:0|[1-9][0-9]{0,2})',decimals):raise XBRLError('xbrl_decimals')
-    if precision is not None and not re.fullmatch(r'INF|[1-9][0-9]{0,2}',precision):raise XBRLError('xbrl_precision')
+    if precision is not None and not re.fullmatch(r'INF|0|[1-9][0-9]{0,2}',precision):raise XBRLError('xbrl_precision')
 
 LINKBASE_ROLES = {
     'http://www.xbrl.org/2003/role/' + kind + 'LinkbaseRef': tag(L, kind + 'Link')
