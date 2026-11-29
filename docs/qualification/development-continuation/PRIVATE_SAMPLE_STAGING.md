@@ -155,6 +155,15 @@ decoded copy and the candidate's private summary only for the approved period.
   sha256sum --check 12302019.NASDAQ_ITCH50.gz.sha256
   gzip -dc -- 12302019.NASDAQ_ITCH50.gz > nasdaq.raw.itch
   sha256sum -- nasdaq.raw.itch > nasdaq.raw.itch.sha256
+  python3 - <<'PY'
+import json
+from pathlib import Path
+receipt = json.loads(Path('nasdaq-gzip-integrity.json').read_text())
+decoded = Path('nasdaq.raw.itch')
+digest = Path('nasdaq.raw.itch.sha256').read_text().split()[0]
+if (receipt['decoded_sha256'] != digest or receipt['decoded_bytes'] != decoded.stat().st_size):
+    raise SystemExit('Decoded file does not match the verified private receipt.')
+PY
   "$reference/build/itch-replay" nasdaq.raw.itch --book > itch-book-summary.txt
 )
 ```
