@@ -8,7 +8,7 @@ import argparse,dataclasses,json,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from terminal.itch_product import load,migrate,save_new,digest,read_private,continue_source,continue_partial_source,complete_product_source,persist_product_partial_source
-from gig_microstructure.itch_recovery import ItchRecovery,ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
+from gig_microstructure.itch_recovery import ItchAdmission,ItchRecovery,ItchSourceAdmission,MAX_BYTES,SOURCE_CONTAINERS
 
 def finish_partial_frame(args,owner,tail):
     from gig_microstructure.itch_capsule_store import ItchCapsulePersistenceError
@@ -49,11 +49,30 @@ def finish_partial_frame(args,owner,tail):
         return {**receipt,'status':'CHECKPOINT_PUBLISHED_RECEIPT_OUTPUT_UNAVAILABLE'}
     return {**receipt,'status':'PARTIAL_FRAME_COMMITTED'}
 
+
+def open_finished_frame(args):
+    from terminal.verification.artifacts import decode
+    raw=read_private(args.admission_input,limit=8192)
+    if digest(raw)!=args.admission_sha256:
+        raise ValueError('itch_partial_frame_receipt_digest')
+    receipt=decode(raw,numeric_policy='exact-integer')
+    if receipt.get('schema')!='gig.itch.partial_frame_continuation.v1' or receipt.get('provider_connected') is not False:
+        raise ValueError('itch_partial_frame_receipt_profile')
+    fields=receipt.get('checkpoint')
+    if type(fields)is not dict or set(fields)!={field.name for field in dataclasses.fields(ItchAdmission)}:
+        raise ValueError('itch_partial_frame_checkpoint_admission')
+    admission=ItchAdmission(**fields)
+    if admission.artifact_sha256!=args.expected_sha256:
+        raise ValueError('itch_partial_frame_checkpoint_digest')
+    owner=ItchRecovery.restore_checkpoint_file(str(Path(args.input).absolute()),admission)
+    return {'status':'ACTIVE_CHECKPOINT_OPENED','source_records':owner.status()['source_records'],
+            'checkpoint':fields,'receipt_sha256':args.admission_sha256,'provider_connected':False}
+
 def main(argv=None):
  p=argparse.ArgumentParser()
  source_actions=('continue-source','continue-partial-source','complete-source','seal-partial-source')
  capsule_actions=('open-partial-source','finish-partial-frame')
- p.add_argument('action',choices=['inspect','migrate',*capsule_actions,*source_actions])
+ p.add_argument('action',choices=['inspect','migrate','open-finished-frame',*capsule_actions,*source_actions])
  p.add_argument('--input',required=True);p.add_argument('--expected-sha256',required=True)
  p.add_argument('--output');p.add_argument('--admission-output')
  p.add_argument('--admission-input');p.add_argument('--admission-sha256')
@@ -65,12 +84,16 @@ def main(argv=None):
    p.error('source arguments require a continuation action')
  if a.admission_output is not None and a.action not in ('complete-source','seal-partial-source','finish-partial-frame'):
   p.error('--admission-output requires an immutable capsule operation')
- if a.action not in capsule_actions and any(v is not None for v in (a.admission_input,a.admission_sha256)):
+ if a.action not in (*capsule_actions,'open-finished-frame') and any(v is not None for v in (a.admission_input,a.admission_sha256)):
   p.error('admission input requires a partial capsule action')
  try:
   if a.action=='inspect':
    if a.output:p.error('inspect does not write an output')
    product=load(a.input,a.expected_sha256);s=product.owner.status();result={'schema':'gig.itch.product_operation.v1','status':'VALID','source_records':s['source_records'],'capture':s['capture'],'generation':s['generation'],'selected_book':product.selected_book,'playing':False,'provider_connected':False}
+  elif a.action=='open-finished-frame':
+   if a.output or not a.admission_input or not a.admission_sha256:
+    p.error('open-finished-frame requires an independently pinned continuation receipt and no output')
+   result={'schema':'gig.itch.product_operation.v1',**open_finished_frame(a)}
   elif a.action in capsule_actions:
    if not a.admission_input or not a.admission_sha256:
     p.error('a partial capsule action requires an independently pinned admission input')
