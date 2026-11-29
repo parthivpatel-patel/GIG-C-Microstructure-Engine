@@ -4,7 +4,7 @@ Original contexts/facts/identities are not rewritten or promoted. Only the expli
 profile is supported. Complex and anonymous domain types remain outside the supported profiles.
 """
 from datetime import date
-import re
+import base64,binascii,hashlib,re
 from urllib.parse import urljoin,urldefrag
 from .xbrl_instance import X,I,tag,qname,parse_xml,canonical,digest,XBRLError,MAX_CONTEXTS,MAX_FACTS
 from .xbrl_dts import _supplied_documents,uri
@@ -15,7 +15,8 @@ BOUNDS_PROFILE='TYPED_DOMAIN_SCALAR_V2'
 QNAME_NIL_PROFILE='TYPED_DOMAIN_SCALAR_V3'
 TEMPORAL_PROFILE='TYPED_DOMAIN_SCALAR_V4'
 SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
-TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay')}
+TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay')}
+BINARY_TYPES={tag(XS,k):k for k in ('hexBinary','base64Binary')}
 STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN')}
 NAME_LEXICAL={
  'Name':r'[A-Za-z_:][A-Za-z0-9_.:-]*',
@@ -101,7 +102,10 @@ def _temporal(lexical,kind):
  timezone=r'(?P<zone>Z|[+-][0-9]{2}:[0-9]{2})?'
  shape={'date':day,'time':clock,'dateTime':day+'T'+clock,
         'gYearMonth':r'(?P<year_month>[0-9]{4}-[0-9]{2})',
-        'gMonthDay':r'--(?P<month_day>[0-9]{2}-[0-9]{2})'}[kind]
+        'gMonthDay':r'--(?P<month_day>[0-9]{2}-[0-9]{2})',
+        'gYear':r'(?P<year>[0-9]{4})',
+        'gMonth':r'--(?P<month>[0-9]{2})',
+        'gDay':r'---(?P<day_of_month>[0-9]{2})'}[kind]
  match=re.fullmatch(shape+timezone,lexical)
  if match is None:raise XBRLError('typed_temporal_lexical_subset')
  parts=match.groupdict();zone=parts['zone']
@@ -111,6 +115,9 @@ def _temporal(lexical,kind):
  calendar=parts.get('day')
  if 'year_month'in parts:calendar=parts['year_month']+'-01'
  if 'month_day'in parts:calendar='2000-'+parts['month_day']
+ if 'year'in parts:calendar=parts['year']+'-01-01'
+ if 'month'in parts:calendar='2000-'+parts['month']+'-01'
+ if 'day_of_month'in parts:calendar='2000-01-'+parts['day_of_month']
  if calendar is not None:
   try:date.fromisoformat(calendar)
   except ValueError:raise XBRLError('typed_temporal_calendar')from None
@@ -120,6 +127,25 @@ def _temporal(lexical,kind):
   if h>24 or m>59 or s>59 or h==24 and (m or s or any(c!='0'for c in fraction)):
    raise XBRLError('typed_temporal_clock')
  return {'validation':'TEMPORAL_LEXICAL_VALIDATED','timezone_present':zone is not None}
+
+def _binary_value(text,kind):
+ # XSD Datatypes §§3.2.15–16: hex digits encode pairs, while base64
+ # permits XML whitespace and requires the canonical trailing pad bits.
+ if kind=='hexBinary':
+  lexical=text.strip(' \t\r\n')
+  if not re.fullmatch(r'(?:[A-Fa-f0-9]{2})*',lexical):
+   raise XBRLError('typed_hex_binary_lexical')
+  data=bytes.fromhex(lexical)
+ else:
+  lexical=re.sub('[ \t\r\n]+','',text)
+  try:data=base64.b64decode(lexical.encode('ascii'),validate=True)
+  except (UnicodeError,binascii.Error):
+   raise XBRLError('typed_base64_binary_lexical')from None
+  if base64.b64encode(data).decode('ascii')!=lexical:
+   raise XBRLError('typed_base64_binary_padding')
+ return {'validation':'BINARY_LEXICAL_VALIDATED','decoded_bytes':len(data),
+         'decoded_sha256':hashlib.sha256(data).hexdigest()}
+
 
 def _string_value(text,kind,collapse):
  if collapse or kind not in ('string','normalizedString'):
@@ -177,13 +203,15 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
   if text or dts['concepts'][domain['concept']]['declaration']['nillable'] is not True:
    raise XBRLError('typed_domain_nil_not_allowed')
   if declared in (tag(XS,'string'),tag(XS,'boolean'),tag(XS,'QName')) or (
-      profile==TEMPORAL_PROFILE and declared in TEMPORAL_TYPES.keys()|STRING_TYPES.keys()):
+      profile==TEMPORAL_PROFILE and declared in TEMPORAL_TYPES.keys()|STRING_TYPES.keys()|BINARY_TYPES.keys()):
    return None,{'resolved_type':declared,'validation':'DECLARED_NIL_TYPED_SCALAR'}
  if declared==tag(XS,'string'):return None,{'resolved_type':declared,'validation':'STRING_LEXICAL_RETAINED'}
  lexical=text.strip(' \t\r\n')
  if profile==TEMPORAL_PROFILE:
   if declared in TEMPORAL_TYPES:
    return None,{'resolved_type':declared,**_temporal(lexical,TEMPORAL_TYPES[declared])}
+  if declared in BINARY_TYPES:
+   return None,{'resolved_type':declared,**_binary_value(text,BINARY_TYPES[declared])}
   if declared in STRING_TYPES:
    kind=STRING_TYPES[declared]
    normalized=_string_value(text,kind,False)
