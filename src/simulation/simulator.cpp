@@ -16,6 +16,7 @@ using EventPayload=std::variant<Arrival,Cancellation,ClientReport>;
 struct Scheduled{SimulationTime when;std::uint64_t ordinal;EventPayload payload;};
 struct Command{SimulationTime when;std::optional<SimOrder> order;std::optional<OrderId> cancel;};
 bool earlier(const Scheduled& a,const Scheduled& b){return a.when<b.when || (a.when==b.when && a.ordinal<b.ordinal);}
+bool later(const Scheduled& a,const Scheduled& b){return earlier(b,a);}
 Error valid_order(const SimOrder& o,const InstrumentRules& r){
     if(o.side!=Side::buy && o.side!=Side::sell)return {ErrorCode::invalid_enum,"simulation.side"};
     if(o.tif!=TimeInForce::gtc && o.tif!=TimeInForce::ioc && o.tif!=TimeInForce::fok)return {ErrorCode::invalid_enum,"simulation.tif"};
@@ -41,7 +42,8 @@ struct Simulator::State {
     void schedule(SimulationTime at,EventPayload payload,const SimConfig& c){
         if(queue.size()>=c.max_events)fail(ErrorCode::capacity,"simulation.events");
         if(ordinal==UINT64_MAX)fail(ErrorCode::overflow,"simulation.ordinal");
-        Scheduled s{at,ordinal++,std::move(payload)};auto position=std::lower_bound(queue.begin(),queue.end(),s,earlier);queue.insert(position,std::move(s));
+        queue.push_back({at,ordinal++,std::move(payload)});
+        std::push_heap(queue.begin(),queue.end(),later);
     }
     void report(ReportKind kind,RejectReason reason,OrderId id,std::uint64_t quantity,const SimConfig& c,std::optional<std::size_t> index={}){
         const auto at=after(now,kind==ReportKind::fill?c.execution:c.acknowledgment);
@@ -92,7 +94,10 @@ struct Simulator::State {
         const auto quantity=i->order.quantity.value();ledger.cancelled=add(ledger.cancelled,quantity);orders.erase(i);report(ReportKind::cancelled,RejectReason::none,id,quantity,c);
     }
     void process(SimulationTime target,const SimConfig& c){
-        while(!queue.empty() && queue.front().when<=target){auto event=queue.front();queue.erase(queue.begin());now=event.when;
+        while(!queue.empty() && queue.front().when<=target){
+            std::pop_heap(queue.begin(),queue.end(),later);
+            const auto event=std::move(queue.back());
+            queue.pop_back();now=event.when;
             std::visit([&](const auto& payload){using T=std::decay_t<decltype(payload)>;
                 if constexpr(std::same_as<T,Arrival>)arrive(payload,c);
                 else if constexpr(std::same_as<T,Cancellation>)cancel(payload.id,c);
@@ -146,7 +151,8 @@ Error Simulator::check_invariants()const noexcept{
         for(std::size_t j=0;j<i;++j)if(o.order.id==s.orders[j].order.id || o.priority==s.orders[j].priority || (o.order.side!=s.orders[j].order.side && (o.order.side==Side::buy?o.order.limit>=s.orders[j].order.limit:o.order.limit<=s.orders[j].order.limit)))return {ErrorCode::inconsistent_state,"simulation.priority_or_cross"};
         auto sum=types::detail::add(outstanding,o.order.quantity.value());if(!sum)return {ErrorCode::overflow,"simulation.invariant"};outstanding=*sum.data;
     }
-    for(std::size_t i=0;i<s.queue.size();++i){const auto& e=s.queue[i];if(e.when<s.now || (i && !earlier(s.queue[i-1],e)))return {ErrorCode::inconsistent_state,"simulation.scheduler"};
+    if(!std::is_heap(s.queue.begin(),s.queue.end(),later))return {ErrorCode::inconsistent_state,"simulation.scheduler"};
+    for(std::size_t i=0;i<s.queue.size();++i){const auto& e=s.queue[i];if(e.when<s.now || e.ordinal>=s.ordinal)return {ErrorCode::inconsistent_state,"simulation.scheduler"};
         if(auto p=std::get_if<Arrival>(&e.payload)){
             ++pending_count;
             if(valid_order(p->order,config_.rules) || p->command>=s.commands.size() || std::any_of(s.orders.begin(),s.orders.end(),[&](const auto& o){return o.order.id==p->order.id;}))return {ErrorCode::inconsistent_state,"simulation.pending"};
@@ -173,7 +179,12 @@ Result<std::pmr::string> Simulator::canonical()const noexcept{
         w.number(state_->commands.size());for(const auto& c:state_->commands){w.number(c.when.value());w.number(static_cast<unsigned>(c.order.has_value()));if(c.order)write_order(w,*c.order);w.number(static_cast<unsigned>(c.cancel.has_value()));if(c.cancel)w.number(c.cancel->value());}
         w.number(state_->orders.size());for(const auto& o:state_->orders){write_order(w,o.order);w.number(o.priority);w.number(o.source_command);}
         w.number(state_->issued.size());for(auto id:state_->issued)w.number(id.value());
-        w.number(state_->queue.size());for(const auto& e:state_->queue){w.number(e.when.value());w.number(e.ordinal);w.number(e.payload.index());std::visit([&](const auto& p){using T=std::decay_t<decltype(p)>;if constexpr(std::same_as<T,Arrival>){write_order(w,p.order);w.number(p.command);}else if constexpr(std::same_as<T,Cancellation>)w.number(p.id.value());else write_report(w,p);},e.payload);}
+        // Canonical V2 keeps chronological insertion order, independent of the heap layout.
+        std::pmr::vector<const Scheduled*> ordered(resource_);
+        ordered.reserve(state_->queue.size());
+        for(const auto& event:state_->queue)ordered.push_back(&event);
+        std::sort(ordered.begin(),ordered.end(),[](const Scheduled* left,const Scheduled* right){return earlier(*left,*right);});
+        w.number(ordered.size());for(const auto* event:ordered){const auto& e=*event;w.number(e.when.value());w.number(e.ordinal);w.number(e.payload.index());std::visit([&](const auto& p){using T=std::decay_t<decltype(p)>;if constexpr(std::same_as<T,Arrival>){write_order(w,p.order);w.number(p.command);}else if constexpr(std::same_as<T,Cancellation>)w.number(p.id.value());else write_report(w,p);},e.payload);}
         w.number(state_->fills.size());for(const auto& f:state_->fills){w.token(f.run_id);w.number(f.seed);w.number(f.maker.value());w.number(f.taker.value());w.number(static_cast<unsigned>(f.taker_side));w.number(f.price.value());w.number(f.quantity.value());w.number(f.matched_at.value());w.number(f.reported_at.value());w.number(f.maker_command);w.number(f.taker_command);}
         w.number(state_->reports.size());for(const auto& r:state_->reports)write_report(w,r);
         return Result<std::pmr::string>::success(std::move(out));
