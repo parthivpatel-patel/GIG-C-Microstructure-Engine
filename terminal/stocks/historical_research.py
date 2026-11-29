@@ -6,6 +6,7 @@ simple-return/SMA/drawdown/volume values;binary64 logs/square roots disclosed.
 import hashlib,json,math
 from fractions import Fraction
 from .historical_v2 import canonical,ns
+from .price_research import log_price_ratio
 from terminal.alpaca_wire import WireError
 
 
@@ -32,7 +33,7 @@ def analyze(core,*,window=5,gap_policy='disclose',max_gap_seconds=None):
         simple=p/closes[-1]-1 if closes and not breaks else None
         log=None
         if simple is not None:
-            log=math.log(float(p/closes[-1]))
+            log=log_price_ratio(closes[-1],p)
             if not math.isfinite(log):raise WireError('historical_research_log_capacity')
         closes.append(p);logs.append(log);peak=p if peak is None else max(peak,p)
         sma=sum(closes[-window:],Fraction())/window if i-segment_start+1>=window else None

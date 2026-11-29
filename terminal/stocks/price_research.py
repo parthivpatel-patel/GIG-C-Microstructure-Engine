@@ -2,6 +2,18 @@
 from fractions import Fraction
 import math
 
+
+def log_price_ratio(previous, current):
+    """Preserve small exact moves before converting to a floating-point log."""
+    if previous<=0 or current<=0:
+        raise ValueError('positive_price_reference_required')
+    if current<previous:
+        return -log_price_ratio(current,previous)
+    ratio=current/previous
+    if ratio<2:
+        return math.log1p(float(ratio-1))
+    return math.log(ratio.numerator)-math.log(ratio.denominator)
+
 def describe(bars):
     if not bars:return {'status':'UNAVAILABLE','reason':'accepted_closing_prices_required'}
     closes=[Fraction(r['close']) for r in bars]
