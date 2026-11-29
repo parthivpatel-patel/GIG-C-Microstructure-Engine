@@ -149,19 +149,37 @@ class HistoryStore:
                 FROM snapshots WHERE revision=?""",(MAX_PAYLOAD,revision)).fetchone()
         if row is None or type(row[2]) not in (int,float) or not now-RETENTION_SECONDS<=row[2]<=now:
             raise ValueError('history_revision_missing_or_expired')
-        raw=row[3]
-        if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_storage_digest')
-        value=verify(decode(raw,numeric_policy='exact-integer'))
-        if canonical(value)!=raw or (value['symbol'],value['timeframe'])!=(row[0],row[1]):
-            raise ValueError('history_storage_revision_scope')
+        value=self._read_payload(revision,*row[:2],row[3])
         if value['source']['origin']!='HISTORICAL_SYNTHETIC' and not self.allow_observed:raise ValueError('history_observed_retention_not_approved')
         return value
+
+    @staticmethod
+    def _read_payload(revision,symbol,timeframe,raw):
+        if type(raw) is not bytes or hashlib.sha256(raw).hexdigest()!=revision:raise ValueError('history_storage_digest')
+        value=verify(decode(raw,numeric_policy='exact-integer'))
+        if canonical(value)!=raw or (value['symbol'],value['timeframe'])!=(symbol,timeframe):
+            raise ValueError('history_storage_revision_scope')
+        return value
+
     def list(self):
         if self._allow_observed and not self.allow_observed:return []
+        now=self.clock()
+        admitted=[]
         with self.connect() as db:
-            rows=db.execute('SELECT revision,symbol,timeframe,created FROM snapshots WHERE created>=? ORDER BY created DESC,revision LIMIT 32',(self.clock()-RETENTION_SECONDS,)).fetchall()
+            # The v1 index has no origin column. Admit the origin from the
+            # digest-bound payload before exposing any index metadata.
+            rows=db.execute("""SELECT revision,symbol,timeframe,created,
+                    CASE WHEN typeof(payload)='blob' AND length(payload)<=? THEN payload ELSE NULL END
+                    FROM snapshots WHERE created BETWEEN ? AND ?
+                    ORDER BY created DESC,revision LIMIT ?""",
+                    (MAX_PAYLOAD,now-RETENTION_SECONDS,now,MAX_SNAPSHOTS))
+            for revision,symbol,timeframe,created,raw in rows:
+                self.key(revision)
+                value=self._read_payload(revision,symbol,timeframe,raw)
+                if value['source']['origin']=='HISTORICAL_SYNTHETIC' or self.allow_observed:
+                    admitted.append({'revision':revision,'symbol':symbol,'timeframe':timeframe,'retained_at_unix':created})
         if self._allow_observed and not self.allow_observed:return []
-        return [{'revision':r,'symbol':s,'timeframe':t,'retained_at_unix':c} for r,s,t,c in rows]
+        return admitted
     def delete(self,revision):
         self.key(revision)
         with self.connect() as db:db.execute('DELETE FROM snapshots WHERE revision=?',(revision,))
