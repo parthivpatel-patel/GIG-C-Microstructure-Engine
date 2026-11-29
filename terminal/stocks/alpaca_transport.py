@@ -26,6 +26,12 @@ def validate_url(url, provider):
         raise ValueError('alpaca_read_only_destination')
     if q.get('feed') != ['indicative' if options else 'iex']:
         raise ValueError('alpaca_feed_not_authorized')
+    if options:
+        if set(q)-{'feed','limit','page_token'} or q.get('limit')!=['100']:
+            raise ValueError('alpaca_option_query_profile')
+        if 'page_token' in q:
+            from .option_feed import page_token
+            if page_token(q['page_token'][0]) is None:raise ValueError('option_snapshot_cursor')
     if 'adjustment' in q and q['adjustment'] != ['raw']:
         raise ValueError('alpaca_adjustment_profile')
     return 'object'

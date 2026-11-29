@@ -25,7 +25,7 @@ import type {CompanyV2} from './financial';
 import {pretty,researchNumber} from './format';
 import {Candlesticks,QuotePanel} from './EquityPanels';
 import type {EquityPriceData} from './EquityPanels';
-import OptionChain from './OptionChain';
+import OptionChain,{admitOptionPages} from './OptionChain';
 import type {OptionMarket} from './OptionChain';
 type Identity={symbol:string;company_name:string;exchange:string;cik:string|null;identity_source:string};
 type Filing={form:string;filed:string;accepted_at:string|null;url:string;amendment:boolean;report_date?:string|null;accession?:string};
@@ -53,6 +53,7 @@ function StockIntelligence({selectedSymbol='AAPL',selectionRevision=0,onMarketRe
      typeof value.classification!=='string'||!value.configuration||!value.capabilities||!value.fundamentals||
      typeof value.fundamentals.status!=='string'||!value.prices||typeof value.load?.status!=='string')
    throw Error('Company response disagrees with the selected symbol');
+  admitOptionPages(value.options_market);
   return value;
  }
  const select=async(symbol:string)=>{
@@ -99,11 +100,12 @@ function StockIntelligence({selectedSymbol='AAPL',selectionRevision=0,onMarketRe
   try{await task(signal,version)}catch(e){if(current(version,signal))setError((e as Error).message)}
   finally{if(operation.current===controller)operation.current=null;if(current(version,signal))setBusy(false)}
  };
- const refresh=(provider:string)=>void run(async(signal,version)=>{
+ const refresh=(provider:string,optionContinuation:string|null=null)=>void run(async(signal,version)=>{
   if(!symbol)return;
   const end=new Date().toISOString().slice(0,10),start=new Date(Date.now()-(timeframe==='1Min'?3:timeframe==='1Hour'?14:90)*86400000).toISOString().slice(0,10);
   try{
-   const value=admitCompany(await request<Workspace>('/stocks/refresh',{symbol,provider,...(provider==='alpaca'?{start,end,timeframe}:{})},30000,signal),symbol);
+   const value=admitCompany(await request<Workspace>('/stocks/refresh',{symbol,provider,...(provider==='alpaca'?{start,end,timeframe}:{}),
+    ...(optionContinuation?{option_continuation:optionContinuation}:{})},30000,signal),symbol);
    if(current(version,signal))setCompany(value);
   }catch(error){
    if(provider==='sec'&&current(version,signal)){
@@ -164,7 +166,7 @@ function StockIntelligence({selectedSymbol='AAPL',selectionRevision=0,onMarketRe
  {tab==='Live Market'&&<LiveMarket/>}
  {tab==='Filings'&&<FilingExplorer key={id.symbol} symbol={id.symbol}/>}
  {tab==='Institutional'&&<InstitutionalReports key={id.symbol}/>}
- {tab==='Options'&&<><OptionChain key={id.symbol} market={company.options_market}/><Box title="Theoretical European options laboratory"><p>All numeric defaults are user-editable model assumptions,not prices for {id.symbol}.</p><form className="inline-controls" onSubmit={e=>{e.preventDefault();void calculateOptions()}}>{[['Scenario spot',spot,setSpot],['Scenario strike',strike,setStrike],['Years to expiry',years,setYears],['Scenario volatility',sigma,setSigma],['Optional theoretical target price',target,setTarget]].map(([label,value,set])=><label key={String(label)}>{String(label)}<input aria-label={String(label)} value={String(value)} onChange={e=>(set as (v:string)=>void)(e.target.value)}/></label>)}<select aria-label="Option right" value={right} onChange={e=>setRight(e.target.value)}><option value="call">Call</option><option value="put">Put</option></select><button disabled={busy||optionCalc.busy}>Calculate theoretical options</button></form>{optionCalc.error&&<p role="alert">{optionCalc.error}</p>}{options&&<><p data-testid="option-price">{options.classification} · Price {researchNumber(options.metrics.price)} · IV {options.implied_volatility===null?'not requested':researchNumber(options.implied_volatility)}</p><p role="status">Priced auxiliary grid: {options.surface_coverage?.available??153} / {options.surface_coverage?.total??153}. Out-of-domain derived strikes retain their coordinates with an unavailable price;valid base metrics are preserved.</p><OptionalBoundary><Suspense fallback={<p role="status">Loading optional theoretical 3D view…</p>}><VolatilitySurface rows={options.surface}/></Suspense></OptionalBoundary><Details value={options} label="Model Greeks,grid and assumptions"/></>}</Box></>}
+ {tab==='Options'&&<><OptionChain key={id.symbol} market={company.options_market} busy={busy||loading} onPage={company.capabilities.options_quotes?revision=>refresh('options',revision):undefined}/><Box title="Theoretical European options laboratory"><p>All numeric defaults are user-editable model assumptions,not prices for {id.symbol}.</p><form className="inline-controls" onSubmit={e=>{e.preventDefault();void calculateOptions()}}>{[['Scenario spot',spot,setSpot],['Scenario strike',strike,setStrike],['Years to expiry',years,setYears],['Scenario volatility',sigma,setSigma],['Optional theoretical target price',target,setTarget]].map(([label,value,set])=><label key={String(label)}>{String(label)}<input aria-label={String(label)} value={String(value)} onChange={e=>(set as (v:string)=>void)(e.target.value)}/></label>)}<select aria-label="Option right" value={right} onChange={e=>setRight(e.target.value)}><option value="call">Call</option><option value="put">Put</option></select><button disabled={busy||optionCalc.busy}>Calculate theoretical options</button></form>{optionCalc.error&&<p role="alert">{optionCalc.error}</p>}{options&&<><p data-testid="option-price">{options.classification} · Price {researchNumber(options.metrics.price)} · IV {options.implied_volatility===null?'not requested':researchNumber(options.implied_volatility)}</p><p role="status">Priced auxiliary grid: {options.surface_coverage?.available??153} / {options.surface_coverage?.total??153}. Out-of-domain derived strikes retain their coordinates with an unavailable price;valid base metrics are preserved.</p><OptionalBoundary><Suspense fallback={<p role="status">Loading optional theoretical 3D view…</p>}><VolatilitySurface rows={options.surface}/></Suspense></OptionalBoundary><Details value={options} label="Model Greeks,grid and assumptions"/></>}</Box></>}
  {tab==='Quant & Risk'&&<><PortfolioLab/><ResearchDiagnostics key={id.symbol} symbol={id.symbol} returns={returns} source={priceReceipt}/><Box title="Accepted price-history research"><p>{company.classification} · exact descriptive analytics on returned raw bars only. Missing or too-short samples remain unavailable.</p><Details value={company.prices.descriptive_research||{status:'UNAVAILABLE',reason:'Load authorized historical prices first'}} label="Returned-bar changes,drawdown,variance and empirical risk"/></Box><Box title="Authored causal research laboratory"><p>Supply decimal returns. No company observations are implied. Fixed-parameter HMM/GARCH/Kalman,empirical VaR/ES and causal five-lag strategy with explicit cost;no fitted alpha or calibrated forecasts.</p><textarea aria-label="Authored decimal returns" value={returns} maxLength={3500} onChange={e=>setReturns(e.target.value)} style={{width:'100%',minHeight:80}}/><button disabled={busy||researchCalc.busy} onClick={()=>void calculateResearch()}>Analyze authored returns</button>{researchCalc.error&&<p role="alert">{researchCalc.error}</p>}{quant!==null&&<><ResearchSummary value={quant}/><Details value={quant} label="Research risk,signals,strategy and reproducible parameters"/></>}</Box></>}
  {tab==='News'&&<Box title="Public disclosure event timeline"><p>{company.fundamentals.reason||'SEC publication events only. Third-party news and sentiment are unavailable;no invented articles or scores.'}</p>{company.fundamentals.timeline?.map((r,i)=><p key={i}><a href={r.url} target="_blank" rel="noopener noreferrer">{r.event}</a> · publication {r.published_at||'unavailable'} · filed {r.filing_date} · SEC EDGAR</p>)}</Box>}
  </TabbedViews>

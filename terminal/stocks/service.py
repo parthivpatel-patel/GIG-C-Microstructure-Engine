@@ -43,6 +43,7 @@ class StockWorkspace:
         self.asset_reference=AssetReference(self)
         self._market_grant_key=secrets.token_bytes(32)
         self._market_cache_grants={}
+        self._option_cursors={}
         self.market_history_cache=OrderedDict();self.market_history_pending=0
         self.xbrl_collections={};self.filing_ingestors={};self._managed_sec_filings={}
     @property
@@ -449,9 +450,12 @@ class StockWorkspace:
                     out['prices'][key]={**observed,'source_age_approximate_seconds':age,'clock_status':'FUTURE_SOURCE_CLOCK' if age<0 else 'SOURCE_TIMESTAMP_OBSERVED_NOT_STREAM_FRESHNESS'}
         out['sec_refresh']=dict(self.sec_refresh_state.get(ticker,{'status':'IDLE'}))
         return out
-    async def refresh(self,ticker,provider,*,start=None,end=None,timeframe='1Day',allow_cached=False):
+    async def refresh(self,ticker,provider,*,start=None,end=None,timeframe='1Day',allow_cached=False,option_continuation=None):
         company=self.resolve(ticker)
         if provider not in ('sec','alpaca','options'):raise AccessError('unsupported_provider')
+        if option_continuation is not None and (provider!='options' or type(option_continuation)is not str or
+                                                not re.fullmatch('[a-f0-9]{64}',option_continuation)):
+            raise AccessError('option_snapshot_continuation_identity')
         headers=self.permission(provider)
         market_grant=self._market_grant(provider,headers) if provider!='sec' and self.fetcher is None else None
         if provider=='sec' and company['cik'] is None:raise AccessError('sec_issuer_identity_unavailable;market_discovery_is_not_SEC_mapping')
@@ -465,6 +469,7 @@ class StockWorkspace:
             if provider=='sec':self.sec_refresh_state[ticker]={'status':'RUNNING'}
             previous=self.cache.get(ticker,{})
             stamp=datetime.datetime.now(datetime.timezone.utc).isoformat();hashes=[];urls=[];source_records=[]
+            option_cursor=None
             try:
                 async with asyncio.timeout(25):
                     if provider=='sec':
@@ -484,9 +489,11 @@ class StockWorkspace:
                         if not hashes:raise AccessError('all_SEC_components_unavailable;'+','.join(k+'='+v['reason'] for k,v in result['components'].items()))
                         if any(c['status']!='AVAILABLE' for c in result['components'].values()):result['reason']='Partial SEC response;missing section: '+','.join(k+':'+v['reason'] for k,v in result['components'].items() if v['status']!='AVAILABLE')
                     elif provider=='options':
-                        from .option_feed import snapshots
-                        url=f'https://data.alpaca.markets/v1beta1/options/snapshots/{ticker}?feed=indicative&limit=100';urls.append(url)
-                        data,digest=await self.fetch(provider,url,headers,market_grant=market_grant);hashes.append(digest);result=snapshots(data,ticker);source_records.append({'component':'option_snapshots','url':url,'sha256':digest,'received_at':datetime.datetime.now(datetime.timezone.utc).isoformat()})
+                        from .option_feed import acquire_page
+                        result,source_records,option_cursor=await acquire_page(
+                            self,ticker,headers,market_grant,previous.get('options'),option_continuation)
+                        urls=[record['url'] for record in source_records]
+                        hashes=[record['sha256'] for record in source_records]
                     else:
                         if not start or not end:raise AccessError('bounded_price_dates_required')
                         sec.date(start);sec.date(end)
@@ -552,6 +559,9 @@ class StockWorkspace:
                 raise AccessError(self.last_error) from None
             self.last_error=None;self.errors.pop((ticker,provider),None)
             self.cache[ticker]={**previous,provider:result};self.cache.move_to_end(ticker)
+            if provider=='options':
+                if option_cursor is None:self._option_cursors.pop(ticker,None)
+                else:self._option_cursors[ticker]=option_cursor
             if market_grant is not None:
                 self._market_cache_grants[(ticker,provider)]=market_grant
             if provider=='sec':
@@ -559,4 +569,6 @@ class StockWorkspace:
             while len(self.cache)>8:self.cache.popitem(last=False)
             self._market_cache_grants={key:grant for key,grant in self._market_cache_grants.items()
                                        if key[1] in self.cache.get(key[0],{})}
+            self._option_cursors={symbol:cursor for symbol,cursor in self._option_cursors.items()
+                                  if 'options' in self.cache.get(symbol,{})}
             return self.view(ticker)

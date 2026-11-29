@@ -925,10 +925,13 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
     @json_endpoint
     async def stock_refresh(request):
         data=await bounded_json(request)
-        if set(data)-{'symbol','provider','start','end','timeframe'} or type(data.get('symbol')) is not str or data.get('provider') not in ('sec','alpaca','options'):
+        if set(data)-{'symbol','provider','start','end','timeframe','option_continuation'} or type(data.get('symbol')) is not str or data.get('provider') not in ('sec','alpaca','options'):
             return error('STOCK_REFRESH','expected supported symbol/provider and optional bounded price dates')
         if data['provider']=='sec' and set(data)-{'symbol','provider'}:return error('STOCK_REFRESH','SEC refresh accepts only symbol and provider')
-        try:return await stocks.refresh(data['symbol'],data['provider'],start=data.get('start'),end=data.get('end'),timeframe=data.get('timeframe','1Day'),allow_cached=data['provider']=='sec')
+        if 'option_continuation'in data and (data['provider']!='options' or set(data)!={'symbol','provider','option_continuation'} or
+                type(data['option_continuation'])is not str or not re.fullmatch('[a-f0-9]{64}',data['option_continuation'])):
+            return error('STOCK_REFRESH','expected a pinned indicative option continuation',422)
+        try:return await stocks.refresh(data['symbol'],data['provider'],start=data.get('start'),end=data.get('end'),timeframe=data.get('timeframe','1Day'),allow_cached=data['provider']=='sec',**({'option_continuation':data['option_continuation']} if 'option_continuation'in data else {}))
         except ValueError as exc:
             from terminal.stocks.service import AccessError
             return error('STOCK_REFRESH_BLOCKED',str(exc) if isinstance(exc,AccessError) else 'invalid stock refresh parameters',422)
