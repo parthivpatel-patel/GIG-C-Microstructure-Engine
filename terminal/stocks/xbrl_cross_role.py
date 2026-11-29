@@ -10,6 +10,7 @@ OTHER_LINKS={tag(L,k) for k in ('presentationLink','calculationLink','labelLink'
 OTHER_DEFINITION_ARCROLES={
  'http://www.xbrl.org/2003/arcrole/essence-alias',
  'http://www.xbrl.org/2003/arcrole/requires-element',
+ 'http://www.xbrl.org/2003/arcrole/general-special',
 }
 MAX_OUTPUT=8*1024*1024
 

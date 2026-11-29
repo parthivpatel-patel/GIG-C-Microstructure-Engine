@@ -75,7 +75,9 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
   essences=set();states=[];equality_checks=[]
   for net in networks:
    for arc in net['arcs']:
-    if net['kind']=='essence-alias'and arc['to']!=concept or net['kind']=='requires-element'and arc['from']!=concept:continue
+    if net['kind']=='general-special':
+     if concept not in (arc['from'],arc['to']):continue
+    elif arc['to' if net['kind']=='essence-alias' else 'from']!=concept:continue
     checks=[]
     for check in arc['checks']:
      context=ctx_by_sha.get(check.get('context_sha256'))

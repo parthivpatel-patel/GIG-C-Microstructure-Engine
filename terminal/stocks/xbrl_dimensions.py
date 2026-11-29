@@ -57,6 +57,7 @@ def networks(linkbases,locators,*,node_provenance=False):
     if kind in('all','notAll')and placement not in('segment','scenario'):raise XBRLError('drs_context_element')
     if kind not in('all','notAll')and(tag(D,'closed')in a or tag(D,'contextElement')in a):issues.add('RELATIONSHIP_ATTRIBUTE_SCOPE_UNSUPPORTED')
     arcs.append({'kind':kind,'from':labels[a[tag(XL,'from')]],'to':labels[a[tag(XL,'to')]],'closed':closed in('true','1'),'context_element':placement,'source_uri':source})
+    if role=='http://www.xbrl.org/2003/arcrole/general-special':arcs[-1]['kind']='general-special'
     if node_provenance:arcs[-1]['source_link_ordinal']=link.source_ordinal;arcs[-1]['source_arc_ordinal']=node.source_ordinal
     if len(arcs)>4096:raise XBRLError('drs_arc_budget')
    result.append({'role':link.attrs[tag(XL,'role')],'source_uri':source,'arcs':arcs,'issues':sorted(issues),'usable_for_restricted_profile':not issues})

@@ -183,6 +183,7 @@ function member(f:SourceFact,s:Source,g:Graph):{record:RecordValue;reason:string
  return {record,reason:null,valueKey:`numeric:${value.coefficient}/${value.scale}`,exact:f.decimals==='INF'||f.precision==='INF'};
 }
 function checks(from:string,to:string,kind:string,s:Source,g:Graph):RecordValue[]{
+ if(kind==='general-special')return [];
  const left=s.facts.filter(f=>f.concept===from),right=s.facts.filter(f=>f.concept===to);
  if(kind==='requires-element')return [{status:left.length&&right.length?'SATISFIED':left.length?'REQUIRED_ELEMENT_MISSING':'NOT_TRIGGERED',source_fact_ids:[...left,...right].map(f=>f.source_fact_id),from_fact_ids:left.map(f=>f.source_fact_id),to_fact_ids:right.map(f=>f.source_fact_id),scope:'Global concept occurrence;no context,unit,value or tuple-location comparison',selected_reported_value:null}];
  if(!left.length&&!right.length)return [{status:'MISSING_COUNTERPART',reason:'NEITHER_CONCEPT_REPORTED',source_fact_ids:[],essence_facts:[],alias_facts:[],selected_reported_value:null}];
@@ -218,13 +219,34 @@ export function verifyAccountingSourceChecks(packet:SourceAccountingPacket):void
  const report=packet.accounting.accounting_report;if(!report)return;
  const s=packet.source,g=packet.dts;if(!s||!g||s.facts.length>4096||report.networks.length>64)bad();
  for(const network of report.networks){
-  if(!['essence-alias','requires-element'].includes(network.kind)||network.arcrole!==`http://www.xbrl.org/2003/arcrole/${network.kind}`||network.arcs.length>4096)bad();
+  if(!['essence-alias','requires-element','general-special'].includes(network.kind)||
+     network.kind==='general-special'&&report.schema!=='gig.sec.xbrl.accounting_relationships.v4'||network.arcrole!==`http://www.xbrl.org/2003/arcrole/${network.kind}`||network.arcs.length>4096)bad();
   for(const arc of network.arcs){
    const a=g.concepts[arc.from],b=g.concepts[arc.to];if(!a||!b||a.declaration.substitution_group!==`{${X}}item`||b.declaration.substitution_group!==`{${X}}item`)bad();
    const essence=network.kind==='essence-alias';
    if(essence&&(!a.declaration.type||a.declaration.type!==b.declaration.type||!['instant','duration'].includes(a.declaration.period_type!)||a.declaration.period_type!==b.declaration.period_type||a.declaration.balance&&b.declaration.balance&&a.declaration.balance!==b.declaration.balance))bad();
    equal(arc.declaration_constraints,{status:'SUPPORTED_DECLARATIONS',type:essence?a.declaration.type:null,period_type:essence?a.declaration.period_type:null,from_declaration:a.declaration,to_declaration:b.declaration,from_sources:a.source_documents,to_sources:b.source_documents});
    equal(arc.checks,checks(arc.from,arc.to,network.kind,s,g));
+  }
+  if(network.kind==='general-special'){
+   const adjacency=new Map<string,Set<string>>(),degree=new Map<string,number>();
+   for(const arc of network.arcs){
+    if(!adjacency.has(arc.from))adjacency.set(arc.from,new Set());
+    if(!degree.has(arc.from))degree.set(arc.from,0);
+    const targets=adjacency.get(arc.from)!;
+    if(!targets.has(arc.to)){targets.add(arc.to);degree.set(arc.to,(degree.get(arc.to)??0)+1)}
+   }
+   const ready=[...degree.keys()].filter(node=>degree.get(node)===0);
+   let visited=0;
+   while(ready.length){
+    const current=ready.pop()!;
+    visited++;
+    for(const target of adjacency.get(current)??[]){
+     const remaining=degree.get(target)!-1;degree.set(target,remaining);
+     if(remaining===0)ready.push(target);
+    }
+   }
+   if(visited!==degree.size)bad();
   }
  }
 }

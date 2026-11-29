@@ -14,8 +14,12 @@ INLINE_PROFILE='SOURCE_INLINE_ACCOUNTING_RELATIONSHIPS_V2'
 INLINE_SCHEMA='gig.sec.xbrl.accounting_relationships.v2'
 SCOPED_PROFILE='SOURCE_SCOPED_ACCOUNTING_RELATIONSHIPS_V3'
 SCOPED_SCHEMA='gig.sec.xbrl.accounting_relationships.v3'
+SPECIALIZATION_PROFILE='SOURCE_SPECIALIZATION_ACCOUNTING_RELATIONSHIPS_V4'
+SPECIALIZATION_SCHEMA='gig.sec.xbrl.accounting_relationships.v4'
 ESSENCE='http://www.xbrl.org/2003/arcrole/essence-alias'
 REQUIRES='http://www.xbrl.org/2003/arcrole/requires-element'
+SPECIALIZATION='http://www.xbrl.org/2003/arcrole/general-special'
+DEFINITION_KINDS={ESSENCE:'essence-alias',REQUIRES:'requires-element',SPECIALIZATION:'general-special'}
 MAX_ARCS=4096;MAX_NETWORKS=64;MAX_CHECKS=4096;MAX_OUTPUT=4*1024*1024
 
 def _declarations(arc,concepts,kind):
@@ -76,6 +80,9 @@ def _member(fact,parsed,dts):
  result['reported_value']=format(Decimal(fact['lexical_value'].strip()),'f');result['value_kind']='numeric';return result,None
 
 def _checks(parsed,dts,arc,kind,facts):
+ # XBRL 2.1 §5.2.6.2.1 defines taxonomy specialization. The arc alone
+ # establishes neither equality of reported facts nor a value to fill.
+ if kind=='general-special':return []
  left=facts.get(arc['from'],[]);right=facts.get(arc['to'],[])
  if kind=='requires-element':
   return [{'status':'SATISFIED'if left and right else'REQUIRED_ELEMENT_MISSING'if left else'NOT_TRIGGERED','source_fact_ids':[f['source_fact_id']for f in left+right],'from_fact_ids':[f['source_fact_id']for f in left],'to_fact_ids':[f['source_fact_id']for f in right],'scope':'Global concept occurrence;no context,unit,value or tuple-location comparison','selected_reported_value':None}]
@@ -168,11 +175,11 @@ def _extract(parsed,dts,documents,audit,*,embedded_profile=None):
      # A dimensional arc is in a different base set. Keep its presence in the
      # audit receipt without interpreting it as an accounting relationship.
      exclude(source,'dimensional-definition-arc');continue
-    if arcrole not in(ESSENCE,REQUIRES):raise XBRLError('accounting_definition_arcrole_unsupported')
+    if arcrole not in DEFINITION_KINDS:raise XBRLError('accounting_definition_arcrole_unsupported')
     if set(a)-({tag(XL,k)for k in('type','from','to','arcrole')}|{'priority','use','order'}):raise XBRLError('accounting_definition_attribute_unsupported')
     priority=a.get('priority','0');use=a.get('use','optional')
     if not re.fullmatch(r'\+?[0-9]{1,6}',priority)or use not in('optional','prohibited'):raise XBRLError('accounting_definition_priority_or_use')
-    order=number(a.get('order','1'),'accounting_definition_order');arcrole=a[tag(XL,'arcrole')];kind='essence-alias'if arcrole==ESSENCE else'requires-element'
+    order=number(a.get('order','1'),'accounting_definition_order');arcrole=a[tag(XL,'arcrole')];kind=DEFINITION_KINDS[arcrole]
     group=groups.setdefault((role,arcrole),{'kind':kind,'role':role,'arcrole':arcrole,'link_qname':tag(L,'definitionLink'),'arc_qname':tag(L,'definitionArc'),'records':[]})
     count+=1
     if count>MAX_ARCS or len(groups)>MAX_NETWORKS:raise XBRLError('accounting_relationship_budget')
@@ -189,7 +196,7 @@ def _extract(parsed,dts,documents,audit,*,embedded_profile=None):
    output_size+=len(canonical(arc))
    if output_size>MAX_OUTPUT:raise XBRLError('accounting_relationship_output_budget')
    arcs.append(arc)
-  if group['kind']=='essence-alias':
+  if group['kind'] in ('essence-alias','general-special'):
    adjacent={};degree={}
    for arc in arcs:adjacent.setdefault(arc['from'],set()).add(arc['to']);degree.setdefault(arc['from'],0);degree.setdefault(arc['to'],0)
    for targets in adjacent.values():
@@ -200,7 +207,7 @@ def _extract(parsed,dts,documents,audit,*,embedded_profile=None):
     for target in adjacent.get(item,()):
      degree[target]-=1
      if degree[target]==0:pending.append(target)
-   if seen!=len(degree):raise XBRLError('accounting_essence_directed_cycle')
+   if seen!=len(degree):raise XBRLError('accounting_essence_directed_cycle' if group['kind']=='essence-alias' else 'accounting_specialization_directed_cycle')
   group.update(usable=True,issues=[],arcs=arcs,suppressed=suppressed);networks.append(group)
  result={'schema':INLINE_SCHEMA if inline else SCHEMA,'profile':INLINE_PROFILE if inline else PROFILE,'status':'AVAILABLE','source_filing':copy.deepcopy(parsed['source']),'parsed_sha256':parsed['canonical_sha256'],'dts_sha256':dts['canonical_sha256'],'source_audit':audit,'complete_definition_scope':True,'networks':networks,'input_arcs':count,'selected_reported_value':None,'gaap_aliases_inferred':False,'facts_inferred':False,'provider_requested':False,'complete_taxonomy_validation':False,'scope':'Original plain-source direct-item essence-alias/requires-element only;exact reported-value diagnostics,no optional value inference,no accounting metric alias or full rounding-V-equality claim'}
  if inline:result['scope']='Original inline-set direct-item essence-alias/requires-element only;exact reported-value diagnostics,no optional value inference,no accounting metric alias or full rounding-V-equality claim'
@@ -209,5 +216,8 @@ def _extract(parsed,dts,documents,audit,*,embedded_profile=None):
     scope='Supported source accounting arcroles only, with separate dimensional and non-accounting linkbase content recorded',
     excluded_source_content=[{'source_uri':u,'source_sha256':supplied[u]['sha256'],'kind':kind,'count':count}
                              for (u,kind),count in sorted(excluded.items())])
+ if any(network['kind']=='general-special' for network in networks):
+  result.update(schema=SPECIALIZATION_SCHEMA,profile=SPECIALIZATION_PROFILE,
+    scope='Original definition relationships, with taxonomy specialization reported without numerical equivalence or value inference')
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('accounting_relationship_output_budget')
  result['sha256']=digest(result);return result
