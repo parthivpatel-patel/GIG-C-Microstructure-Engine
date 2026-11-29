@@ -23,11 +23,11 @@ export async function request<T=unknown>(path:string,body?:unknown,timeoutMs=100
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel)}}
 export async function getState(signal?:AbortSignal):Promise<TerminalState>{return validateState(await request('/state',undefined,10000,signal))}
 /** Cache-only v2 reads; caller cannot provide an arbitrary host or mutation. */
-export async function readCompanyV2(symbol:string,filings=false,offset=0,form?:string):Promise<unknown>{
+export async function readCompanyV2(symbol:string,filings=false,offset=0,form?:string,signal?:AbortSignal):Promise<unknown>{
  if(!/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,3})?$/.test(symbol))throw Error('Invalid company identity');
  if(!Number.isInteger(offset)||offset<0||offset>1024||(form!==undefined&&!['10-K','10-K/A','10-Q','10-Q/A','8-K','8-K/A','13F-HR','13F-HR/A'].includes(form)))throw Error('Invalid bounded filing query');
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
- try{return await decoded(await fetch('/api/v2/companies/'+encodeURIComponent(symbol)+(filings?'/filings?limit=50&offset='+offset+(form?'&form='+encodeURIComponent(form):''):''),{signal:controller.signal}),controller.signal);}finally{clearTimeout(timer);}
+ const path='/api/v2/companies/'+encodeURIComponent(symbol)+(filings?'/filings?limit=50&offset='+offset+(form?'&form='+encodeURIComponent(form):''):'');
+ return readBoundedFinancial(path,signal??new AbortController().signal);
 }
 
 /** Endpoint-bound proof retains Codespaces rewrite protection for stock push. */
