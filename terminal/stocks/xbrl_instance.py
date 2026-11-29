@@ -7,6 +7,7 @@ historical completeness. Unknown concepts never become selected financial facts.
 import copy,hashlib,json,re
 from dataclasses import dataclass,field
 from decimal import Decimal
+from datetime import date,timedelta
 from xml.parsers import expat
 from . import sec
 
@@ -104,6 +105,31 @@ def tree(node):
 def structural_text(*nodes):
  if any(n.text().strip()for n in nodes):raise XBRLError('xbrl_structural_text_unsupported')
 
+def calendar_endpoint(lexical,*,end):
+ # XBRL 2.1 §4.7.2: a date-only end or instant denotes the next
+ # midnight. DateTime is admitted here only at timezone-free midnight.
+ if type(lexical) is not str:raise XBRLError('xbrl_period_profile')
+ match=re.fullmatch(r'([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00(?:\.0{1,18})?',lexical)
+ if match is None:
+  if 'T'in lexical:raise XBRLError('xbrl_period_datetime_outside_calendar_profile')
+  return sec.date(lexical)
+ day=sec.date(match[1])
+ if not end:return day
+ try:return (date.fromisoformat(day)-timedelta(days=1)).isoformat()
+ except OverflowError:raise XBRLError('xbrl_period_datetime_outside_calendar_profile')from None
+
+
+def validate_calendar_source(period,reported):
+ if (type(reported)is not dict or set(reported)!={'start','end'} or
+     period['kind'] not in ('instant','duration') or
+     not any(type(token)is str and 'T'in token for token in reported.values())):
+  raise XBRLError('xbrl_reported_period_profile')
+ if (period['kind']=='instant' and reported['start']is not None or
+     period['kind']=='duration' and calendar_endpoint(reported['start'],end=False)!=period['start'] or
+     calendar_endpoint(reported['end'],end=True)!=period['end']):
+  raise XBRLError('xbrl_reported_period_scope')
+
+
 def context(node,cik):
  entity=one(node,tag(X,'entity'));ident=one(entity,tag(X,'identifier'));wire=ident.text().strip()
  if ident.children:raise XBRLError('xbrl_identifier_structure')
@@ -111,12 +137,18 @@ def context(node,cik):
  period=one(node,tag(X,'period'));p=period.children
  structural_text(node,entity,period)
  if any(n.children for n in p):raise XBRLError('xbrl_period_profile')
- if len(p)==1 and p[0].name==tag(X,'instant'):span={'kind':'instant','start':None,'end':sec.date(p[0].text().strip())}
+ reported=None
+ if len(p)==1 and p[0].name==tag(X,'instant'):
+  raw=p[0].text().strip()
+  span={'kind':'instant','start':None,'end':calendar_endpoint(raw,end=True)}
+  if 'T'in raw:reported={'start':None,'end':raw}
  elif len(p)==2 and {n.name for n in p}=={tag(X,'startDate'),tag(X,'endDate')}:
-  start=sec.date(one(period,tag(X,'startDate')).text().strip());end=sec.date(one(period,tag(X,'endDate')).text().strip())
+  first=one(period,tag(X,'startDate')).text().strip();last=one(period,tag(X,'endDate')).text().strip()
+  start=calendar_endpoint(first,end=False);end=calendar_endpoint(last,end=True)
   if start>end:raise XBRLError('xbrl_period_order')
   span={'kind':'duration','start':start,'end':end}
- elif len(p)==1 and p[0].name==tag(X,'forever'):span={'kind':'forever','start':None,'end':None}
+  if 'T'in first or 'T'in last:reported={'start':first,'end':last}
+ elif len(p)==1 and p[0].name==tag(X,'forever')and not p[0].text().strip():span={'kind':'forever','start':None,'end':None}
  else:raise XBRLError('xbrl_period_profile')
  dims=[];opaque=[{**tree(n),'context_element':'context'}for n in node.children if n.name not in (tag(X,'entity'),tag(X,'period'),tag(X,'scenario'))]+[{**tree(n),'context_element':'entity'}for n in entity.children if n.name not in (tag(X,'identifier'),tag(X,'segment'))];seen=set()
  segments=children(entity,tag(X,'segment'));scenarios=children(node,tag(X,'scenario'))
@@ -139,7 +171,9 @@ def context(node,cik):
    else:opaque.append({**tree(child),'context_element':placement})
  if len(dims)>32 or len(opaque)>32:raise XBRLError('xbrl_dimension_budget')
  core={'issuer_cik':cik,'period':span,'dimensions':sorted(dims,key=lambda d:d['dimension']),'opaque_segment':opaque}
- return {**core,'identifier_lexical':wire,'semantic_sha256':digest(core)}
+ result={**core,'identifier_lexical':wire,'semantic_sha256':digest(core)}
+ if reported is not None:result['reported_period']=reported
+ return result
 
 def unit(node):
  structural_text(node)

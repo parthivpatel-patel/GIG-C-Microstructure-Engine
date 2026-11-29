@@ -11,7 +11,7 @@ export type Rational={numerator:string;denominator:string};
 export type Bounds={lower:Rational;upper:Rational;lower_closed:boolean;upper_closed:boolean};
 type Unit={numerator:string[];denominator:string[];semantic_sha256:string};
 type Period={kind:string;start:string|null;end:string|null};
-type Context={issuer_cik:string;period:Period;dimensions:unknown[];opaque_segment:unknown[];identifier_lexical:string;semantic_sha256:string};
+type Context={reported_period?:{start:string|null;end:string};issuer_cik:string;period:Period;dimensions:unknown[];opaque_segment:unknown[];identifier_lexical:string;semantic_sha256:string};
 export type SourceFact={source_fact_id:string;concept:string;context_ref:string;context_sha256:string;unit_ref:string|null;unit_sha256:string|null;lexical_value:string;value:string|null;nil:boolean;decimals:string|null;precision:string|null;admission:string;[key:string]:unknown};
 type SourceFiling={source_url?:string|null;accession:string;issuer_cik:string;form:string;filed:string;accepted_at:string|null;received_at:string|null;amends_accession:string|null;source_sha256:string;origin:string};
 type Lineage={issuer_cik:string;collection_sha256:string;as_of:string;cutoff_ns:string;selected_accession:string;status:string;complete_history:false;sources:{source:SourceFiling;parsed_sha256:string}[];links:unknown[];sha256:string};
@@ -50,6 +50,26 @@ export type InlineAuditPacket=Header&{schema:'gig.backend.company_inline_source_
 function bad():never{throw Error('Invalid original-source financial intelligence export')}
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
 const date=(v:unknown):v is string=>typeof v==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)&&Number(v.slice(0,4))>0&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v);
+
+function projectedCalendarEndpoint(lexical:unknown,end:boolean){
+ if(date(lexical))return lexical;
+ if(typeof lexical!=='string')return bad();
+ const match=/^([0-9]{4}-[0-9]{2}-[0-9]{2})T00:00:00(?:\.0{1,18})?$/.exec(lexical);
+ if(!match||!date(match[1]))return bad();
+ if(!end)return match[1];
+ const day=new Date(Date.parse(match[1])-86400000).toISOString().slice(0,10);
+ if(!date(day))return bad();
+ return day;
+}
+function admitReportedPeriod(context:Context){
+ const raw=context.reported_period,period=context.period;
+ if(raw===undefined)return;
+ if(!raw||Object.keys(raw).sort().join(',')!=='end,start'||
+    ![raw.start,raw.end].some(token=>typeof token==='string'&&token.includes('T'))||
+    !['instant','duration'].includes(period.kind)||
+    (period.kind==='instant'?raw.start!==null:projectedCalendarEndpoint(raw.start,false)!==period.start)||
+    projectedCalendarEndpoint(raw.end,true)!==period.end)bad();
+}
 const qname=(v:unknown):v is string=>typeof v==='string'&&/^\{[^{}]{1,512}\}[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(v);
 function canonical(x:unknown):string{if(x===null||typeof x!=='object')return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(canonical).join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical((x as Record<string,unknown>)[k])).join(',')+'}'}
 const equal=(a:unknown,b:unknown)=>{if(canonical(a)!==canonical(b))bad()};
@@ -186,7 +206,7 @@ function admitDirectLinkbaseReferences(source:Parsed, graph:Graph) {
 
 }
 async function originals(s:Parsed,g:Graph,cik:string){await identity(s,'canonical_sha256');await identity(g,'canonical_sha256');const inline=s.schema==='gig.sec.xbrl.inline_set.v1';if((inline?g.schema!=='gig.sec.xbrl.dts_set.v1'||g.document_set_sha256!==s.source.source_sha256:s.schema!=='gig.sec.xbrl.instance.v1'||g.schema!=='gig.sec.xbrl.dts.v1'||g.instance_sha256!==s.source.source_sha256)||s.source.issuer_cik!==cik||g.structural_closure!==true||g.unresolved.length||s.unsupported_nodes.length||s.origin!==s.source.origin||g.origin!==s.origin||!Array.isArray(s.facts)||s.facts.length>4096||Object.keys(s.contexts).length>512||Object.keys(s.units).length>128||!g.documents.length||g.documents.length>16||!hash(s.source.source_sha256))bad();const receipts=new Map<string,string>();for(const d of g.documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||receipts.has(d.uri))bad();receipts.set(d.uri,d.sha256)}admitDirectLinkbaseReferences(s,g);for(const [name,entry]of Object.entries(g.concepts)){const d=entry.declaration;if(!qname(name)||!d||typeof d.abstract!=='boolean'||typeof d.nillable!=='boolean'||d.type!==null&&!qname(d.type)||d.period_type!==null&&!['instant','duration'].includes(d.period_type)||d.balance!==null&&!['debit','credit'].includes(d.balance)||!Array.isArray(entry.source_documents)||!entry.source_documents.length||entry.source_documents.some(uri=>!receipts.has(uri)))bad()}await identity(g.effective_relationships);if(!Array.isArray(g.effective_relationships.networks)||g.effective_relationships.networks.length>64)bad();for(const n of g.effective_relationships.networks){if(!['presentation','calculation'].includes(n.kind)||typeof n.role!=='string'||typeof n.usable!=='boolean'||!Array.isArray(n.arcs)||n.arcs.length>4096||!Array.isArray(n.roots)||!Array.isArray(n.issues)||n.issues.some(v=>typeof v!=='string'))bad();for(const arc of n.arcs)if(!g.concepts[arc.from]||!g.concepts[arc.to]||!Array.isArray(arc.provenance)||!arc.provenance.length||arc.provenance.some(v=>receipts.get(v.source_uri)!==v.source_sha256))bad()}const seen=new Set<string>();
- for(const c of Object.values(s.contexts)){if(c.issuer_cik!==cik||! /^[0-9]{1,10}$/.test(c.identifier_lexical)||c.identifier_lexical.padStart(10,'0')!==cik||!Array.isArray(c.dimensions)||!Array.isArray(c.opaque_segment))bad();const per=c.period;if(!(per.kind==='forever'&&per.start===null&&per.end===null||per.kind==='instant'&&per.start===null&&date(per.end)||per.kind==='duration'&&date(per.start)&&date(per.end)&&per.start<=per.end))bad();await identity({issuer_cik:cik,period:per,dimensions:c.dimensions,opaque_segment:c.opaque_segment,sha256:c.semantic_sha256})}
+ for(const c of Object.values(s.contexts)){if(c.issuer_cik!==cik||! /^[0-9]{1,10}$/.test(c.identifier_lexical)||c.identifier_lexical.padStart(10,'0')!==cik||!Array.isArray(c.dimensions)||!Array.isArray(c.opaque_segment))bad();const per=c.period;admitReportedPeriod(c);if(!(per.kind==='forever'&&per.start===null&&per.end===null||per.kind==='instant'&&per.start===null&&date(per.end)||per.kind==='duration'&&date(per.start)&&date(per.end)&&per.start<=per.end))bad();await identity({issuer_cik:cik,period:per,dimensions:c.dimensions,opaque_segment:c.opaque_segment,sha256:c.semantic_sha256})}
  for(const u of Object.values(s.units)){if(!Array.isArray(u.numerator)||!u.numerator.length||u.numerator.length>8||!Array.isArray(u.denominator)||u.denominator.length>8||[...u.numerator,...u.denominator].some(v=>!qname(v)))bad();await identity({numerator:u.numerator,denominator:u.denominator,sha256:u.semantic_sha256})}
  for(const f of s.facts){if(!hash(f.source_fact_id)||seen.has(f.source_fact_id)||!qname(f.concept)||!s.contexts[f.context_ref]||s.contexts[f.context_ref].semantic_sha256!==f.context_sha256||f.unit_ref!==null&&s.units[f.unit_ref]?.semantic_sha256!==f.unit_sha256)bad();seen.add(f.source_fact_id);const core={...f};delete(core as Partial<SourceFact>).source_fact_id;if(!inline&&core.admission==='CONFLICTED_EXACT_VALUES')core.admission='ADMITTED_PROFILE';await identity({[inline?'document_set_sha256':'source_sha256']:s.source.source_sha256,fact:core,sha256:f.source_fact_id})}
 }

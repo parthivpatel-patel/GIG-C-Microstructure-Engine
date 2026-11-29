@@ -210,6 +210,7 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
   {audit&&'inline_documents'in audit&&<details><summary>Original inline filing documents</summary>
    {audit.inline_documents.map(doc=><p key={doc.uri}>{doc.uri} · <code>{doc.source_sha256}</code></p>)}
   </details>}
+  <ReportedPeriods contexts={packet.source?.contexts}/>
   <ReportLinkbases graph={packet.dts}/>
   {packet.source?.document_set?.footnotes&&<details><summary>Original inline filing footnotes</summary>
    <ul>{packet.source.document_set.footnotes.notes.map(note=><li key={note.id}>
@@ -231,6 +232,18 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
    </section>)}
   </section>)}
  </section>;
+}
+
+type OriginalContexts=NonNullable<SourceAccountingPacket['source']>['contexts'];
+function ReportedPeriods({contexts}:{contexts?:OriginalContexts}){
+ const periods=Object.entries(contexts??{}).flatMap(([id,context])=>context.reported_period?
+  [{id,source:context.reported_period,calendar:context.period}]:[]);
+ if(!periods.length)return null;
+ return <details><summary>Original midnight reporting periods</summary>
+  <ul>{periods.map(({id,source,calendar})=><li key={id}>
+   <code>{id}</code> · {source.start===null?source.end:`${source.start} to ${source.end}`} · calendar {calendar.start===null?calendar.end:`${calendar.start} to ${calendar.end}`}
+  </li>)}</ul>
+ </details>;
 }
 
 function ReportLinkbases({graph}:{graph:SourceAccountingPacket['dts']}){

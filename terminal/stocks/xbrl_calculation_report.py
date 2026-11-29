@@ -7,7 +7,7 @@ import copy,re
 from decimal import Decimal,InvalidOperation
 from fractions import Fraction
 from . import sec
-from .xbrl_instance import X,L,tag,digest,canonical,XBRLError
+from .xbrl_instance import X,L,tag,digest,canonical,XBRLError,validate_calendar_source
 from .xbrl_binding import bind_declarations
 from .xbrl_types import _resolve,_value_check,COMPLEX_PROFILE
 from .xbrl_accuracy import calculation_duplicates,calculation_consistency,ROUNDING_MODES
@@ -45,7 +45,7 @@ def _source_fact(parsed,fact):
  if fact.get('source_fact_id')!=expected:raise XBRLError('calculation_report_fact_identity')
 
 def _context(ctx,issuer):
- if type(ctx)is not dict or set(ctx)!={'issuer_cik','period','dimensions','opaque_segment','identifier_lexical','semantic_sha256'}or ctx['issuer_cik']!=issuer:raise XBRLError('calculation_report_context_contract')
+ if type(ctx)is not dict or set(ctx)-{'reported_period'}!={'issuer_cik','period','dimensions','opaque_segment','identifier_lexical','semantic_sha256'}or ctx['issuer_cik']!=issuer:raise XBRLError('calculation_report_context_contract')
  core={k:ctx[k]for k in('issuer_cik','period','dimensions','opaque_segment')}
  if digest(core)!=ctx['semantic_sha256']:raise XBRLError('calculation_report_context_identity')
  if type(ctx['identifier_lexical'])is not str or not re.fullmatch('[0-9]{1,10}',ctx['identifier_lexical'])or ctx['identifier_lexical'].zfill(10)!=issuer:raise XBRLError('calculation_report_entity_identity')
@@ -58,6 +58,7 @@ def _context(ctx,issuer):
   sec.date(p['start']);sec.date(p['end'])
   if p['start']>p['end']:raise XBRLError('calculation_report_period_contract')
  elif p!={'kind':'forever','start':None,'end':None}:raise XBRLError('calculation_report_period_contract')
+ if 'reported_period'in ctx:validate_calendar_source(p,ctx['reported_period'])
  if type(ctx['dimensions'])is not list or len(ctx['dimensions'])>32 or type(ctx['opaque_segment'])is not list or len(ctx['opaque_segment'])>32:raise XBRLError('calculation_report_context_budget')
  return not(ctx['dimensions']or ctx['opaque_segment']or p['kind']=='forever')
 
