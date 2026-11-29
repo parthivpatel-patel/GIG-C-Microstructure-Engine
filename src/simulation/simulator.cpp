@@ -2,6 +2,7 @@
 #include "gig/detail/canonical.hpp"
 #include <algorithm>
 #include <cassert>
+#include <set>
 #include <variant>
 namespace gig::simulation {
 namespace {
@@ -113,14 +114,9 @@ struct Simulator::State {
             },event.payload);
         }now=target;
     }
-    Error admit_command(SimulationTime at,const std::optional<SimOrder>& order,const SimConfig& c)const noexcept{
+    Error validate_command(SimulationTime at,const std::optional<SimOrder>& order,const SimConfig& c)const noexcept{
         if(at<now)return {ErrorCode::ordering_error,"simulation.past_decision"};
-        if(order){
-            if(auto e=valid_order(*order,c.rules))return e;
-            if(std::find(issued.begin(),issued.end(),order->id)!=issued.end())
-                return {ErrorCode::duplicate,"simulation.order_id"};
-        }
-        return {};
+        return order?valid_order(*order,c.rules):Error{};
     }
     void apply_command(SimulationTime at,std::optional<SimOrder> order,std::optional<OrderId> cancel,const SimConfig& c){
         if(commands.size()>=c.max_commands)fail(ErrorCode::capacity,"simulation.commands");
@@ -147,7 +143,9 @@ Result<Simulator> Simulator::create(SimConfig c,std::pmr::memory_resource* r)noe
     catch(const std::bad_alloc&){return Result<Simulator>::failure(ErrorCode::resource_exhausted,"simulation.create");}
 }
 Error Simulator::command(SimulationTime at,std::optional<SimOrder> order,std::optional<OrderId> cancel)noexcept{
-    if(const auto error=state_->admit_command(at,order,config_))return error;
+    if(const auto error=state_->validate_command(at,order,config_))return error;
+    if(order && std::find(state_->issued.begin(),state_->issued.end(),order->id)!=state_->issued.end())
+        return {ErrorCode::duplicate,"simulation.order_id"};
     try{
         std::pmr::polymorphic_allocator<State> a(resource_);StatePtr staged(a.new_object<State>(*state_,resource_),Deleter{resource_});
         staged->apply_command(at,order,cancel,config_);
@@ -162,11 +160,16 @@ Error Simulator::submit_batch(std::span<const TimedOrder> orders)noexcept{
     try{
         std::pmr::polymorphic_allocator<State> allocator(resource_);
         StatePtr staged(allocator.new_object<State>(*state_,resource_),Deleter{resource_});
+        // Keep the canonical insertion order in State and index IDs only for
+        // the lifetime of this batch. A failed batch discards both structures.
+        std::pmr::set<OrderId> issued(staged->issued.begin(),staged->issued.end(),resource_);
         for(const auto& submission:orders){
-            if(auto error=staged->admit_command(submission.decision_time,submission.order,config_)){
+            if(auto error=staged->validate_command(submission.decision_time,submission.order,config_)){
                 error.index=index;
                 return error;
             }
+            if(!issued.insert(submission.order.id).second)
+                return {ErrorCode::duplicate,"simulation.order_id",index};
             staged->apply_command(submission.decision_time,submission.order,std::nullopt,config_);
             ++index;
         }
