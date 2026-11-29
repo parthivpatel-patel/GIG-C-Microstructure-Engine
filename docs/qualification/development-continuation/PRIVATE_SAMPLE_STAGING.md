@@ -1,4 +1,4 @@
-# Stage the two owner-held samples locally
+# Stage, validate and replay the two owner-held samples locally
 
 Use a local Linux terminal on an approved machine, in a home directory that does
 not sync to cloud storage. On Windows, use a local WSL Linux home directory if it
@@ -15,7 +15,7 @@ listing](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/), [LOBSTER sample
 page](https://php.lobsterdata.com/info/DataSamples.php) and [LOBSTER published
 terms](https://php.lobsterdata.com/termsAndConditions.php) describe the sources.
 
-## Copy and pin
+## 1. Copy and pin
 
 ```bash
 umask 077
@@ -79,19 +79,80 @@ commands require a separately approved processing manifest and exact hashes.
 Stop after staging while that scope remains unresolved. Leave
 `cloud_processing_approved` false.
 
-## Independent Nasdaq comparisons
+## 2. Run authored checks first
 
-A zero-cost candidate for **independent software comparison** is
-[itch-book](https://github.com/groovg/itch-book/tree/b502b002abf650760b79c010b3ae3a8f82896ae8),
-an MIT-licensed implementation whose project reports running against the same
-Nasdaq main-market sample. The linked revision was the public repository HEAD
-when checked. Before using it, review its source and validate it on small
-authored fixtures. Run it
-locally on the same pinned bytes. Compare per-symbol and per-boundary order IDs,
-FIFO priority, side, price and remaining quantity where exported. Compare
-separately the message counts, trades, and top/depth snapshots. Keep mismatches
-and the tools' exact assumptions in a private receipt. No candidate comparison
-was run in this checkpoint.
+Start from the GIG checkout with a local GCC or Clang toolchain, CMake, Ninja and
+Python. The following commands use only authored fixtures.
+
+```bash
+cmake --preset debug
+cmake --build --preset debug --target gig_itch_l3_reference_driver gig_lobster_validate
+python3 scripts/check_itch_l3_reference.py build/debug/gig_itch_l3_reference_driver
+python3 tests/test_lobster_workflow.py build/debug/gig_lobster_validate
+```
+
+## 3. Validate and replay Nasdaq on the approved local machine
+
+The current GIG source-recovery APIs operate on bounded admitted artifacts
+(container cap 32 MiB). The full 3.28 GiB archive is outside that cap. For a
+smaller, separately pinned source and matching checkpoint, see
+`python3 scripts/manage_itch_session.py --help`. A prefix or selected member
+does not represent a complete exchange session.
+
+A zero-cost **independent software comparison** candidate is
+[itch-book](https://github.com/groovg/itch-book/tree/b502b002abf650760b79c010b3ae3a8f82896ae8).
+The revision passed the five upstream authored parser, streaming, book,
+steady-state and differential tests on GCC 14.2/Linux using the repository's
+hash-pinned fixed-decimal dependency. A separate directed wire fixture built with
+GIG’s authored ITCH fixture encoder independently checked the reference
+library’s reconstruction. Nine frames opened the session, defined one symbol,
+added bids 11 and 12 at 10000 with quantities 10 and 20, added ask 30 at 10200
+with quantity 9, executed 3 from 11, canceled 4 from 12, replaced 11 with
+order 13 at 10000 and quantity 5, and closed the session. The reference produced
+bid quantity 21, ask quantity 9, FIFO 12 then 13, and zero missing, duplicate,
+rejected or clamped references. Fixture SHA-256
+`5ab52ccd557f932a4f6736a30ec825dd91df3ee9df5290ec4891e73a94caeeb2`.
+These checks establish bounded software behavior. No observed comparison was run.
+
+To reproduce those checks, clone into a directory outside the repository, then
+configure and build. Git and the initial CMake configure fetch public source
+code and a pinned dependency. They do not require either sample.
+
+```bash
+private="$HOME/gig-private-samples"
+reference="$private/itch-book-src"
+git clone https://github.com/groovg/itch-book.git "$reference"
+git -C "$reference" checkout --detach b502b002abf650760b79c010b3ae3a8f82896ae8
+cmake -S "$reference" -B "$reference/build" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$reference/build" --target parse_test stream_test book_test steady_state_test differential_test itch-replay
+ctest --test-dir "$reference/build" --output-on-failure
+```
+
+Only after confirming local-processing permission, reviewing the tool and
+checking available storage, run the following on the approved local machine.
+This uses a new private decoded file and writes the candidate's summary
+privately. Keep the decoded copy only for the approved retention period.
+
+```bash
+(
+  set -e
+  set -o noclobber
+  umask 077
+  cd "$private"
+  sha256sum --check 12302019.NASDAQ_ITCH50.gz.sha256
+  gzip -t -- 12302019.NASDAQ_ITCH50.gz
+  gzip -dc -- 12302019.NASDAQ_ITCH50.gz > nasdaq.raw.itch
+  sha256sum -- nasdaq.raw.itch > nasdaq.raw.itch.sha256
+  "$reference/build/itch-replay" nasdaq.raw.itch --book > itch-book-summary.txt
+)
+```
+
+The CLI summary exposes counts and selected top-of-book data. To compare full
+order-level state, use separately reviewed per-symbol, per-boundary exports and
+compare order IDs, FIFO priority, side, price and remaining quantity. Preserve
+the archive and decoded hashes, both tool revisions, event boundaries, exact
+limits and mismatches in a private receipt. Failed decode or replay leaves any
+partial output private and must not be counted as a successful run.
 
 [Nasdaq ITCH 5.0](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf)
 provides documented event semantics and internal checks. An independent decoder
@@ -99,6 +160,49 @@ shares any omissions in the input. Official top-of-book, closing prices,
 aggregate snapshots, a different venue's sample or a different date cannot
 supply complete same-session order identities. I found no verified zero-cost
 exchange-certified matching reference or initial-order snapshot for this file.
+
+## 4. Validate and replay LOBSTER after the applicable processing gate clears
+
+The CLI requires a private `gig.lobster.run.v1` manifest with approved processing
+scope, a permission reference, and exact hashes for the two CSV members. The
+existing `cloud_processing_approved` contract currently gates **all observed
+CLI runs**. A local machine or the fact that the archive is public does not
+justify flipping that field. Stop at staging if that scope remains unresolved.
+
+Once the documented processing gate is satisfied, obtain the member SHA-256
+values under the same approval and use the exact member names. Follow the
+[manifest contract](../../LOBSTER_REPRODUCIBILITY_GUIDE.md#future-private-workflow--do-not-execute-before-written-permission).
+Use `initialization: "unknown"`, session `2012-06-21`, symbol `AAPL`, and
+native and venue IDs of `1`. Leave derivative reporting disabled unless
+separately approved. Save the manifest as `lobster-manifest.json` in
+`$private`.
+
+From the GIG checkout, with `umask 077`, run:
+
+```bash
+private="$HOME/gig-private-samples"
+archive="$private/LOBSTER_SampleFile_AAPL_2012-06-21_5.zip"
+python3 scripts/lobster_archive.py "$private/lobster-manifest.json" "$archive" \
+  --sha256 "$(cut -d ' ' -f 1 "$archive.sha256")" \
+  --extract-to "$private/lobster-extracted" \
+  --report "$private/lobster-inventory.json"
+```
+
+After `INTEGRITY_VERIFIED`, read the exact `validation_pair.messages` and
+`validation_pair.reference` names from the private inventory. Substitute those
+names below and retain the results privately.
+
+```bash
+python3 scripts/run_lobster_validation.py "$private/lobster-manifest.json" \
+  "$private/lobster-extracted/EXACT_MESSAGE_FILE.csv" \
+  "$private/lobster-extracted/EXACT_REFERENCE_FILE.csv" \
+  --driver build/debug/gig_lobster_validate \
+  --output "$private/lobster-analysis.json"
+```
+
+The expected status is `ANALYZED_WITH_UNKNOWN_INITIAL_STATE`. Review row
+alignment, mismatches, and each metric's eligible denominator. The five-level
+reference and the partial-observation analysis yield `full_l3_complete: false`.
 
 ## Prepare source configuration without opening a feed
 
