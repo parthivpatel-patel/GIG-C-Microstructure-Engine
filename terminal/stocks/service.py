@@ -11,6 +11,10 @@ class AccessError(ValueError):pass
 
 def failure_reason(exc,fallback):
     if isinstance(exc,AccessError):return str(exc)
+    if isinstance(exc,ValueError) and len(exc.args)==1 and exc.args[0] in (
+        'option_snapshot_continuation_unavailable','option_snapshot_cursor_no_progress',
+        'option_snapshot_conflicting_contract','option_snapshot_instrument_changed'):
+        return exc.args[0]
     if isinstance(exc,httpx.ProxyError):return 'upstream_proxy_connection_failure'
     if isinstance(exc,httpx.TimeoutException):return 'upstream_timeout'
     if isinstance(exc,httpx.ConnectError):return 'upstream_connect_or_TLS_failure'
