@@ -212,6 +212,7 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
   </details>}
   <ReportedPeriods contexts={packet.source?.contexts}/>
   <ReportLinkbases graph={packet.dts}/>
+  {packet.source?.document_set?.numeric_nesting&&<p>{packet.source.document_set.numeric_nesting.edges.length} original inline numeric nesting relationships. Each tag retains its own concept, context and accuracy.</p>}
   {packet.source?.document_set?.footnotes&&<details><summary>Original inline filing footnotes</summary>
    <ul>{packet.source.document_set.footnotes.notes.map(note=><li key={note.id}>
     <p lang={note.language}>{note.title&&<strong>{note.title} · </strong>}{note.text}</p>
@@ -286,6 +287,7 @@ export function InlineAuditView({packet}:{packet:InlineAuditPacket}){
  <details><summary>Original document ordering</summary><p>Supplied audit input order is recorded separately from canonical parsed order.</p><ol aria-label="Supplied original document order">{r.supplied_document_order.map(u=><li key={u}>{u}</li>)}</ol><p>Canonical parsed URI order; original facts and continuation segments retain their source references.</p><ol aria-label="Canonical parsed document order">{r.parsed_document_order.map(u=><li key={u}>{u}</li>)}</ol></details>
  <div role="region" aria-label="Inline original receipt table" tabIndex={0} style={{overflowX:'auto'}}><table><caption>Every original document receipt; hashes establish supplied-byte identity, not issuer authentication</caption><thead><tr><th scope="col">Original URI and hash</th><th scope="col">Accepted and received</th><th scope="col">Processing-reference digest</th></tr></thead><tbody>{r.inline_documents.map(d=><tr key={d.uri}><th scope="row">{d.uri}<p><code>{d.source_sha256}</code></p></th><td><p>Accepted {d.accepted_at??'unavailable'}</p><p>Received {d.received_at??'unavailable'}</p></td><td><code>{d.permission_reference_sha256??'No processing reference (authored source)'}</code></td></tr>)}</tbody></table></div>
  {r.footnotes&&<p>{r.footnotes.notes} original linked inline footnotes · {r.footnotes.relationships} fact relationships · <code>{r.footnotes.sha256}</code></p>}
+ {r.numeric_nesting&&<p>{r.numeric_nesting.relationships} original inline numeric nesting relationships · <code>{r.numeric_nesting.sha256}</code></p>}
  <details><summary>Taxonomy originals and source references</summary>{r.taxonomy_documents.map(d=><p key={d.uri}>{d.uri} · <code>{d.sha256}</code></p>)}<p>{r.source_fact_ids.length} original fact reference(s); no facts synthesized.</p>{r.source_fact_ids.map(id=><p key={id}>Fact <code>{id}</code></p>)}{Object.entries(r.source_context_sha256s).map(([id,sha])=><p key={id}>Context {id} · <code>{sha}</code></p>)}{Object.entries(r.source_unit_sha256s).map(([id,sha])=><p key={id}>Unit {id} · <code>{sha}</code></p>)}</details>
  {r.limitations.map(limit=><p key={limit}>{limit}</p>)}</>}
  </section>;

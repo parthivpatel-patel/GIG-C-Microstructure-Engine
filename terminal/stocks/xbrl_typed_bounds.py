@@ -117,7 +117,7 @@ def _fingerprint(proof,p):
 
 def _validate_inline_traces(parsed):
     """Join retained segment receipts and repeat the selected inline transformation."""
-    from .inline_set import MAX_CHAIN, MAX_DOCUMENTS, MAX_NODES, MAX_VALUE, TRANSFORMATION_PROFILES, _numeric, _nonnumeric
+    from .inline_set import MAX_CHAIN, MAX_DOCUMENTS, MAX_NODES, MAX_VALUE, TRANSFORMATION_PROFILES, _numeric, _nonnumeric, validate_numeric_nesting
     from .xbrl_instance import identifier
 
     document_set = parsed['document_set']
@@ -179,6 +179,7 @@ def _validate_inline_traces(parsed):
             lexical = text if fact['nil'] else _nonnumeric(text, trace['format'], profile)
         if trace['transformed_lexical'] != lexical or fact['lexical_value'] != lexical:
             raise XBRLError('drs_typed_bound_inline_trace')
+    validate_numeric_nesting(document_set, parsed['facts'])
 
 
 def _diagnostics(parsed,dts,type_kinds,domains,scalar_profile):

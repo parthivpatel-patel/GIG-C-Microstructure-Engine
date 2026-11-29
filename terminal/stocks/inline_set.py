@@ -164,6 +164,78 @@ def _text(node,*,nonnumeric):
   pending.extend(reversed(part.content or part.parts))
  return ''.join(parts)
 
+
+NONFRACTION=tag(IX,'nonFraction')
+NUMERIC_NESTING_SCHEMA='gig.sec.inline_nonfraction_nesting.v1'
+
+
+def _nested_numeric_values(fact_nodes,transformation_profile):
+ # Inline XBRL 1.1 §§10.1–10.2: each wrapper takes the leaf's authored
+ # text, then transforms it using its own sign and accuracy declaration.
+ indices={id(node):index for index,(node,_,_) in enumerate(fact_nodes)}
+ values={};edges=[];members=set()
+ for index,(node,_,kind) in enumerate(fact_nodes):
+  if kind!='nonFraction' or not any(child.name==NONFRACTION for child in node.children):continue
+  if len(node.children)!=1 or node.text():raise XBRLError('inline_set_nested_numeric_content')
+  child=node.children[0]
+  child_index=indices[id(child)]
+  edges.append({'parent':index,'child':child_index})
+  members.update((index,child_index))
+ for index in sorted(members,reverse=True):
+  node=fact_nodes[index][0];attrs=node.attrs
+  if (set(attrs)-{'name','contextRef','unitRef','decimals','precision','format','scale','sign','id',tag(I,'nil')} or
+      attrs.get(tag(I,'nil'),'false') not in ('false','0') or
+      ('decimals' in attrs)==('precision' in attrs)):
+   raise XBRLError('inline_set_nested_numeric_attributes')
+  identifier(attrs.get('contextRef'));identifier(attrs.get('unitRef'))
+  fmt=qname(attrs['format'],node) if 'format'in attrs else None
+  if fmt is not None and transformation_profile!=SCALAR_TRANSFORMATION_PROFILE:
+   raise XBRLError('inline_set_nested_numeric_transform_profile')
+  scale=attrs.get('scale')
+  if scale is not None and (not re.fullmatch('[+-]?[0-9]{1,2}',scale) or abs(int(scale))>18):
+   raise XBRLError('inline_set_nested_numeric_attributes')
+  properties=(fmt,None if scale is None else int(scale),attrs['unitRef'])
+  if node.children:
+   child_index=indices.get(id(node.children[0]))
+   if child_index not in values:raise XBRLError('inline_set_nested_numeric_content')
+   text,child_properties=values[child_index]
+   if properties!=child_properties:raise XBRLError('inline_set_nested_numeric_property_mismatch')
+  else:
+   text=node.text()
+   if not text or fmt is None and not re.fullmatch(r'\+?[0-9]+(?:\.[0-9]+)?',text.strip(' \t\r\n')):
+    raise XBRLError('inline_set_nested_numeric_content')
+  values[index]=text,properties
+ return values,edges
+
+
+def validate_numeric_nesting(document_set,facts):
+ if 'numeric_nesting' not in document_set:return
+ profile=document_set['numeric_nesting'];traces=document_set['facts']
+ if (type(profile)is not dict or set(profile)!={'schema','edges'} or profile['schema']!=NUMERIC_NESTING_SCHEMA or
+     type(profile['edges'])is not list or not 1<=len(profile['edges'])<len(traces) or len(traces)!=len(facts)):
+  raise XBRLError('inline_set_retained_numeric_nesting')
+ previous=-1
+ for edge in profile['edges']:
+  if type(edge)is not dict or set(edge)!={'parent','child'}:
+   raise XBRLError('inline_set_retained_numeric_nesting')
+  i,j=edge['parent'],edge['child']
+  if type(i)is not int or type(j)is not int or not previous<i<j<len(traces) or j!=i+1:
+   raise XBRLError('inline_set_retained_numeric_nesting')
+  parent,child=traces[i],traces[j]
+  outer,inner=parent['segments'][0],child['segments'][0]
+  if (outer['document_uri']!=inner['document_uri'] or inner['node_ordinal']!=outer['node_ordinal']+1 or
+      any(trace['kind']!='nonFraction' or len(trace['segments'])!=1 or fact['nil'] or
+          (fact['decimals'] is None)==(fact['precision'] is None) or
+          not isinstance(trace['scale'],str) or not re.fullmatch('[+-]?[0-9]{1,2}',trace['scale'])
+          for trace,fact in ((parent,facts[i]),(child,facts[j]))) or
+      parent['format']!=child['format'] or int(parent['scale'])!=int(child['scale']) or
+      facts[i]['unit_ref']!=facts[j]['unit_ref'] or parent['extracted_text']!=child['extracted_text'] or
+      (parent['format'] is not None and document_set.get('transformation_profile')!=SCALAR_TRANSFORMATION_PROFILE) or
+      not parent['extracted_text'] or (parent['format'] is None and not re.fullmatch(
+       r'\+?[0-9]+(?:\.[0-9]+)?',parent['extracted_text'].strip(' \t\r\n')))):
+   raise XBRLError('inline_set_retained_numeric_nesting')
+  previous=i
+
 FOOTNOTE_ROLE='http://www.xbrl.org/2003/role/footnote'
 FOOTNOTE_LINK_ROLE='http://www.xbrl.org/2003/role/link'
 FOOTNOTE_ARCROLE='http://www.xbrl.org/2003/arcrole/fact-footnote'
@@ -260,7 +332,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude','footnote','relationship'):raise XBRLError('inline_set_feature_unsupported')
    if is_ix and node.attrs.get('target',''):raise XBRLError('inline_set_named_target_unsupported')
    value=kind in('nonFraction','nonNumeric','continuation','footnote')
-   if value and in_value:raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
+   if value and in_value and not (kind=='nonFraction'and parent==NONFRACTION):raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
    if kind=='exclude'and not in_value:raise XBRLError('inline_set_exclude_without_value')
    if kind=='resources':
     if node.text().strip()or any(n.name not in(tag(X,'context'),tag(X,'unit'),tag(IX,'relationship'))for n in node.children):raise XBRLError('inline_set_resource_profile')
@@ -305,13 +377,15 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     if prefix in namespaces and namespaces[prefix]!=namespace:raise XBRLError('inline_set_reference_namespace_conflict')
     namespaces[prefix]=namespace
  if not resources or not fact_nodes:raise XBRLError('inline_set_resources_and_facts_required')
+ nested_values,nested_edges=_nested_numeric_values(fact_nodes,transformation_profile)
  virtual=Node(tag(X,'xbrl'),{},());virtual.children.extend(resources);traces=[];used=set();trace_bytes=0
- for node,location,kind in fact_nodes:
+ for index,(node,location,kind) in enumerate(fact_nodes):
   nonnumeric=kind=='nonNumeric';nil=node.attrs.get(tag(I,'nil'),'false')
   if any(k in node.attrs for k in('tupleRef','tupleID','order'))or node.attrs.get('escape','false')not in('false','0'):raise XBRLError('inline_set_fact_feature_unsupported')
   if not nonnumeric and 'continuedAt'in node.attrs:raise XBRLError('inline_set_numeric_continuation_unsupported')
   if nil in('true','1')and 'continuedAt'in node.attrs:raise XBRLError('inline_set_nil_continuation')
-  text,segments=_value_chain(node,location,continuations,used,nonnumeric=nonnumeric)
+  if index in nested_values:text,segments=nested_values[index][0],[location]
+  else:text,segments=_value_chain(node,location,continuations,used,nonnumeric=nonnumeric)
   format_name=qname(node.attrs['format'],node)if 'format'in node.attrs else None;scale=node.attrs.get('scale','0');sign=node.attrs.get('sign')
   name=qname(node.attrs.get('name',''),node)
   if nonnumeric and(name in concepts or any(k in node.attrs for k in('unitRef','decimals','precision'))):raise XBRLError('inline_set_fact_kind_conflict')
@@ -350,6 +424,10 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   old=fact.pop('source_fact_id');fact['inline_source_segments']=trace['segments'];fact['source_fact_id']=digest({'document_set_sha256':set_sha,'fact':fact});mapping[old]=fact['source_fact_id']
  for conflict in result['conflicts']:conflict['source_fact_ids']=[mapping[v]for v in conflict['source_fact_ids']]
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
+ if nested_edges:
+  result['document_set']['numeric_nesting']={'schema':NUMERIC_NESTING_SCHEMA,'edges':nested_edges}
+  result['document_set']['limitations'][1]='Only direct nonFraction nesting;no named targets,tuples,escaped HTML or full DTS/schema validation'
+  validate_numeric_nesting(result['document_set'],result['facts'])
  if linkbase_refs:result['document_set']['linkbase_references']=linkbase_refs
  if footnotes or relationship_nodes:
   result['document_set']['footnotes']=_footnote_relationships(footnotes,relationship_nodes,result['facts'])

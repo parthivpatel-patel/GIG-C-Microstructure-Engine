@@ -122,6 +122,9 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  if 'footnotes' in original['document_set']:
   notes=original['document_set']['footnotes']
   result['footnotes']={'sha256':notes['sha256'],'notes':len(notes['notes']),'relationships':len(notes['relationships'])}
+ if 'numeric_nesting' in original['document_set']:
+  nesting=original['document_set']['numeric_nesting']
+  result['numeric_nesting']={'sha256':digest(nesting),'relationships':len(nesting['edges'])}
  if reconstructed.get('namespace_import_locations'):
   result['namespace_import_locations']=dict(reconstructed['namespace_import_locations'])
  result['sha256']=digest(result)

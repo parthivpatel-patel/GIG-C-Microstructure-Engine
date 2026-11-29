@@ -35,9 +35,11 @@ export type InlineFootnote={id:string;language:string;title:string|null;text:str
 type InlineFootnotes={schema:string;arcrole:string;link_role:string;notes:InlineFootnote[];
  relationships:{source_fact_id:string;footnote_id:string;order:string|null;source:InlineSegment}[];sha256:string};
 type InlineFootnoteSummary={sha256:string;notes:number;relationships:number};
+type InlineNestingSummary={sha256:string;relationships:number};
+type InlineNesting={schema:string;edges:{parent:number;child:number}[]};
 type LinkbaseRef={href:string;role:string|null;source_ordinal:number};
 type InlineLinkbaseRef=LinkbaseRef&{uri:string;document_uri:string;document_sha256:string};
-type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{footnotes?:InlineFootnotes;linkbase_references?:InlineLinkbaseRef[];schema:string;sha256:string;profile:string;transformation_profile?:string;
+type Parsed={linkbase_references?:LinkbaseRef[];schema:string;document_set?:{footnotes?:InlineFootnotes;numeric_nesting?:InlineNesting;linkbase_references?:InlineLinkbaseRef[];schema:string;sha256:string;profile:string;transformation_profile?:string;
  documents:{uri:string;source:SourceFiling&{permission_reference_sha256:string|null}}[];
  facts:(InlineTraceValue&{expanded_concept:string;segments:InlineSegment[]})[]};source:SourceFiling;origin:string;contexts:Record<string,Context>;units:Record<string,Unit>;facts:SourceFact[];unsupported_nodes:unknown[];canonical_sha256:string;[key:string]:unknown};
 type Declaration={type:string|null;period_type:string|null;balance:string|null;abstract:boolean;nillable:boolean;substitution_group:string|null};
@@ -46,7 +48,7 @@ type Graph={discovery_edges?:DtsEdge[];inline_linkbase_references?:InlineLinkbas
 type Confidence={basis:'SUPPLIED_ORIGINAL_AUDIT_RECEIPT';independent_issuer_authentication:false;browser_original_xml_validation:false};
 type Header={instrument:{symbol:string;cik:string|null};as_of:string;cutoff_ns:string;collection_sha256:string;status:string;reason:string|null;source_confidence:Confidence;read_only:true;provider_requested:false;sha256:string};
 export type SourceAccountingPacket=Header&{schema:'gig.backend.company_source_accounting.v1';accounting:Accounting;source:Parsed|null;dts:Graph|null};
-export type InlineReceipt={footnotes?:InlineFootnoteSummary;namespace_import_locations?:Record<string,string>;schema:string;profile:string;status:string;origin:string;parsed_sha256:string;dts_sha256:string;document_set_sha256:string;transformation_profile:string|null;embedded_profile:string|null;acquisition_manifest_sha256:string|null;supplied_document_order:string[];parsed_document_order:string[];inline_documents:{uri:string;source_sha256:string;received_at:string|null;accepted_at:string|null;permission_reference_sha256:string|null}[];source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;taxonomy_documents:{uri:string;sha256:string}[];provider_requested:false;independent_source_authentication:false;limitations:string[];sha256:string};
+export type InlineReceipt={footnotes?:InlineFootnoteSummary;numeric_nesting?:InlineNestingSummary;namespace_import_locations?:Record<string,string>;schema:string;profile:string;status:string;origin:string;parsed_sha256:string;dts_sha256:string;document_set_sha256:string;transformation_profile:string|null;embedded_profile:string|null;acquisition_manifest_sha256:string|null;supplied_document_order:string[];parsed_document_order:string[];inline_documents:{uri:string;source_sha256:string;received_at:string|null;accepted_at:string|null;permission_reference_sha256:string|null}[];source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;taxonomy_documents:{uri:string;sha256:string}[];provider_requested:false;independent_source_authentication:false;limitations:string[];sha256:string};
 export type InlineAuditPacket=Header&{schema:'gig.backend.company_inline_source_audit.v1';form_family:string;lineage:Lineage|null;admitted_parsed_sha256:string|null;parsed_sha256:string|null;dts_sha256:string|null;receipt:InlineReceipt|null};
 function bad():never{throw Error('Invalid original-source financial intelligence export')}
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
@@ -264,6 +266,37 @@ async function verifyInlineFootnotes(source:Parsed,audit:InlineReceipt,documents
  if(linked.size!==notes.size)bad();
 }
 
+function admitInlineNestingSummary(summary:InlineNestingSummary|undefined,factCount:number){
+ if(summary!==undefined&&(!summary||Object.keys(summary).sort().join(',')!=='relationships,sha256'||
+    !hash(summary.sha256)||!Number.isSafeInteger(summary.relationships)||summary.relationships<1||summary.relationships>=factCount))bad();
+}
+
+async function verifyInlineNesting(source:Parsed,set:NonNullable<Parsed['document_set']>,audit:InlineReceipt){
+ const nesting=set.numeric_nesting,summary=audit.numeric_nesting;
+ admitInlineNestingSummary(summary,source.facts.length);
+ if(nesting===undefined){if(summary!==undefined)bad();return}
+ if(!summary||!nesting||Object.keys(nesting).sort().join(',')!=='edges,schema'||
+    nesting.schema!=='gig.sec.inline_nonfraction_nesting.v1'||!Array.isArray(nesting.edges)||
+    nesting.edges.length!==summary.relationships)bad();
+ await verifyXbrlValueDigest(nesting,summary.sha256);
+ let previous=-1;
+ for(const edge of nesting.edges){
+  if(!edge||Object.keys(edge).sort().join(',')!=='child,parent'||!Number.isSafeInteger(edge.parent)||
+     edge.parent<=previous||edge.child!==edge.parent+1||edge.child>=set.facts.length)bad();
+  const outer=set.facts[edge.parent],inner=set.facts[edge.child];
+  const parent=source.facts[edge.parent],child=source.facts[edge.child];
+  if(outer.segments.length!==1||inner.segments.length!==1||outer.segments[0].document_uri!==inner.segments[0].document_uri||
+     outer.segments[0].node_ordinal+1!==inner.segments[0].node_ordinal||outer.kind!=='nonFraction'||inner.kind!=='nonFraction'||
+     parent.nil||child.nil||parent.unit_ref===null||parent.unit_ref!==child.unit_ref||
+     (parent.precision===null)===(parent.decimals===null)||(child.precision===null)===(child.decimals===null)||
+     outer.format!==inner.format||Number(outer.scale)!==Number(inner.scale)||outer.extracted_text!==inner.extracted_text||
+     !outer.extracted_text||(outer.format===null?!/^\+?[0-9]+(?:\.[0-9]+)?$/.test(outer.extracted_text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g,'')):
+      set.transformation_profile!==SCALAR_TRANSFORMATION_PROFILE)||
+     inlineTraceValue(outer,false,true)!==parent.lexical_value||inlineTraceValue(inner,false,true)!==child.lexical_value)bad();
+  previous=edge.parent;
+ }
+}
+
 async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutoff:bigint){
  const set=s.document_set;
  if(!set||set.schema!=='gig.sec.xbrl.document_set.v1'||set.profile!=='DEFAULT_TARGET_IX11_SET_V1'||
@@ -305,7 +338,7 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
    if((f.nil||trace.kind==='nonFraction')&&trace.segments.length!==1||
       inlineTraceValue(trace,f.nil,f.unit_ref!==null)!==f.lexical_value)bad();
   }
-  if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE||set.footnotes!==undefined){
+  if(set.transformation_profile===SCALAR_TRANSFORMATION_PROFILE||set.footnotes!==undefined||set.numeric_nesting!==undefined){
    for(const [j,part]of trace.segments.entries()){
     if(!part||(j>0&&part.id===null)||part.id!==null&&(!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(part.id)||sourceIds.has(part.id)))bad();
     const key=canonical([part.document_uri,part.node_ordinal]);
@@ -320,6 +353,7 @@ async function verifyInlineAccounting(s:Parsed,g:Graph,audit:InlineReceipt,cutof
     (part.id!==null&&typeof part.id!=='string'))bad();
  }
  await verifyInlineFootnotes(s,audit,documents,sourceNodes,sourceIds);
+ await verifyInlineNesting(s,set,audit);
 }
 
 export async function verifySourceAccounting(raw:unknown,symbol:string,cik:string|null):Promise<SourceAccountingPacket>{
@@ -478,6 +512,7 @@ function checkCalculation(c:Calculation,rows:AccountingRow[],s:Parsed,g:Graph,ro
 export async function verifyInlineAudit(raw:unknown,symbol:string,cik:string|null):Promise<InlineAuditPacket>{
  await header(raw,symbol,cik);const p=raw as InlineAuditPacket;if(p.schema!=='gig.backend.company_inline_source_audit.v1'||!['10-K','10-Q'].includes(p.form_family))bad();if(!p.receipt){if(p.status!=='UNAVAILABLE'||p.parsed_sha256!==null||p.dts_sha256!==null||p.admitted_parsed_sha256!==null)bad();if(p.lineage)await lineage(p.lineage,p,null,null);return p}
  const r=p.receipt;if(p.status!=='AVAILABLE'||p.reason!==null||r.schema!=='gig.sec.xbrl.inline_dts_source_audit.v1'||r.profile!=='ORIGINAL_INLINE_SET_DTS_SOURCE_AUDIT_V1'||r.status!=='VERIFIED_ORIGINAL_SOURCE_RECONSTRUCTION'||r.provider_requested!==false||r.independent_source_authentication!==false||r.parsed_sha256!==p.parsed_sha256||r.dts_sha256!==p.dts_sha256||!hash(r.document_set_sha256)||!hash(r.parsed_sha256)||!hash(r.dts_sha256)||!Array.isArray(r.inline_documents)||!r.inline_documents.length||r.inline_documents.length>8||!Array.isArray(r.taxonomy_documents)||!r.taxonomy_documents.length||r.taxonomy_documents.length>16||!Array.isArray(r.source_fact_ids)||r.source_fact_ids.length>4096||new Set(r.source_fact_ids).size!==r.source_fact_ids.length||r.source_fact_ids.some(v=>!hash(v))||!Array.isArray(r.limitations)||r.limitations.length>32||r.limitations.some(v=>typeof v!=='string'))bad();await identity(r);
+ admitInlineNestingSummary(r.numeric_nesting,r.source_fact_ids.length);
  if(!p.lineage?.sources.length)bad();admitInlineFootnoteSummary(r.footnotes);const source=p.lineage.sources[0].source;await lineage(p.lineage,p,source,p.admitted_parsed_sha256);if(source.source_sha256!==r.document_set_sha256||source.form.replace(/\/A$/,'')!==p.form_family)bad();const uris=r.inline_documents.map(d=>d.uri);if(new Set(uris).size!==uris.length||uris.some(u=>typeof u!=='string'||!/^https:\/\//.test(u)||u.length>512))bad();equal(uris,[...uris].sort());equal(r.parsed_document_order,uris);equal([...r.supplied_document_order].sort(),uris);if(new Set(r.supplied_document_order).size!==uris.length)bad();
  for(const d of r.inline_documents){if((d.accepted_at===null?source.accepted_at!==null:source.accepted_at===null||acceptanceNanoseconds(d.accepted_at)!==acceptanceNanoseconds(source.accepted_at))||!hash(d.source_sha256)||d.permission_reference_sha256!==null&&!hash(d.permission_reference_sha256)||d.accepted_at!==null&&acceptanceNanoseconds(d.accepted_at)>BigInt(p.cutoff_ns))bad();if(d.received_at!==null)acceptanceNanoseconds(d.received_at)}
  if(![null,'REGISTRY_2015_NUMERIC_V2',SCALAR_TRANSFORMATION_PROFILE].includes(r.transformation_profile))bad();if(![null,'SCHEMA_APPINFO_LINKBASE_V1'].includes(r.embedded_profile))bad();if(r.acquisition_manifest_sha256!==null&&!hash(r.acquisition_manifest_sha256))bad();const taxonomyUris=new Set<string>();for(const d of r.taxonomy_documents){if(typeof d.uri!=='string'||d.uri.length>512||!/^https:\/\//.test(d.uri)||!hash(d.sha256)||taxonomyUris.has(d.uri)||uris.includes(d.uri))bad();taxonomyUris.add(d.uri)}importLocations(r.namespace_import_locations,taxonomyUris);for(const mapping of[r.source_context_sha256s,r.source_unit_sha256s])if(!mapping||Object.keys(mapping).length>512||Object.values(mapping).some(v=>!hash(v)))bad();return p;
