@@ -145,6 +145,41 @@ class InlineSet(unittest.TestCase):
   wrong=declaration_bytes.replace(b'fractionItemType',b'decimalItemType')
   graph=discover_inline_set(parsed,[{'uri':BASE+'authored.xsd','raw':wrong,'sha256':hashlib.sha256(wrong).hexdigest()}])
   with self.assertRaisesRegex(XBRLError,'fraction_declaration_unsupported'):bind_declarations(parsed,graph)
+  def restricted(name,base):
+   return (f'<s:complexType name="{name}"><s:complexContent>'
+     f'<s:restriction base="{base}"><s:sequence><s:element ref="x:numerator"/>'
+     '<s:element ref="x:denominator"/></s:sequence>'
+     '<s:attributeGroup ref="x:essentialNumericItemAttrs"/>'
+     '</s:restriction></s:complexContent></s:complexType>').encode()
+
+  schema=declaration_bytes.replace(b'type="x:fractionItemType"',b'type="g:Outer"')
+  schema=schema.replace(b'<s:schema ',f'<s:schema xmlns:g="{NS}" '.encode())
+  schema=schema.replace(b'</s:schema>',restricted('Outer','g:Inner')+
+                        restricted('Inner','x:fractionItemType')+b'</s:schema>')
+  def graph_for(raw):
+   docs=[{'uri':BASE+'authored.xsd','raw':raw,'sha256':hashlib.sha256(raw).hexdigest()}]
+   return discover_inline_set(parsed,docs),docs
+  graph,taxonomy=graph_for(schema)
+  derived=bind_declarations(parsed,graph)['dts_corroboration']['inline_fraction_declarations'][0]
+  self.assertEqual([item['type'] for item in derived['restriction_path']],
+                   ['{'+NS+'}Outer','{'+NS+'}Inner'])
+  self.assertTrue(all(x['source_documents']==[BASE+'authored.xsd'] for x in derived['restriction_path']))
+  audited=audit_inline_dts_sources(parsed,graph,docs,taxonomy,concepts=concepts)
+  self.assertEqual(audited['fraction_scope']['sha256'],digest([row]))
+  from .xbrl_types import BOUNDS_PROFILE,_resolve
+  bad_numeric=schema.replace(b'base="x:fractionItemType"',b'base="s:decimal"')
+  numeric_graph,_=graph_for(bad_numeric)
+  with self.assertRaisesRegex(XBRLError,'dts_selected_type_unsupported'):
+   _resolve('{'+NS+'}Outer',numeric_graph['type_declarations'],BOUNDS_PROFILE)
+  for incompatible,reason in (
+   (schema.replace(b'base="x:fractionItemType"',b'base="g:Outer"'),'fraction_derivation_cycle'),
+   (schema.replace(b'ref="x:numerator"',b'ref="x:numerator" minOccurs="0"'),'fraction_declaration_unsupported'),
+   (schema.replace(b'<s:restriction',b'<s:extension').replace(b'</s:restriction>',b'</s:extension>'),
+    'fraction_declaration_unsupported'),
+  ):
+   graph,_=graph_for(incompatible)
+   with self.assertRaisesRegex(XBRLError,reason):bind_declarations(parsed,graph)
+
 
  def test_inline_fraction_adversarial_and_nil(self):
   start='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD"'
