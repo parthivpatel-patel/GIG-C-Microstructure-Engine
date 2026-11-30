@@ -119,6 +119,78 @@ class LiveRecovery(unittest.IsolatedAsyncioTestCase):
    self.assertEqual([row['generation'] for row in c.history], list(range(generation, generation + 3)))
   finally:
    await c.close()
+ async def test_handover_deadline_interrupts_idle_read_and_is_shared_by_both_acks(self):
+  import msgpack
+  from .test_final import packet
+
+  for acknowledge_first in (False, True):
+   with self.subTest(acknowledge_first=acknowledge_first):
+    worker=client()
+    receive_started, reconnected = asyncio.Event(), asyncio.Event()
+    incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+    sockets=[]
+    second_receive_budget=[]
+    clock=[100.]
+    worker.clock=lambda:clock[0]
+
+    class Socket:
+     async def __aenter__(self):
+      sockets.append(self)
+      if len(sockets)>1:reconnected.set()
+      return self
+
+     async def __aexit__(self, *_):
+      pass
+
+     async def recv(self):
+      if worker.phase=='SUBSCRIBED' and worker.pending is None:receive_started.set()
+      if worker.pending and worker.pending['step']=='SUBSCRIBE_SENT':
+       second_receive_budget.append(worker._receive_timeout.when()-asyncio.get_running_loop().time())
+      return await incoming.get()
+
+     async def send(self, raw):
+      outgoing.put_nowait(msgpack.unpackb(raw))
+
+    async def next_control():
+     return (await asyncio.wait_for(outgoing.get(),1))['action']
+
+    worker.connector=lambda *_args,**_kwargs:Socket()
+    window=.8 if acknowledge_first else .125
+    with patch('terminal.stocks.live.SUBSCRIPTION_ACK_SECONDS',window), \
+         patch('terminal.stocks.retry.retry_delay',return_value=0):
+     await worker.start(['AAPL'])
+     try:
+      incoming.put_nowait(packet({'T':'success','msg':'connected'}))
+      self.assertEqual(await next_control(),'auth')
+      incoming.put_nowait(packet({'T':'success','msg':'authenticated'}))
+      self.assertEqual(await next_control(),'subscribe')
+      incoming.put_nowait(packet({'T':'subscription','quotes':['AAPL'],'trades':['AAPL']}))
+      await asyncio.wait_for(receive_started.wait(),1)
+      generation=worker.generation
+
+      await worker.start(['NVDA'])
+      self.assertEqual(await next_control(),'unsubscribe')
+      if acknowledge_first:
+       # Advance the injected monotonic clock before the first ACK.
+       # Inspect the next scheduled budget instead of racing a test timeout
+       # against the worker's remaining interval under a loaded runner.
+       clock[0]+=.4
+       incoming.put_nowait(packet({'T':'subscription','quotes':[],'trades':[]}))
+       self.assertEqual(await next_control(),'subscribe')
+      await asyncio.wait_for(reconnected.wait(),2)
+      if acknowledge_first:
+       budget,=second_receive_budget
+       self.assertLessEqual(budget,.402)
+      else:
+       self.assertEqual(second_receive_budget,[])
+      self.assertEqual(len(sockets),2)
+      self.assertEqual(worker.generation,generation+1)
+      self.assertEqual(worker.symbols,('NVDA',))
+      self.assertEqual(worker.failures,1)
+      self.assertEqual(worker.receipts,0)
+     finally:
+      await worker.close()
+
  async def test_finished_worker_with_stale_subscription_can_be_explicitly_restarted(self):
   c=client();ready(c)
   async def done():pass
@@ -186,6 +258,88 @@ class LiveRecovery(unittest.IsolatedAsyncioTestCase):
   with self.assertRaisesRegex(ValueError,'stale_transport_frame'):c.process(packet(quote()),socket_owner=object())
   self.assertEqual(c.view(),before)
   self.assertEqual(len(c.process(packet(quote()),socket_owner=current)),1)
+ async def test_message_authentication_has_one_window_after_open(self):
+  import msgpack
+  from .test_final import packet
+
+  for stalled_phase in ('welcome','send','ack'):
+   with self.subTest(stalled_phase=stalled_phase):
+    worker=client()
+    worker.retry_budget=1
+    stalled=asyncio.Event()
+    sent=[]
+    received=[]
+
+    class Socket:
+     async def __aenter__(self):
+      return self
+
+     async def __aexit__(self, *_):
+      pass
+
+     async def recv(self):
+      received.append(worker.phase)
+      if len(received)==1 and stalled_phase!='welcome':
+       return packet({'T':'success','msg':'connected'})
+      stalled.set()
+      await asyncio.Event().wait()
+
+     async def send(self, raw):
+      sent.append(msgpack.unpackb(raw)['action'])
+      if stalled_phase=='send':
+       stalled.set()
+       await asyncio.Event().wait()
+
+    worker.connector=lambda *_args,**_kwargs:Socket()
+    auth_timeout=.5 if stalled_phase=='ack' else .1
+    with patch('terminal.stocks.live.AUTHENTICATION_SECONDS',auth_timeout), \
+         patch('terminal.stocks.live.SUBSCRIPTION_ACK_SECONDS',.1):
+     await worker.start(['AAPL'])
+     try:
+      await asyncio.wait_for(stalled.wait(),1)
+      await asyncio.wait_for(asyncio.shield(worker.task),2)
+      self.assertEqual((worker.state,worker.phase,worker.failures),
+                       ('FAILED','DISCONNECTED',1))
+      self.assertEqual(worker.reason,'retry_budget_exhausted')
+      self.assertEqual(worker.receipts,0)
+      self.assertIsNone(worker.socket)
+      self.assertEqual(sent,[] if stalled_phase=='welcome' else ['auth'])
+      self.assertEqual(received,['CONNECTED_PENDING','AUTH_SENT'] if stalled_phase=='ack'
+                       else ['CONNECTED_PENDING'])
+     finally:
+      await worker.close()
+
+  # Alpaca's request deadline does not establish a delivery clock for
+  # the authentication acknowledgment. Keep its separate receive budget.
+  worker=client()
+  sent=[]
+  subscribed=asyncio.Event()
+  class LateAckSocket:
+   async def __aenter__(self):return self
+   async def __aexit__(self,*_):pass
+   async def recv(self):
+    if worker.phase=='CONNECTED_PENDING':
+     return packet({'T':'success','msg':'connected'})
+    if worker.phase=='AUTH_SENT':
+     await asyncio.sleep(.26)
+     return packet({'T':'success','msg':'authenticated'})
+    await asyncio.Event().wait()
+   async def send(self,raw):
+    sent.append(msgpack.unpackb(raw)['action'])
+    if sent[-1]=='subscribe':subscribed.set()
+
+  worker.connector=lambda *_args,**_kwargs:LateAckSocket()
+  with patch('terminal.stocks.live.AUTHENTICATION_SECONDS',.2), \
+       patch('terminal.stocks.live.SUBSCRIPTION_ACK_SECONDS',.8):
+   await worker.start(['AAPL'])
+   try:
+    await asyncio.wait_for(subscribed.wait(),1)
+    self.assertEqual(sent,['auth','subscribe'])
+    self.assertEqual(worker.generation,1)
+    self.assertEqual(worker.failures,0)
+   finally:
+    await worker.close()
+
  async def test_provider_auth_failure_is_classified_by_phase_without_echoing_message_or_guessing_code(self):
   from .test_final import packet
   c=client()
