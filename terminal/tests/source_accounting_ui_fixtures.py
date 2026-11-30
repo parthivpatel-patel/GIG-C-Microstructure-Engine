@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 def forbidden(*args,**kwargs):raise AssertionError('NO_APPLICATION_OR_NETWORK')
 socket.socket.bind=forbidden;socket.socket.connect=forbidden;socket.socket.connect_ex=forbidden
-from terminal.stocks.test_xbrl_accounting_statements import recipe,prepared,prepared_embedded,restricted_statement_recipe,exact_cash_flow_recipe,EARLY,LATE,A,B
+from terminal.stocks.test_xbrl_accounting_statements import recipe,prepared,prepared_embedded,restricted_statement_recipe,exact_cash_flow_recipe,hidden_calculation_recipe,include_calculation_sources,EARLY,LATE,A,B
 from terminal.stocks.test_xbrl_dts import document
 from terminal.stocks.test_inline_dts_source_audit import inputs
 from terminal.stocks.xbrl_collection import FilingCollection
@@ -22,6 +22,9 @@ def fixtures():
  accounting=[]
  for name,entry in [('reported',recipe()),('exact',recipe(exact=True)),('conflicting',recipe(alias='101')),('missing',recipe(alias=None))]:
   w,i,b=prepared(entry);accounting.append([name,company_source_accounting(w,'AAPL',LATE,i,b)])
+ w,i,b=prepared(hidden_calculation_recipe())
+ include_calculation_sources(b)
+ accounting.append(['calculation_outside_presentation',company_source_accounting(w,'AAPL',LATE,i,b)])
  w,i,b=prepared_embedded();accounting.append(['embedded',company_source_accounting(w,'AAPL',LATE,i,b)])
  for value in ('30','31'):
   w,i,b=prepared(restricted_statement_recipe(value));accounting.append(['restricted_'+value,company_source_accounting(w,'AAPL',LATE,i,b)])

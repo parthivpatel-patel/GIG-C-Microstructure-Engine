@@ -22,6 +22,7 @@ from .xbrl_labels import LANGUAGE,original_labels,statement_labels
 MAX_OUTPUT=1024*1024;MAX_PERIODS=12;MAX_CONCEPTS=128
 MAX_STATEMENT_MAGNITUDE=10**30
 UNDIMENSIONED_SCOPE = 'UNDIMENSIONED_REPORT_ENTITY'
+ORIGINAL_CALCULATION_FACTS = 'ORIGINAL_CALCULATION_ROLE_PARTICIPANTS'
 
 def _period_selection(value):
  if type(value)is not dict or set(value)!={'start','end'}:
@@ -59,6 +60,25 @@ def _number(fact,parsed,graph):
 def _in_scope(context, issuer):
  return context['issuer_cik']==issuer and not context['dimensions'] and not context['opaque_segment']
 
+
+def _hidden_calculation_points(parsed,graph,concepts,network,periods):
+ """Index reported role participants omitted from the issuer’s presentation tree."""
+ participants={arc[key]for arc in network['arcs']for key in ('from','to')}-concepts
+ by_period={}
+ for fact in parsed['facts']:
+  if fact['concept'] not in participants or fact['unit_ref'] is None:continue
+  ctx=parsed['contexts'][fact['context_ref']]
+  period=(ctx['period']['start'],ctx['period']['end'])
+  if period not in periods or not _in_scope(ctx,parsed['source']['issuer_cik']):continue
+  slot=(fact['concept'],fact['context_sha256'],fact['unit_sha256'],ctx['identifier_lexical'])
+  reports=by_period.setdefault(period,{}).setdefault(slot,[])
+  if len(reports)>=8:raise XBRLError('accounting_statement_calculation_fact_budget')
+  reports.append(fact)
+ for slots in by_period.values():
+  for slot,facts in list(slots.items()):
+   try:slots[slot]=[{**fact,'value':_number(fact,parsed,graph)}for fact in facts]
+   except (XBRLError,ValueError,InvalidOperation):del slots[slot]
+ return by_period
 
 def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document_hashes,scoped):
  rows=[];points={}
@@ -103,12 +123,15 @@ def _rows(concepts,period,period_facts,parsed,graph,networks,ctx_by_sha,document
 def _section(parsed,graph,relations,binding,label_index=None):
  role=binding['presentation_role'];accounting_role=binding['accounting_role'];result={'presentation_role':role,'accounting_role':accounting_role,'status':'UNAVAILABLE','reason':'PRESENTATION_ROLE_NOT_DESIGNATED','periods':[],'relationships':[]}
  calculation_role=binding.get('calculation_role',role)
+ source_scope=binding.get('calculation_fact_scope')
+ calculation_networks=[]
  if 'calculation_role'in binding:
   result['calculation_role']=calculation_role
   calculation_networks=[n for n in graph['effective_relationships']['networks']
                         if n['kind']=='calculation' and n['role']==calculation_role]
   if len(calculation_networks)>1:raise XBRLError('accounting_statement_ambiguous_calculation_role')
   result['calculation_role_status']='SOURCE_ROLE_PRESENT'if calculation_networks else'SOURCE_ROLE_NOT_IN_SELECTED_FILING'
+ if source_scope:result['calculation_fact_scope']=source_scope
  language=binding.get('label_language')
  if language is not None:result.update(label_language=language,labels={})
  scoped=binding.get('context_scope')==UNDIMENSIONED_SCOPE
@@ -154,8 +177,10 @@ def _section(parsed,graph,relations,binding,label_index=None):
   reported.append(fact)
  ctx_by_sha={value['semantic_sha256']:value for value in parsed['contexts'].values()}
  document_hashes={source['uri']:source['sha256'] for source in graph['documents']}
+ hidden_points=_hidden_calculation_points(parsed,graph,concepts,calculation_networks[0],facts_by_period) if source_scope and calculation_networks else {}
  for period in sorted(facts_by_period,key=lambda p:(p[1],p[0]or''),reverse=True):
   rows,points=_rows(order,period,facts_by_period[period],parsed,graph,accounting,ctx_by_sha,document_hashes,scoped);checks=[]
+  calculation_points={**hidden_points.get(period,{}),**points}
   for cn in graph['effective_relationships']['networks']:
    if cn['kind']!='calculation'or cn['role']!=calculation_role:continue
    weighted=not cn['usable'] and cn['issues']==['WEIGHT_OUTSIDE_SIGNED_UNIT_PROFILE']
@@ -171,9 +196,9 @@ def _section(parsed,graph,relations,binding,label_index=None):
     if len(arcs)>128:raise XBRLError('accounting_statement_term_budget')
     aspects=sorted({(c,u,i)for concept,c,u,i in points if concept in{parent,*[a['to']for a in arcs]}})
     for context,unit,identifier in aspects:
-     parent_facts=points.get((parent,context,unit,identifier));terms=[]
+     parent_facts=calculation_points.get((parent,context,unit,identifier));terms=[]
      for arc in arcs:
-      fs=points.get((arc['to'],context,unit,identifier))
+      fs=calculation_points.get((arc['to'],context,unit,identifier))
       weight=arc['provenance'][0]['weight_lexical'] if weighted else int(arc['weight']['numerator'])
       terms.append({'concept':arc['to'],'weight':weight,'accuracy':calculation_duplicates(fs)if fs else None})
      check=calculation_consistency(calculation_duplicates(parent_facts)if parent_facts else None,terms)
@@ -199,11 +224,13 @@ def _accounting_sources(workspace,symbol,as_of,source_inputs,role_bindings,*,for
   if type(bindings)is not dict or set(bindings)!=set(KINDS):raise XBRLError('accounting_statement_role_binding')
   for binding in bindings.values():
    required={'presentation_role','accounting_role'}
-   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role','label_language','period_selection'}
+   if (type(binding)is not dict or not required<=binding.keys()<=required|{'context_scope','calculation_role','calculation_fact_scope','label_language','period_selection'}
        or any(binding[key] is not None and (type(binding[key])is not str or not 1<=len(binding[key])<=512)for key in required)
        or 'context_scope'in binding and binding['context_scope']!=UNDIMENSIONED_SCOPE
        or 'calculation_role'in binding and (type(binding['calculation_role'])is not str
             or not 1<=len(binding['calculation_role'])<=512)
+       or 'calculation_fact_scope'in binding and ('calculation_role'not in binding or
+            binding['calculation_fact_scope']!=ORIGINAL_CALCULATION_FACTS)
        or 'label_language'in binding and (type(binding['label_language'])is not str
             or not LANGUAGE.fullmatch(binding['label_language']))):
     raise XBRLError('accounting_statement_role_binding')

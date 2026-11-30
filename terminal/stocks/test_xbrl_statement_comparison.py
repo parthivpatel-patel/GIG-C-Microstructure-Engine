@@ -2,7 +2,7 @@
 import copy,hashlib,unittest
 from unittest.mock import patch
 from types import SimpleNamespace
-from .test_xbrl_accounting_statements import recipe,prepared,A,B,EARLY,LATE,ACCOUNTING
+from .test_xbrl_accounting_statements import recipe,prepared,A,B,EARLY,LATE,ACCOUNTING,hidden_calculation_recipe,include_calculation_sources
 from .test_xbrl_statement_set import KINDS,EXT
 from .test_xbrl_dts import document
 from .xbrl_accounting_relationships import REQUIRES
@@ -99,6 +99,31 @@ class StatementVintageComparison(unittest.TestCase):
   new=raw_edit(amendment(),b'>30</ext:CashFlowTotal>',b'>80</ext:CashFlowTotal>');row=change(compare(recipe(),new),'CashFlowTotal','cash_flow_statement');self.assertEqual(row['status'],'CALCULATION_INCONSISTENT');self.assertEqual(row['current_calculations'][0]['calculation']['status'],'DEFINITELY_INCONSISTENT');self.assertFalse(row['reported_values_comparable'])
  def test_incomplete_calculation_stays_visible_without_zero_filling(self):
   old=raw_edit(recipe(),b'<ext:InvestingCash contextRef="FD" unitRef="USD" decimals="0">20</ext:InvestingCash>',b'');new=amendment();row=change(compare(old,new),'CashFlowTotal','cash_flow_statement');self.assertEqual(row['status'],'REPORTED_NUMERIC_VALUE_UNCHANGED');self.assertEqual(row['previous_calculations'][0]['calculation']['status'],'INCOMPLETE');self.assertIsNone(row['previous_calculations'][0]['calculation']['weighted_sum_interval'])
+ def test_strict_vintage_comparison_binds_original_calculation_fact_scope(self):
+  previous=hidden_calculation_recipe()
+  current=hidden_calculation_recipe(accession=B,form='10-K/A',filed='2024-02-10',
+     accepted_at=LATE,amends_accession=A)
+  w,inputs,roles=prepared(previous,current)
+  include_calculation_sources(roles)
+  def comparison():
+   return company_statement_vintage_comparison(w,'AAPL',[EARLY,LATE],inputs,roles,
+                                                require_matching_calculations=True)
+  matching=change(comparison(),'IncomeTotal')
+  self.assertTrue(matching['reported_values_comparable'])
+  self.assertEqual([matching[side][0]['calculation']['status'] for side in
+                   ('previous_calculations','current_calculations')],['CALCULATION_COMPATIBLE']*2)
+  from .financial_intelligence_product import admitted_filing_analysis
+  collection=w.visible_xbrl_collection('AAPL')
+  cached=SimpleNamespace(original_recipe=lambda accession,**kw:inputs[accession],
+                         collection=collection,status=lambda:{})
+  with patch.object(w,'visible_filing_ingestor',return_value=cached):
+   cached_view=admitted_filing_analysis(w,'AAPL',LATE,'10-K','comparison',roles[A],
+     expected_collection_sha256=collection.page()['collection_sha256'],previous_as_of=EARLY)
+  self.assertEqual(change(cached_view,'IncomeTotal'),matching)
+  del roles[B]['income_statement']['calculation_fact_scope']
+  different=change(comparison(),'IncomeTotal')
+  self.assertEqual(different['status'],'ROLE_BINDING_CHANGED')
+  self.assertFalse(different['reported_values_comparable'])
  def test_strict_vintage_profile_requires_reviewable_calculation_on_both_sides(self):
   omitted=b'<ext:InvestingCash contextRef="FD" unitRef="USD" decimals="0">20</ext:InvestingCash>'
   for entries in [(raw_edit(recipe(),omitted,b''),amendment()),(recipe(),raw_edit(amendment(),omitted,b''))]:

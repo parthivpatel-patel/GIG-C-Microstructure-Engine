@@ -85,6 +85,14 @@ const accountingAttacks:[string,string,(p:Packet)=>void][]=[
  ['reported','calculation weighted interval tamper',p=>{calc(p).calculation.terms[0].weighted_interval.upper.numerator='9000'}],
  ['reported','calculation term weight tamper',p=>{calc(p).calculation.terms[0].weight.numerator='-1'}],
  ['reported','calculation source IDs removed',p=>{calc(p).calculation.source_fact_ids=[]}],
+ ['calculation_outside_presentation','source-only contributors without explicit scope',p=>{
+  delete p.accounting.statements.income_statement.calculation_fact_scope;
+ }],
+ ['calculation_outside_presentation','replaced source-only contributor identity',p=>{
+  const calculation=p.accounting.statements.income_statement.periods[0].calculations[0].calculation;
+  const term=calculation.terms.find((t:Packet)=>t.concept.endsWith('}ExpenseReported'));
+  term.source_fact_ids=calculation.terms[0].source_fact_ids;
+ }],
  ['reported','calculation profile invented',p=>{calc(p).calculation.profile='APPROXIMATE_UNBOUNDED'}],
  ['reported','calculation source relation digest tamper',p=>{calc(p).relationship_provenance[0][0].source_sha256='0'.repeat(64)}],
  ['reported','source audit hash mismatch',p=>{p.accounting.accounting_report.source_audit.source_sha256='0'.repeat(64)}],
