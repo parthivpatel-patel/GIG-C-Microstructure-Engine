@@ -331,6 +331,13 @@ umask 077
   < "$DECODED" > "$PRIVATE/market-resumed.json"
 ```
 
+Use `--save-prefix` instead of `--save` to publish at the frame boundary
+without waiting for EOF. Keep its separate receipt and use the same resume
+command. A prefix receipt explicitly marks the full source unverified. On
+resume, the scanner checks the exact consumed prefix bytes before applying the
+suffix, then requires the pinned whole-source SHA-256 before releasing a
+final receipt.
+
 The save command reads through EOF and checks the source hash before publishing
 the requested frame's state. The source must supply a valid stock directory
 by that frame, and the checkpoint path must be unused. On restart the scanner

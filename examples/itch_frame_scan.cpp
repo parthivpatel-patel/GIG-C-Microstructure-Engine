@@ -1,4 +1,4 @@
-// Bounded BinaryFILE structural scan. No orders, symbols or individual events are exported.
+// Bounded BinaryFILE scan. Order-level checkpoint data stays in the private local file.
 #include "gig/itch/binary_file.hpp"
 #include "gig/itch/decoder.hpp"
 #include "gig/itch/sha256.hpp"
@@ -21,7 +21,8 @@ bool valid_pin(std::string_view pin) {
 }
 #if defined(__unix__) || defined(__APPLE__)
 bool save_checkpoint(const std::string& path, std::string_view source, std::uint64_t frames,
-                     const gig::itch::offline::SelectedBook& book, std::array<char,64>& pin) {
+                     const gig::itch::offline::SelectedBook& book, std::array<char,64>& pin,
+                     std::string_view prefix = {}) {
     auto staging = path + ".partial.XXXXXX";
     if (!::mkdtemp(staging.data())) return false;
     const auto temporary = staging + "/checkpoint";
@@ -32,8 +33,8 @@ bool save_checkpoint(const std::string& path, std::string_view source, std::uint
     }
     std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
     gig::itch::offline::SavedState state(file);
-    const bool written = state.literal("GIGITCH1") && state.literal(source) &&
-        state.integer(frames) && book.save(state);
+    const bool written = state.literal(prefix.empty()?"GIGITCH1":"GIGITCH2") && state.literal(source) &&
+        state.integer(frames) && (prefix.empty()||state.literal(prefix)) && book.save(state);
     file.close();
     const bool synced = written && file && ::fsync(fd)==0;
     const bool closed = ::close(fd)==0;
@@ -61,12 +62,14 @@ int main(int argc, char** argv) {
     if(argc<2||argc>6){
         std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE|--all-locates [FRAME_COUNT]] < private.itch\n"
                  <<"       gig_itch_frame_scan DECODED_SHA256 --all-locates --save PATH FRAME_COUNT < private.itch\n"
+                 <<"       gig_itch_frame_scan DECODED_SHA256 --all-locates --save-prefix PATH FRAME_COUNT < private.itch\n"
                  <<"       gig_itch_frame_scan DECODED_SHA256 --all-locates --resume PATH CHECKPOINT_SHA256 < private.itch\n";
         return 2;
     }
     const std::string_view expected=argv[1];
     if(!valid_pin(expected)) return 2;
-    const bool saving=argc==6 && std::string_view(argv[3])=="--save";
+    const bool prefix_only=argc==6 && std::string_view(argv[3])=="--save-prefix";
+    const bool saving=prefix_only || (argc==6 && std::string_view(argv[3])=="--save");
     const bool resuming=argc==6 && std::string_view(argv[3])=="--resume";
     if(argc>4 && ((!saving&&!resuming)||std::string_view(argv[2])!="--all-locates")) return 2;
 #if !defined(__unix__) && !defined(__APPLE__)
@@ -98,13 +101,21 @@ int main(int argc, char** argv) {
         return 1;
     };
     std::uint64_t restored_frames{};
+    std::array<char,64> retained_prefix{};
+    bool verify_prefix=false;
     if(resuming){
         const std::string_view pin=argv[5];
         if(!valid_pin(pin)) return 2;
         std::ifstream file(argv[4], std::ios::binary);
         offline::SavedState state(file);
         try {
-            if(!state.literal("GIGITCH1")||!state.literal(expected)||!state.integer(restored_frames)||
+            std::array<char,8> magic{};
+            if(!state.bytes(magic)) return reject();
+            const std::string_view version(magic.data(),magic.size());
+            verify_prefix=version=="GIGITCH2";
+            if((!verify_prefix&&version!="GIGITCH1")||!state.literal(expected)||!state.integer(restored_frames)||
+               (verify_prefix&&(!state.bytes(retained_prefix)||
+                   !valid_pin(std::string_view(retained_prefix.data(),retained_prefix.size()))))||
                !restored_frames||restored_frames>frame_limit||!book->restore(state,restored_frames)||
                file.peek()!=std::char_traits<char>::eof()||file.bad()) return reject();
         } catch(const std::bad_alloc&){return reject();}
@@ -114,7 +125,7 @@ int main(int argc, char** argv) {
     std::array<char,1024*1024> block{};
     std::array<std::uint64_t,256> counts{};
     std::uint64_t unknown_layouts=0,length_mismatches=0;
-    Sha256 identity;
+    Sha256 identity, prefix_identity;
     bool ended=false;
     for(;;){
         std::cin.read(block.data(),static_cast<std::streamsize>(block.size()));
@@ -123,9 +134,15 @@ int main(int argc, char** argv) {
         while(!bytes.empty()){
             const auto frame=framer.data->feed(bytes);
             if(frame.error||frame.consumed==0)return reject();
+            if(prefix_only || (verify_prefix&&framer.data->records()<=restored_frames))
+                if(!prefix_identity.update(bytes.first(frame.consumed))) return reject();
             bytes=bytes.subspan(frame.consumed);
             if(!frame.frame)continue;
             if(ended)return reject();
+            if(verify_prefix&&framer.data->records()==restored_frames){
+                if(hex_digest(prefix_identity.finish())!=retained_prefix) return reject();
+                verify_prefix=false;
+            }
             const auto payload=frame.frame->payload;
             if(book&&framer.data->records()>restored_frames&&(payload.front()==std::byte{'S'}||!boundary||framer.data->records()<=*boundary)){
                 try {if(!book->apply(*frame.frame))return reject();}
@@ -137,6 +154,19 @@ int main(int argc, char** argv) {
             if(!length)++unknown_layouts;
             else if(*length!=payload.size())++length_mismatches;
             ended=payload.size()==12&&payload.front()==std::byte{'S'}&&payload.back()==std::byte{'C'};
+#if defined(__unix__) || defined(__APPLE__)
+            if(prefix_only&&framer.data->records()==*boundary){
+                const auto prefix=hex_digest(prefix_identity.finish());
+                std::array<char,64> pin{};
+                if(!book->ready()||!save_checkpoint(argv[4],expected,*boundary,*book,pin,
+                    std::string_view(prefix.data(),prefix.size()))) return reject();
+                std::cout<<"{\"schema\":\"gig.itch.prefix_checkpoint.v1\",\"expected_decoded_sha256\":\""
+                         <<expected<<"\",\"prefix_sha256\":\""<<std::string_view(prefix.data(),prefix.size())
+                         <<"\",\"frame_count\":"<<*boundary<<",\"checkpoint_sha256\":\""
+                         <<std::string_view(pin.data(),pin.size())<<"\",\"whole_source_verified\":false}\n";
+                return std::cout?0:1;
+            }
+#endif
         }
         if(std::cin.bad())return reject();
         if(std::cin.eof())break;
@@ -146,7 +176,7 @@ int main(int argc, char** argv) {
     const bool terminator=framer.data->terminated();
     const auto finished=framer.data->finish(terminator?EndKind::source_eof:EndKind::bounded_prefix);
     const auto hash=hex_digest(identity.finish());
-    if(finished.error||finished.residual_bytes!=0||!ended||(book&&!book->ready())||
+    if(prefix_only||verify_prefix||finished.error||finished.residual_bytes!=0||!ended||(book&&!book->ready())||
        restored_frames>framer.data->records()||(boundary&&*boundary>framer.data->records())||
        !std::equal(hash.begin(),hash.end(),expected.begin()))return reject();
 

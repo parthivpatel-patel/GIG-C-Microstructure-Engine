@@ -156,6 +156,25 @@ class FrameScan(unittest.TestCase):
             self.assertEqual(self.scan(raw[:-2], hashlib.sha256(raw).hexdigest(), *save).stdout, b'')
             self.assertEqual(list(Path(folder).iterdir()), [])
 
+            source_pin = hashlib.sha256(raw).hexdigest()
+            prefix = OPEN + directory + other_directory + add + other_add
+            save_prefix = ('--all-locates', '--save-prefix', str(checkpoint), '5')
+            written = self.scan(prefix, source_pin, *save_prefix)
+            self.assertEqual(written.returncode, 0, written.stderr)
+            saved = json.loads(written.stdout)
+            self.assertFalse(saved['whole_source_verified'])
+            self.assertEqual(saved['prefix_sha256'], hashlib.sha256(prefix).hexdigest())
+            resume = ('--all-locates', '--resume', str(checkpoint), saved['checkpoint_sha256'])
+            resumed = self.scan(raw, source_pin, *resume)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            receipt = json.loads(resumed.stdout)
+            self.assertEqual(receipt.pop('restored_frame_count'), 5)
+            self.assertEqual(receipt, direct)
+            changed = bytearray(raw)
+            changed[len(OPEN) + 12] ^= 1
+            self.assertEqual(self.scan(changed, source_pin, *resume).stdout, b'')
+            self.assertEqual(self.scan(prefix, source_pin, *resume).stdout, b'')
+
 
 if __name__ == '__main__':
     DRIVER = sys.argv.pop(1)
