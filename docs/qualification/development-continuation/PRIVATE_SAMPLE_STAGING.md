@@ -310,11 +310,36 @@ Use `--all-locates` instead of `--stock-locate` to reconstruct all supplied
 locates in one pass. The shared limits are 8 million active orders and a 1 GiB
 tracked allocation budget. That digest adds the locate as the first field of
 each row. For independent order-level comparison, use `--compare-orders`
-with `--stock-locate` and, optionally, `--frame-count`. A separate Python
+with `--stock-locate` or `--all-locates` and, optionally, `--frame-count`. A separate Python
 parser hashes the input and reconstructs the same selected order identities,
 prices, quantities and FIFO ordinals. The private comparison receipt records
 agreement or disagreement. The extra full-file pass can take substantially
 longer than native replay.
+
+### Save and resume the whole-market book on Linux or macOS
+
+Use the verified **decoded** file and decoded SHA-256 from the private Nasdaq
+workflow. Keep the checkpoint and its receipt inside the same private local
+directory. The checkpoint contains order-level state.
+
+```bash
+umask 077
+"$SCAN" "$DECODED_SHA256" --all-locates --save "$PRIVATE/market.state" 5000000 \
+  < "$DECODED" > "$PRIVATE/market-saved.json"
+# Set CHECKPOINT_SHA256 to the checkpoint_sha256 value in market-saved.json.
+"$SCAN" "$DECODED_SHA256" --all-locates --resume "$PRIVATE/market.state" "$CHECKPOINT_SHA256" \
+  < "$DECODED" > "$PRIVATE/market-resumed.json"
+```
+
+The save command reads through EOF and checks the source hash before publishing
+the requested frame's state. The source must supply a valid stock directory
+by that frame, and the checkpoint path must be unused. On restart the scanner
+hashes and frames the whole file again while applying book mutations only after
+the restored frame. Compare the resumed `market_book` and `market_book_frame_count`
+with an uninterrupted whole-market scan. If interrupted before publication,
+repeat the save with the same destination. A process killed during publication
+can leave a private staging directory. A published file without a retained pin
+should be replaced by a new save at a new path.
 
 ## Configure the SEC contact and check existing Alpaca secrets
 

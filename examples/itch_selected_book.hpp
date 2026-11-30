@@ -3,6 +3,7 @@
 #include "gig/itch/decoder.hpp"
 #include "gig/itch/sha256.hpp"
 #include "gig/memory/tracked_resource.hpp"
+#include "itch_saved_state.hpp"
 #include <charconv>
 #include <map>
 #include <ostream>
@@ -89,6 +90,56 @@ public:
         return true;
     }
     bool ready() const noexcept{return started_&&!directories_.empty();}
+    bool save(SavedState& out) const {
+        auto directories = static_cast<std::uint32_t>(directories_.size());
+        auto orders = static_cast<std::uint32_t>(active_.size());
+        auto mutations = mutations_;
+        if (!out.integer(directories) || !out.integer(orders) || !out.integer(mutations)) return false;
+        for (const auto& [key, stock] : directories_) {
+            auto locate = key;
+            auto symbol = stock.bytes;
+            if (!out.integer(locate) || !out.bytes(symbol)) return false;
+        }
+        for (const auto& [key, resting] : active_) {
+            auto reference = key;
+            auto order = resting;
+            auto side = static_cast<std::uint8_t>(order.side);
+            if (!out.integer(reference) || !out.integer(order.locate) || !out.integer(side) ||
+                !out.integer(order.price) || !out.integer(order.shares) || !out.integer(order.priority)) return false;
+        }
+        return true;
+    }
+    bool restore(SavedState& in, std::uint64_t frames) {
+        std::uint32_t directories{}, orders{};
+        if (!in.integer(directories) || !in.integer(orders) || !in.integer(mutations_) ||
+            !directories || directories > max_directories || orders > order_cap_ ||
+            orders > mutations_ || directories >= frames || mutations_ >= frames - directories) return false;
+        std::uint16_t previous_locate{};
+        for (std::uint32_t i=0; i<directories; ++i) {
+            std::uint16_t locate{};
+            Text<8> stock;
+            if (!in.integer(locate) || !in.bytes(stock.bytes) || locate <= previous_locate ||
+                (locate_ && locate != locate_)) return false;
+            directories_.emplace_hint(directories_.end(), locate, stock);
+            previous_locate = locate;
+        }
+        std::uint64_t previous_ref{};
+        for (std::uint32_t i=0; i<orders; ++i) {
+            RestingOrder order{};
+            std::uint64_t reference{};
+            std::uint8_t side{};
+            if (!in.integer(reference) || !in.integer(order.locate) || !in.integer(side) ||
+                !in.integer(order.price) || !in.integer(order.shares) || !in.integer(order.priority) ||
+                reference <= previous_ref || !directories_.contains(order.locate) ||
+                (side != 'B' && side != 'S') || !order.price || !order.shares ||
+                !order.priority || order.priority >= frames) return false;
+            order.side = static_cast<Side>(side);
+            active_.emplace_hint(active_.end(), reference, order);
+            previous_ref = reference;
+        }
+        started_ = true;
+        return true;
+    }
     void report(std::ostream& out) const {
         Sha256 hash;
         for(const auto& [reference,order]:active_){

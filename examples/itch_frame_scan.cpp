@@ -7,19 +7,71 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <fstream>
+#include <string>
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <string_view>
+
+namespace {
+bool valid_pin(std::string_view pin) {
+    return pin.size()==64 && pin.find_first_not_of("0123456789abcdef")==std::string_view::npos;
+}
+#if defined(__unix__) || defined(__APPLE__)
+bool save_checkpoint(const std::string& path, std::string_view source, std::uint64_t frames,
+                     const gig::itch::offline::SelectedBook& book, std::array<char,64>& pin) {
+    auto staging = path + ".partial.XXXXXX";
+    if (!::mkdtemp(staging.data())) return false;
+    const auto temporary = staging + "/checkpoint";
+    const auto fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {
+        ::rmdir(staging.c_str());
+        return false;
+    }
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    gig::itch::offline::SavedState state(file);
+    const bool written = state.literal("GIGITCH1") && state.literal(source) &&
+        state.integer(frames) && book.save(state);
+    file.close();
+    const bool synced = written && file && ::fsync(fd)==0;
+    const bool closed = ::close(fd)==0;
+    const bool published = synced && closed && ::link(temporary.c_str(), path.c_str())==0;
+    ::unlink(temporary.c_str());
+    ::rmdir(staging.c_str());
+    if (!published) return false;
+    const auto separator = path.find_last_of('/');
+    const auto parent = separator==std::string::npos ? "." : path.substr(0, separator+1);
+    const auto directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (directory < 0) return false;
+    const bool durable = ::fsync(directory)==0;
+    const bool directory_closed = ::close(directory)==0;
+    if (!durable || !directory_closed) return false;
+    pin = state.digest();
+    return true;
+}
+#endif
+}
 
 int main(int argc, char** argv) {
     using namespace gig::itch;
     constexpr std::uint64_t byte_limit=12ULL*1024*1024*1024;
     constexpr std::uint64_t frame_limit=400'000'000;
-    if(argc<2||argc>4){
-        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE|--all-locates [FRAME_COUNT]] < private.itch\n";
+    if(argc<2||argc>6){
+        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE|--all-locates [FRAME_COUNT]] < private.itch\n"
+                 <<"       gig_itch_frame_scan DECODED_SHA256 --all-locates --save PATH FRAME_COUNT < private.itch\n"
+                 <<"       gig_itch_frame_scan DECODED_SHA256 --all-locates --resume PATH CHECKPOINT_SHA256 < private.itch\n";
         return 2;
     }
     const std::string_view expected=argv[1];
-    if(expected.size()!=64||expected.find_first_not_of("0123456789abcdef")!=std::string_view::npos)
-        return 2;
+    if(!valid_pin(expected)) return 2;
+    const bool saving=argc==6 && std::string_view(argv[3])=="--save";
+    const bool resuming=argc==6 && std::string_view(argv[3])=="--resume";
+    if(argc>4 && ((!saving&&!resuming)||std::string_view(argv[2])!="--all-locates")) return 2;
+#if !defined(__unix__) && !defined(__APPLE__)
+    if(saving) return 2;
+#endif
     std::optional<offline::SelectedBook> book;
     std::optional<std::uint64_t> boundary;
     if(argc>=3){
@@ -31,8 +83,8 @@ int main(int argc, char** argv) {
         }
         book.emplace(locate);
     }
-    if(argc==4){
-        const std::string_view value=argv[3];
+    if(argc==4||saving){
+        const std::string_view value=argv[saving?5:3];
         std::uint64_t frames{};
         const auto parsed=std::from_chars(value.data(),value.data()+value.size(),frames);
         if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!frames||frames>frame_limit)return 2;
@@ -45,6 +97,20 @@ int main(int argc, char** argv) {
         std::cerr<<"Private ITCH frame scan refused.\n";
         return 1;
     };
+    std::uint64_t restored_frames{};
+    if(resuming){
+        const std::string_view pin=argv[5];
+        if(!valid_pin(pin)) return 2;
+        std::ifstream file(argv[4], std::ios::binary);
+        offline::SavedState state(file);
+        try {
+            if(!state.literal("GIGITCH1")||!state.literal(expected)||!state.integer(restored_frames)||
+               !restored_frames||restored_frames>frame_limit||!book->restore(state,restored_frames)||
+               file.peek()!=std::char_traits<char>::eof()||file.bad()) return reject();
+        } catch(const std::bad_alloc&){return reject();}
+        const auto digest=state.digest();
+        if(!std::equal(digest.begin(),digest.end(),pin.begin())) return reject();
+    }
     std::array<char,1024*1024> block{};
     std::array<std::uint64_t,256> counts{};
     std::uint64_t unknown_layouts=0,length_mismatches=0;
@@ -61,7 +127,7 @@ int main(int argc, char** argv) {
             if(!frame.frame)continue;
             if(ended)return reject();
             const auto payload=frame.frame->payload;
-            if(book&&(payload.front()==std::byte{'S'}||!boundary||framer.data->records()<=*boundary)){
+            if(book&&framer.data->records()>restored_frames&&(payload.front()==std::byte{'S'}||!boundary||framer.data->records()<=*boundary)){
                 try {if(!book->apply(*frame.frame))return reject();}
                 catch(const std::bad_alloc&){return reject();}
             }
@@ -81,8 +147,13 @@ int main(int argc, char** argv) {
     const auto finished=framer.data->finish(terminator?EndKind::source_eof:EndKind::bounded_prefix);
     const auto hash=hex_digest(identity.finish());
     if(finished.error||finished.residual_bytes!=0||!ended||(book&&!book->ready())||
-       (boundary&&*boundary>framer.data->records())||
+       restored_frames>framer.data->records()||(boundary&&*boundary>framer.data->records())||
        !std::equal(hash.begin(),hash.end(),expected.begin()))return reject();
+
+    std::array<char,64> checkpoint_pin{};
+#if defined(__unix__) || defined(__APPLE__)
+    if(saving&&!save_checkpoint(argv[4],expected,*boundary,*book,checkpoint_pin)) return reject();
+#endif
 
     std::cout<<"{\"schema\":\"gig.itch.frame_scan.v1\",\"decoded_sha256\":\""<<expected
              <<"\",\"decoded_bytes\":"<<framer.data->position().value()
@@ -99,6 +170,8 @@ int main(int argc, char** argv) {
         std::cout<<'\"'<<i<<"\":"<<counts[i];
     }
     std::cout<<'}';
+    if(saving) std::cout<<",\"checkpoint_sha256\":\""<<std::string_view(checkpoint_pin.data(),checkpoint_pin.size())<<"\"";
+    if(resuming) std::cout<<",\"restored_frame_count\":"<<restored_frames;
     if(book){
         const auto name=std::string_view(argv[2])=="--all-locates"?"market_book":"selected_book";
         std::cout<<",\""<<name<<"_frame_count\":"<<boundary.value_or(framer.data->records())

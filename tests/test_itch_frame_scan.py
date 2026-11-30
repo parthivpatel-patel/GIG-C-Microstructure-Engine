@@ -5,6 +5,8 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+import os
+import tempfile
 import unittest
 
 DRIVER = None
@@ -105,6 +107,54 @@ class FrameScan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown live order'):
             replay(io.BytesIO(invalid), hashlib.sha256(invalid).hexdigest(), 0)
         self.assertEqual(self.scan(raw[:-len(CLOSE)]+second(execution)+CLOSE,None,'--all-locates').returncode,1)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX checkpoint publication required')
+    def test_whole_market_checkpoint_resume_and_refusal(self):
+        def frame(kind, locate, body):
+            wire = kind + locate.to_bytes(2, 'big') + bytes(8) + body
+            return len(wire).to_bytes(2, 'big') + wire
+
+        stock = b'TEST    '
+        directory = frame(b'R', 1, stock + b'QN' + (100).to_bytes(4, 'big') +
+                          b'NC  PNN1N' + bytes(4) + b'N')
+        order = (17).to_bytes(8, 'big')
+        add = frame(b'A', 1, order + b'B' + (20).to_bytes(4, 'big') +
+                    stock + (10000).to_bytes(4, 'big'))
+        replace = frame(b'U', 1, order + (18).to_bytes(8, 'big') +
+                        (15).to_bytes(4, 'big') + (10100).to_bytes(4, 'big'))
+        other_directory = frame(b'R', 2, b'TWO     ' + directory[21:])
+        other_add = frame(b'A', 2, (31).to_bytes(8, 'big') + b'S' + (9).to_bytes(4, 'big') +
+                          b'TWO     ' + (10200).to_bytes(4, 'big'))
+        raw = OPEN + directory + other_directory + add + other_add + replace + CLOSE + b'\0\0'
+        direct = json.loads(self.scan(raw, None, '--all-locates').stdout)
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / 'market.state'
+            save = ('--all-locates', '--save', str(checkpoint), '5')
+            written = self.scan(raw, None, *save)
+            self.assertEqual(written.returncode, 0, written.stderr)
+            saved = json.loads(written.stdout)
+            retained = checkpoint.read_bytes()
+            self.assertEqual(checkpoint.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(saved['checkpoint_sha256'], hashlib.sha256(retained).hexdigest())
+            self.assertEqual(self.scan(raw, None, *save).returncode, 1)
+            self.assertEqual(checkpoint.read_bytes(), retained)
+            resume = ('--all-locates', '--resume', str(checkpoint), saved['checkpoint_sha256'])
+            resumed = self.scan(raw, None, *resume)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            receipt = json.loads(resumed.stdout)
+            self.assertEqual(receipt.pop('restored_frame_count'), 5)
+            self.assertEqual(receipt, direct)
+            self.assertEqual(self.scan(raw[:-2], None, *resume).stdout, b'')
+            self.assertEqual(self.scan(raw[:-2], hashlib.sha256(raw).hexdigest(), *resume).stdout, b'')
+            checkpoint.write_bytes(retained[:-1] + bytes([retained[-1] ^ 1]))
+            self.assertEqual(self.scan(raw, None, *resume).stdout, b'')
+            checkpoint.write_bytes(retained + b'\0')
+            self.assertEqual(self.scan(raw, None, *resume).stdout, b'')
+            checkpoint.write_bytes(retained[:-1])
+            self.assertEqual(self.scan(raw, None, *resume).stdout, b'')
+            checkpoint.unlink()
+            self.assertEqual(self.scan(raw[:-2], hashlib.sha256(raw).hexdigest(), *save).stdout, b'')
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 if __name__ == '__main__':
