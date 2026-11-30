@@ -59,7 +59,7 @@ phase names above remain the principal source for the recovered scope.
 
 | Scope | Next A18 acceptance evidence |
 | --- | --- |
-| §§1–3, 7, 9 and phases 1–2 | Current source SHA, supported host/configuration, compiler, run results and frozen fixture identities linked to the native replay, invariants, numeric bounds and recovery rows. Retain unsupported native formats and real-data reconstruction as separate scope. |
+| §§1–3, 7, 9 and phases 1–2 | Current source SHA, supported host/configuration, compiler, run results and frozen fixture identities linked to the native replay, invariants, numeric bounds and recovery rows. The [current authored native receipt](H08_NATIVE_CHECKPOINT_EVIDENCE.json) records the streaming Release run, all eight frozen identities and whole-market checkpoint restart. Full-size observed replay and unsupported native formats remain open. |
 | §§4–6 and phases 3–6 | Bind each metric/model to its applicable definition and test vectors. Record exact math and authored behavior separately from observed calibration, model fitness and trading results. A19 has a separate prospective decision. |
 | §8 and phase 7 | For each performance claim retain exact workload, units, sample size, host, compiler, flags, build, warmup, repetition, threads and SHA. Attach current benchmark/correctness results only to the workloads actually measured. |
 | §§10–11 and phases 8–9 | Verify standalone versioned integration and built artifacts on supported hosts. Retain genuine current-candidate ARM64 receipts before marking native ARM64 accepted. No sibling repository changes are required. |
