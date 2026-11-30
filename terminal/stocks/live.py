@@ -577,6 +577,11 @@ class LiveIEX:
                             self._require_current_transport(keys,reference)
                             if self.pending and self.clock()-self.pending['started']>15:raise TimeoutError('subscription_ack_timeout')
                             accepted=self.process(raw,socket_owner=ws)
+                            # A successful in-place handover advances the subscription
+                            # generation while the authenticated socket remains open.
+                            if self.generation != generation:
+                                generation = self.generation
+                                subscribed_at = None
                             if accepted and subscribed_at is not None and self.clock()-subscribed_at>=self.stable_seconds:self.failures=0
                             if self.pending and self.pending['step']=='SUBSCRIBE_READY':
                                 message={'action':'subscribe',**{c:list(self.pending['symbols']) for c in self.pending['channels']}}

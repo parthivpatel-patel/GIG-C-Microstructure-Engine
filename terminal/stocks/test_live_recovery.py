@@ -50,6 +50,75 @@ class LiveRecovery(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(current['generation'],previous['generation']+1)
   self.assertEqual(current['identity_sha256'],previous['identity_sha256'])
   self.assertEqual(c.process(packet(quote())),[])
+ async def test_successive_in_place_handovers_use_the_acknowledged_generation(self):
+  import msgpack
+  from .test_final import packet, quote
+
+  c = client()
+  incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+  connections = []
+
+  class HandoverSocket:
+   async def __aenter__(self):
+    connections.append(self)
+    return self
+
+   async def __aexit__(self, *_):
+    pass
+
+   async def recv(self):
+    return await incoming.get()
+
+   async def send(self, raw):
+    await outgoing.put(msgpack.unpackb(raw))
+
+  async def sent():
+   getter = asyncio.create_task(outgoing.get())
+   try:
+    done, _ = await asyncio.wait({getter, c.task}, timeout=1,
+                                 return_when=asyncio.FIRST_COMPLETED)
+    self.assertIn(getter, done, f'expected socket control message: {c.reason}')
+    return getter.result()
+   finally:
+    if not getter.done():
+     getter.cancel()
+     await asyncio.gather(getter, return_exceptions=True)
+
+  async def observed(symbol, expected_generation):
+   for _ in range(1000):
+    if c.latest.get(symbol + ':quote'):
+     break
+    if c.task.done():
+     self.fail(f'worker stopped before observing {symbol}: {c.reason}')
+    await asyncio.sleep(.001)
+   self.assertIn(symbol + ':quote', c.latest, f'quote not published: {c.reason}')
+   self.assertEqual(c.latest[symbol + ':quote']['generation'], expected_generation)
+   self.assertEqual(c.symbols, (symbol,))
+   self.assertEqual(c.state, 'SUBSCRIBED')
+
+  c.connector = lambda *args, **kwargs: HandoverSocket()
+  await c.start(['AAPL'])
+  try:
+   incoming.put_nowait(packet({'T': 'success', 'msg': 'connected'}))
+   self.assertEqual((await sent())['action'], 'auth')
+   incoming.put_nowait(packet({'T': 'success', 'msg': 'authenticated'}))
+   self.assertEqual(await sent(), {'action': 'subscribe', 'quotes': ['AAPL'], 'trades': ['AAPL']})
+   generation = c.generation
+   incoming.put_nowait(packet({'T': 'subscription', 'quotes': ['AAPL'], 'trades': ['AAPL']}, quote()))
+   await observed('AAPL', generation)
+
+   for step, (previous, replacement) in enumerate((('AAPL', 'NVDA'), ('NVDA', 'MSFT')), 1):
+    await c.start([replacement])
+    self.assertEqual(await sent(), {'action': 'unsubscribe', 'quotes': [previous], 'trades': [previous]})
+    incoming.put_nowait(packet({'T': 'subscription', 'quotes': [], 'trades': []}))
+    self.assertEqual(await sent(), {'action': 'subscribe', 'quotes': [replacement], 'trades': [replacement]})
+    incoming.put_nowait(packet({'T': 'subscription', 'quotes': [replacement], 'trades': [replacement]},
+                               dict(quote(), S=replacement)))
+    await observed(replacement, generation + step)
+   self.assertEqual(len(connections), 1)
+   self.assertEqual([row['generation'] for row in c.history], list(range(generation, generation + 3)))
+  finally:
+   await c.close()
  async def test_finished_worker_with_stale_subscription_can_be_explicitly_restarted(self):
   c=client();ready(c)
   async def done():pass
