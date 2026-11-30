@@ -42,6 +42,9 @@ def _fraction_restriction(content):
  # restriction semantics before they can be validated against Inline output.
  def children(node):
   return [child for child in node.children if child.name != tag(XS, 'annotation')]
+ def occurs_once(node):
+  return all(re.fullmatch(r'\+?0{0,8}1',node.attrs.get(key,'1').strip(' \t\r\n'))
+             for key in ('minOccurs','maxOccurs'))
  if set(content.attrs)-{'id','mixed'} or content.attrs.get('mixed','false') not in ('false','0') or content.text().strip():
   return None
  restrictions = children(content)
@@ -54,13 +57,13 @@ def _fraction_restriction(content):
  if [part.name for part in parts]!=[tag(XS,'sequence'),tag(XS,'attributeGroup')]:
   return None
  sequence, group = parts
- if set(sequence.attrs)-{'id'} or sequence.text().strip():
+ if set(sequence.attrs)-{'id','minOccurs','maxOccurs'} or not occurs_once(sequence) or sequence.text().strip():
   return None
  items = children(sequence)
  if len(items)!=2:
   return None
  for item,name in zip(items,('numerator','denominator')):
-  if (item.name!=tag(XS,'element') or set(item.attrs)-{'id','ref'} or 'ref' not in item.attrs or
+  if (item.name!=tag(XS,'element') or set(item.attrs)-{'id','ref','minOccurs','maxOccurs'} or not occurs_once(item) or 'ref' not in item.attrs or
       qname(item.attrs['ref'],item)!=tag(X,name) or item.text().strip() or children(item)):
    return None
  if (set(group.attrs)-{'id','ref'} or 'ref' not in group.attrs or
@@ -69,7 +72,7 @@ def _fraction_restriction(content):
  return {'base':qname(restriction.attrs['base'],restriction),'facets':[],'unsupported':[],
          'derivation':FRACTION_RESTRICTION}
 
-def fraction_type_path(name, definitions):
+def fraction_type_path(name, definitions, imports, concept, source_documents):
  path = []
  seen = set()
  while name != FRACTION_TYPE:
@@ -81,11 +84,15 @@ def fraction_type_path(name, definitions):
   if (not declaration or declaration.get('derivation')!=FRACTION_RESTRICTION or
       declaration['facets'] or declaration['unsupported']):
    raise XBRLError('dts_binding_fraction_declaration_unsupported')
+  namespace = name[1:].split('}',1)[0]
+  if name.rpartition('}')[0]!=concept.rpartition('}')[0]:
+   destinations = set(entry['source_documents'])
+   if any(not destinations.intersection(imports.get((source,namespace),()))
+          for source in source_documents):
+    raise XBRLError('dts_binding_fraction_import_unresolved')
   path.append({'type':name,'source_documents':entry['source_documents']})
-  base = declaration['base']
-  if base != FRACTION_TYPE and base.rpartition('}')[0]!=name.rpartition('}')[0]:
-   raise XBRLError('dts_binding_fraction_declaration_unsupported')
-  name = base
+  concept,source_documents = name,entry['source_documents']
+  name = declaration['base']
  return path
 
 def declaration(node):

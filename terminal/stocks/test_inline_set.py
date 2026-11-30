@@ -166,6 +166,35 @@ class InlineSet(unittest.TestCase):
   self.assertTrue(all(x['source_documents']==[BASE+'authored.xsd'] for x in derived['restriction_path']))
   audited=audit_inline_dts_sources(parsed,graph,docs,taxonomy,concepts=concepts)
   self.assertEqual(audited['fraction_scope']['sha256'],digest([row]))
+  def explicit_occurrences(raw):
+   return raw.replace(b'<s:sequence>',b'<s:sequence maxOccurs="+01">').replace(
+    b'ref="x:numerator"',b'ref="x:numerator" minOccurs="1" maxOccurs="1"')
+  explicit=explicit_occurrences(schema)
+  explicit_graph,_=graph_for(explicit)
+  self.assertEqual(bind_declarations(parsed,explicit_graph)['dts_corroboration']
+                   ['inline_fraction_declarations'][0]['restriction_path'],derived['restriction_path'])
+
+  foreign_ns='urn:authored:fractions'
+  foreign=(f'<s:schema xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:x="http://www.xbrl.org/2003/instance" '
+           f'targetNamespace="{foreign_ns}">').encode()+restricted('Inner','x:fractionItemType')+b'</s:schema>'
+  imported=explicit.replace(b'<s:schema ',f'<s:schema xmlns:r="{foreign_ns}" '.encode()).replace(
+   b'base="g:Inner"',b'base="r:Inner"').replace(
+    explicit_occurrences(restricted('Inner','x:fractionItemType')),b'')
+  imported=imported.replace(b'<s:element ',f'<s:import namespace="{foreign_ns}" schemaLocation="other.xsd"/><s:element '.encode(),1)
+  taxa=[{'uri':BASE+name,'raw':source,'sha256':hashlib.sha256(source).hexdigest()}
+        for name,source in (('authored.xsd',imported),('other.xsd',foreign))]
+  imported_graph=discover_inline_set(parsed,taxa)
+  imported_receipt=bind_declarations(parsed,imported_graph)['dts_corroboration']['inline_fraction_declarations'][0]
+  self.assertEqual(imported_receipt['restriction_path'][-1],
+                   {'type':'{'+foreign_ns+'}Inner','source_documents':[BASE+'other.xsd']})
+  audit_inline_dts_sources(parsed,imported_graph,docs,taxa,concepts=concepts)
+  from copy import deepcopy
+  missing_edge=deepcopy(imported_graph)
+  missing_edge['discovery_edges']=[row for row in missing_edge['discovery_edges'] if row['kind']!='import']
+  missing_edge.pop('canonical_sha256')
+  missing_edge['canonical_sha256']=digest(missing_edge)
+  with self.assertRaisesRegex(XBRLError,'fraction_import_unresolved'):
+   bind_declarations(parsed,missing_edge)
   from .xbrl_types import BOUNDS_PROFILE,_resolve
   bad_numeric=schema.replace(b'base="x:fractionItemType"',b'base="s:decimal"')
   numeric_graph,_=graph_for(bad_numeric)

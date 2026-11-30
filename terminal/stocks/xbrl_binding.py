@@ -58,6 +58,10 @@ def bind_declarations(parsed,dts):
       'status':'RETAINED_EXACT_SOURCE_FRACTIONS','count':len(scoped),
       'sha256':digest(scoped),'oim_error':'xbrlxe:unsupportedFraction'} or not scoped:
    raise XBRLError('dts_binding_fraction_scope')
+  imports={}
+  for edge in dts['discovery_edges']:
+   if edge['kind']=='import':
+    imports.setdefault((edge['from'],edge['namespace']),set()).add(edge['to'])
   for row in scoped:
    entry=dts['concepts'].get(row['name'])
    if entry is None:raise XBRLError('dts_binding_fraction_declaration_missing')
@@ -67,7 +71,8 @@ def bind_declarations(parsed,dts):
        declaration['period_type']!=parsed['contexts'][row['context_ref']]['period']['kind'] or
        row['nil'] and not declaration['nillable']):
     raise XBRLError('dts_binding_fraction_declaration_unsupported')
-   path=fraction_type_path(declaration['type'],dts.get('type_declarations',{}))
+   path=fraction_type_path(declaration['type'],dts.get('type_declarations',{}),imports,
+                           row['name'],entry['source_documents'])
    receipt={'source_fact_id':row['source_fact_id'],'concept':row['name'],
             'declared_type':declaration['type'],'source_documents':entry['source_documents']}
    if path:receipt['restriction_path']=path
