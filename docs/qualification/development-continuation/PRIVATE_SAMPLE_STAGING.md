@@ -265,3 +265,67 @@ two local file receipts. Leave enable flags unset while scope is unresolved.
 | Nasdaq Trader listings | `GIG_DIRECTORY_USE_APPROVED` and `GIG_DIRECTORY_PERMISSION_REFERENCE` cover the two official directory responses. Directory identity carries no trading or feed entitlement. [Directory definitions](https://www.nasdaqtrader.com/Trader.aspx?id=SymbolDirDefs) |
 | Alpaca IEX | The owner confirmed `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` in Codespaces Secrets. The server checks `GIG_ALPACA_ENABLED`, `GIG_ALPACA_PROTOCOL_REVIEWED`, `GIG_ALPACA_PRIVATE_DISPLAY_APPROVED`, `GIG_ALPACA_CLOUD_PROCESSING_APPROVED`, `GIG_ALPACA_NO_COST_CONFIRMED` and `GIG_ALPACA_PERMISSION_REFERENCE`. Streaming also checks `GIG_ALPACA_LIVE_ENABLED`. [Setup](../../product/ALPACA_RESEARCH_DATA_SETUP.md) |
 | Kraken and Coinbase | Kraken uses `GIG_LIVE_` and Coinbase `GIG_COINBASE_` for `ENABLED`, `PROTOCOL_REVIEWED`, `PRIVATE_DISPLAY_APPROVED`, `CLOUD_PROCESSING_APPROVED` and `PERMISSION_REFERENCE`. Kraken recording also requires separate retention approval and an explicit recording enable. [Provider operation](../../LIVE_PROVIDER_OPERATIONS.md) · [Coinbase market-data terms](https://www.coinbase.com/legal/market_data) |
+
+## Run the consolidated validator after staging
+
+From the GIG checkout on the approved local machine, replace
+`local-permission-record` with the identifier for your private provider-use
+record. Use the current GIG Python environment for Nasdaq. The output paths
+must be new. Append `--reference /absolute/path/to/itch-replay` to the Nasdaq
+command to include the pinned independent count comparison.
+
+```bash
+private="$HOME/gig-private-samples"
+cmake --preset debug
+cmake --build --preset debug --target gig_itch_frame_scan gig_lobster_validate
+python3 scripts/local_market_validation.py nasdaq \
+  --private-directory "$private" --result-directory "$private/nasdaq-run-1" \
+  --driver build/debug/gig_itch_frame_scan \
+  --permission-reference local-permission-record --confirm-local-processing
+python3 scripts/local_market_validation.py lobster \
+  --private-directory "$private" --result-directory "$private/lobster-run-1" \
+  --driver build/debug/gig_lobster_validate \
+  --permission-reference local-permission-record --confirm-local-processing
+```
+
+The Nasdaq workflow retains the decoded file for comparison. The LOBSTER
+workflow builds the local-only manifest and validates the exact archive and
+member hashes before running the native driver. It leaves cloud processing
+and derivative reporting disabled.
+
+## Configure the SEC contact and check existing Alpaca secrets
+
+Open this repository's approved Codespace on GitHub. Use its own terminal,
+where GitHub injects the existing repository-authorized Codespaces Secrets.
+Stop and reopen the Codespace if its secret assignment changed. Check presence
+without printing either value:
+
+```bash
+if [ -n "${ALPACA_API_KEY_ID:-}" ] && [ -n "${ALPACA_API_SECRET_KEY:-}" ]; then
+  echo 'Alpaca key pair present'
+else
+  echo 'Alpaca key pair unavailable in this terminal'
+fi
+```
+
+If unavailable, confirm repository access for the existing entries under
+GitHub **Settings → Codespaces → Secrets**. Keep their values in that store.
+Provider flags remain governed by the individual gates in the table above.
+
+From the checkout in the approved runtime, enter your real project or
+organization name and monitored contact email when prompted:
+
+```bash
+read -r -p 'SEC identifying user agent (project-name contact-email): ' GIG_SEC_USER_AGENT
+export GIG_SEC_USER_AGENT
+export GIG_SEC_POLICY_REVIEWED=1
+export GIG_SEC_ENABLED=1
+python3 - <<'PY'
+import os
+from terminal.stocks.sec_config import readiness
+print('SEC configuration ready' if readiness(os.environ)['ready'] else 'Check SEC name, email and flags')
+PY
+```
+
+The command checks configuration locally. Repeat the environment settings when
+opening a new terminal. The contact is separate from Alpaca credentials.
