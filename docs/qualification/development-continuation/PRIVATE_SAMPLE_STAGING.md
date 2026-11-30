@@ -329,3 +329,17 @@ PY
 
 The command checks configuration locally. Repeat the environment settings when
 opening a new terminal. The contact is separate from Alpaca credentials.
+
+After both SEC and Nasdaq Trader directory gates are configured in the approved
+runtime, run their read-only reconciliation without starting a server:
+
+```bash
+umask 077
+install -d -m 700 "$HOME/gig-private-listing"
+python3 scripts/reconcile_listing_sources.py --confirm-private-observation \
+  --receipt "$HOME/gig-private-listing/listing-reconciliation-1.json"
+```
+
+This command contacts the official sources. It requires a new receipt filename
+and records each source identity and the exact-ticker overlap. Overlap alone
+establishes neither security equivalence nor feed entitlement.
