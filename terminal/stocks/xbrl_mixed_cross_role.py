@@ -163,7 +163,7 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
  def primary_closure(assignment):
   nonlocal primary_states
   root=assignment['from'];root_role=assignment['role']
-  reached={};edges={};incoming={};predecessors={};states=set()
+  reached={};edges={};predecessors={};states=set()
   pending=deque([(root,root_role)])
   while pending:
    concept,role=pending.popleft()
@@ -176,28 +176,33 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
    if len(states)>2048 or primary_states>MAX_PRIMARY_STATES:
     raise XBRLError('drs_mixed_cross_total_primary_state_budget')
    outgoing=by.get((role,'domain-member',concept),[])
-   edges.setdefault(concept,set())
+   edges[state]=set()
    for relation in outgoing:
     if relation.get('usable')is False:raise XBRLError('drs_unusable_primary_inheritance_unsupported')
     child=relation['to'];child_state=(child,next_role(relation))
-    edges[concept].add(child)
-    incoming.setdefault(child,set()).add(concept)
+    edges[state].add(child_state)
     predecessors.setdefault(child_state,set()).add(state)
     pending.append(child_state)
-  # Preserve the conservative concept-level cycle check. An apparent
-  # return to a primary concept cannot be hidden by a role change.
-  degree={concept:len(incoming.get(concept,())) for concept in reached}
-  depth={concept:0 for concept in reached}
-  queue=deque(concept for concept,count in degree.items()if not count)
+  # Summarize only consecutive paths. A cycle in a graph projected onto
+  # concept names can splice outgoing relationships from unrelated roles.
+  remaining={state:len(children) for state,children in edges.items()}
+  bits={concept:1<<i for i,concept in enumerate(reached)}
+  descendants=dict((state,0) for state in states)
+  height=dict((state,0) for state in states)
+  queue=deque(state for state,count in remaining.items() if not count)
   seen=0
   while queue:
-   concept=queue.popleft();seen+=1
-   if depth[concept]>=32:raise XBRLError('drs_mixed_cross_primary_depth')
-   for child in edges[concept]:
-    degree[child]-=1
-    depth[child]=max(depth[child],depth[concept]+1)
-    if not degree[child]:queue.append(child)
-  if seen!=len(reached):raise XBRLError('drs_mixed_cross_primary_cycle')
+   state=queue.popleft();seen+=1
+   bit=bits[state[0]]
+   if descendants[state]&bit:raise XBRLError('drs_mixed_cross_primary_cycle')
+   if height[state]>=32:raise XBRLError('drs_mixed_cross_primary_depth')
+   descendants[state]|=bit
+   for parent in predecessors.get(state,()):
+    descendants[parent]|=descendants[state]
+    height[parent]=max(height[parent],height[state]+1)
+    remaining[parent]-=1
+    if not remaining[parent]:queue.append(parent)
+  if seen!=len(states):raise XBRLError('drs_mixed_cross_primary_cycle')
   return reached,predecessors
 
  closures={}
