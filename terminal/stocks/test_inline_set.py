@@ -166,6 +166,37 @@ class InlineSet(unittest.TestCase):
   self.assertTrue(all(x['source_documents']==[BASE+'authored.xsd'] for x in derived['restriction_path']))
   audited=audit_inline_dts_sources(parsed,graph,docs,taxonomy,concepts=concepts)
   self.assertEqual(audited['fraction_scope']['sha256'],digest([row]))
+  essential=b'<s:attributeGroup ref="x:essentialNumericItemAttrs"/>'
+  item=b'<s:attributeGroup ref="x:itemAttrs"/>'
+  fact=b'<s:attributeGroup ref="x:factAttrs"/>'
+  unit=b'<s:attribute name="unitRef" type="s:IDREF" use="required"/>'
+  context=b'<s:attribute name="contextRef" type="s:IDREF" use="required"/>'
+  for attributes in (item+unit, unit+fact+context):
+   with self.subTest(attributes=attributes):
+    expansion=schema.replace(essential,attributes)
+    expanded_graph,expanded_docs=graph_for(expansion)
+    self.assertEqual(bind_declarations(parsed,expanded_graph)['dts_corroboration']
+                     ['inline_fraction_declarations'][0]['restriction_path'],derived['restriction_path'])
+    audit_inline_dts_sources(parsed,expanded_graph,docs,expanded_docs,concepts=concepts)
+
+  qualified_schema=schema.replace(b'<s:schema ',b'<s:schema attributeFormDefault="qualified" ')
+  explicit_unit=unit.replace(b'use="required"',b'use="required" form="unqualified"')
+  expanded_graph,_=graph_for(qualified_schema.replace(essential,item+explicit_unit))
+  self.assertEqual(bind_declarations(parsed,expanded_graph)['dts_corroboration']
+                   ['inline_fraction_declarations'][0]['restriction_path'],derived['restriction_path'])
+  for rejected in (
+   qualified_schema.replace(essential,item+unit),
+   schema.replace(essential,item+unit.replace(b'type="s:IDREF"',b'type="s:string"')),
+   schema.replace(essential,item+unit.replace(b'use="required"',b'use="optional"')),
+   schema.replace(essential,fact+unit),
+   schema.replace(essential,item+unit+unit),
+   schema.replace(essential,fact+unit+context+b'<s:anyAttribute namespace="##other" processContents="lax"/>'),
+  ):
+   with self.subTest(rejected=rejected):
+    rejected_graph,_=graph_for(rejected)
+    with self.assertRaisesRegex(XBRLError,'fraction_declaration_unsupported'):
+     bind_declarations(parsed,rejected_graph)
+
   def explicit_occurrences(raw):
    return raw.replace(b'<s:sequence>',b'<s:sequence maxOccurs="+01">').replace(
     b'ref="x:numerator"',b'ref="x:numerator" minOccurs="1" maxOccurs="1"')
