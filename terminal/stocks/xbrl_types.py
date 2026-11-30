@@ -36,7 +36,44 @@ def _built_in_numeric(name):
 FRACTION_RESTRICTION = 'FRACTION_COMPLEX_CONTENT_RESTRICTION'
 FRACTION_TYPE = tag(X, 'fractionItemType')
 
-def _fraction_restriction(content):
+def _fraction_attributes(nodes, attribute_form_default):
+ # XBRL 2.1 Appendix A expands essentialNumericItemAttrs through
+ # itemAttrs and factAttrs. Keep the core group reference so its
+ # namespace-relative wildcard retains its original meaning.
+ if not 1<=len(nodes)<=3 or attribute_form_default not in ('unqualified','qualified'):
+  return False
+ groups=[]
+ attributes=set()
+ for node in nodes:
+  if (node.text().strip() or len(node.children)>1 or
+      any(child.name!=tag(XS,'annotation') for child in node.children)):
+   return False
+  attrs=node.attrs
+  if node.name==tag(XS,'attributeGroup'):
+   if set(attrs)-{'id','ref'} or 'ref' not in attrs:
+    return False
+   groups.append(qname(attrs['ref'],node))
+  elif node.name==tag(XS,'attribute'):
+   name=attrs.get('name')
+   if (set(attrs)-{'id','name','type','use','form'} or 'type' not in attrs or
+       name not in ('contextRef','unitRef') or name in attributes or
+       attrs.get('use')!='required' or attrs.get('form',attribute_form_default)!='unqualified' or
+       qname(attrs['type'],node)!=tag(XS,'IDREF')):
+    return False
+   attributes.add(name)
+  else:
+   return False
+ if len(groups)!=1:
+  return False
+ expected={
+  tag(X,'essentialNumericItemAttrs'):set(),
+  tag(X,'itemAttrs'):{'unitRef'},
+  tag(X,'factAttrs'):{'contextRef','unitRef'},
+ }
+ return attributes==expected.get(groups[0])
+
+
+def _fraction_restriction(content, attribute_form_default):
  # XBRL 2.1 Appendix schemas fixes the base's sequence and attribute group.
  # Admit their exact restatement. Other particles or attributes need their own
  # restriction semantics before they can be validated against Inline output.
@@ -54,9 +91,9 @@ def _fraction_restriction(content):
  if set(restriction.attrs)-{'id','base'} or 'base' not in restriction.attrs or restriction.text().strip():
   return None
  parts = children(restriction)
- if [part.name for part in parts]!=[tag(XS,'sequence'),tag(XS,'attributeGroup')]:
+ if not parts or parts[0].name!=tag(XS,'sequence'):
   return None
- sequence, group = parts
+ sequence,*attributes=parts
  if set(sequence.attrs)-{'id','minOccurs','maxOccurs'} or not occurs_once(sequence) or sequence.text().strip():
   return None
  items = children(sequence)
@@ -66,8 +103,7 @@ def _fraction_restriction(content):
   if (item.name!=tag(XS,'element') or set(item.attrs)-{'id','ref','minOccurs','maxOccurs'} or not occurs_once(item) or 'ref' not in item.attrs or
       qname(item.attrs['ref'],item)!=tag(X,name) or item.text().strip() or children(item)):
    return None
- if (set(group.attrs)-{'id','ref'} or 'ref' not in group.attrs or
-     qname(group.attrs['ref'],group)!=tag(X,'essentialNumericItemAttrs') or group.text().strip() or children(group)):
+ if not _fraction_attributes(attributes,attribute_form_default):
   return None
  return {'base':qname(restriction.attrs['base'],restriction),'facets':[],'unsupported':[],
          'derivation':FRACTION_RESTRICTION}
@@ -95,7 +131,7 @@ def fraction_type_path(name, definitions, imports, concept, source_documents):
   name = declaration['base']
  return path
 
-def declaration(node):
+def declaration(node, *, attribute_form_default='unqualified'):
  """Retain a named restriction or an explicit reason it cannot be validated."""
  result={'base':None,'facets':[],'unsupported':[]}
  if node.text().strip()or set(node.attrs)-{'name','id'}:
@@ -103,7 +139,7 @@ def declaration(node):
  body=[n for n in node.children if n.name!=tag(XS,'annotation')]
  if node.name==tag(XS,'complexType'):
   if len(body)==1 and body[0].name==tag(XS,'complexContent'):
-   restricted=_fraction_restriction(body[0])
+   restricted=_fraction_restriction(body[0],attribute_form_default)
    if restricted is not None:return restricted
   if len(body)!=1 or body[0].name!=tag(XS,'simpleContent')or body[0].text().strip()or set(body[0].attrs)-{'id'}:result['unsupported']=['COMPLEX_CONTENT_UNSUPPORTED'];return result
   content=[n for n in body[0].children if n.name!=tag(XS,'annotation')]
