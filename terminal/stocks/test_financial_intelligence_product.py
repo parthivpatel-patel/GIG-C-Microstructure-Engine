@@ -69,7 +69,7 @@ class FinancialIntelligenceProducts(unittest.TestCase):
    elif change=='uri':doc['uri']=doc['uri'].replace('primary.htm','other.htm')
    elif change=='source':doc['manifest']['accession']='0000000123-24-000099'
    else:doc['raw']+=b' ';doc['manifest']['source_sha256']=hashlib.sha256(doc['raw']).hexdigest()
-   with self.subTest(change=change),patch(MODULE+'parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
+   with self.subTest(change=change),patch('terminal.stocks.xbrl_dts_source_audit.parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
     with self.assertRaises(XBRLError):audit(w,o)
     parser.assert_not_called()
  def test_inline_permissions_profile_and_duplicate_documents_reject_before_xml(self):
@@ -79,7 +79,7 @@ class FinancialIntelligenceProducts(unittest.TestCase):
    elif change=='future_profile':e['embedded_profile']='future'
    elif change=='wrong_profile':e['transformation_profile']=None
    else:e['documents'].append(copy.deepcopy(e['documents'][0]))
-   with self.subTest(change=change),patch(MODULE+'parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
+   with self.subTest(change=change),patch('terminal.stocks.xbrl_dts_source_audit.parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
     with self.assertRaises(XBRLError):audit(w,o)
     parser.assert_not_called()
  def test_inline_taxonomy_body_identity_membership_and_duplicates_reject_before_xml(self):
@@ -90,7 +90,7 @@ class FinancialIntelligenceProducts(unittest.TestCase):
    elif change=='uri':tax[0]['uri']=tax[0]['uri'].replace('authored.xsd','other.xsd')
    elif change=='duplicate':tax.append(copy.deepcopy(tax[0]))
    else:tax.clear()
-   with self.subTest(change=change),patch(MODULE+'parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
+   with self.subTest(change=change),patch('terminal.stocks.xbrl_dts_source_audit.parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
     with self.assertRaises(XBRLError):audit(w,o)
     parser.assert_not_called()
  def test_inline_acquisition_order_hash_and_coordinator_lock_reject_before_xml(self):
@@ -100,7 +100,7 @@ class FinancialIntelligenceProducts(unittest.TestCase):
    elif change=='hash':e['expected_acquisition_manifest_sha256']='0'*64
    elif change=='missing':e['acquisition_manifest']=None
    else:w.filing_ingestors['AAPL']=SimpleNamespace(plans={next(iter(o)):{'inline_manifest_sha256':'0'*64}},collection=w.xbrl_collections['AAPL'],status=lambda:{})
-   with self.subTest(change=change),patch(MODULE+'parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
+   with self.subTest(change=change),patch('terminal.stocks.xbrl_dts_source_audit.parse_document_set',side_effect=AssertionError('NO_XML'))as parser:
     with self.assertRaises(XBRLError):audit(w,o)
     parser.assert_not_called()
  def test_inline_no_intent_preserves_nonsemantic_source_order_and_output_budget(self):

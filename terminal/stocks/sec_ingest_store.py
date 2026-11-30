@@ -19,8 +19,12 @@ class FilingCheckpointStore:
 
  @contextmanager
  def _directory(self):
-  from gig_microstructure.itch_capsule_store import _parent
-  descriptor,_=_parent(self.root/'checkpoint',private_directory=True)
+  from gig_microstructure.itch_capsule_store import ItchCapsulePersistenceError,_parent
+  try:descriptor,_=_parent(self.root/'checkpoint',private_directory=True)
+  except ItchCapsulePersistenceError:
+   if any(path.is_symlink() for path in (self.root,*self.root.parents)):
+    raise IngestError('sec_ingest_store_directory_symlink')from None
+   raise IngestError('sec_ingest_store_private_directory_required')from None
   try:
    info=os.fstat(descriptor)
    pinned=getattr(self,'directory_identity',(info.st_dev,info.st_ino))
