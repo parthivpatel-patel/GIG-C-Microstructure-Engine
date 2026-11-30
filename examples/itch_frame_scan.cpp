@@ -10,7 +10,9 @@
 #include <fstream>
 #include <string>
 #if defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include <string_view>
@@ -20,6 +22,40 @@ bool valid_pin(std::string_view pin) {
     return pin.size()==64 && pin.find_first_not_of("0123456789abcdef")==std::string_view::npos;
 }
 #if defined(__unix__) || defined(__APPLE__)
+class CheckpointInput : public std::streambuf {
+    int fd_{-1};
+    std::array<char,64*1024> buffer_{};
+    bool failed_{};
+protected:
+    int_type underflow() override {
+        if (gptr()!=egptr()) return traits_type::to_int_type(*gptr());
+        ssize_t count{};
+        do {
+            count=::read(fd_,buffer_.data(),buffer_.size());
+        } while (count<0 && errno==EINTR);
+        if (count<0) failed_=true;
+        if (count<=0) return traits_type::eof();
+        setg(buffer_.data(),buffer_.data(),buffer_.data()+count);
+        return traits_type::to_int_type(*gptr());
+    }
+public:
+    explicit CheckpointInput(const char* path) {
+        const auto fd=::open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        if (fd<0) return;
+        struct stat info{};
+        // Header, directory rows and active order rows at the supported market caps.
+        constexpr std::uint64_t byte_limit=160+65535ULL*10+8'000'000ULL*27;
+        if (::fstat(fd,&info)==0 && S_ISREG(info.st_mode) && info.st_size>0 &&
+            static_cast<std::uint64_t>(info.st_size)<=byte_limit) {
+            fd_=fd;
+        } else {
+            ::close(fd);
+        }
+    }
+    ~CheckpointInput() override { if(fd_>=0) ::close(fd_); }
+    bool ready() const noexcept { return fd_>=0 && !failed_; }
+};
+
 bool save_checkpoint(const std::string& path, std::string_view source, std::uint64_t frames,
                      const gig::itch::offline::SelectedBook& book, std::array<char,64>& pin,
                      std::string_view prefix = {}) {
@@ -106,7 +142,13 @@ int main(int argc, char** argv) {
     if(resuming){
         const std::string_view pin=argv[5];
         if(!valid_pin(pin)) return 2;
+#if defined(__unix__) || defined(__APPLE__)
+        CheckpointInput input(argv[4]);
+        if(!input.ready()) return reject();
+        std::istream file(&input);
+#else
         std::ifstream file(argv[4], std::ios::binary);
+#endif
         offline::SavedState state(file);
         try {
             std::array<char,8> magic{};
@@ -119,6 +161,9 @@ int main(int argc, char** argv) {
                !restored_frames||restored_frames>frame_limit||!book->restore(state,restored_frames)||
                file.peek()!=std::char_traits<char>::eof()||file.bad()) return reject();
         } catch(const std::bad_alloc&){return reject();}
+#if defined(__unix__) || defined(__APPLE__)
+        if(!input.ready()) return reject();
+#endif
         const auto digest=state.digest();
         if(!std::equal(digest.begin(),digest.end(),pin.begin())) return reject();
     }

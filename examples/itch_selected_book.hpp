@@ -146,14 +146,24 @@ public:
             // Canonical unsigned decimals: reference, wire side, price(4), shares, ordinal.
             std::array<char,96> line{};
             auto* cursor=line.data();
+            const auto end=line.data()+line.size();
             const auto field=[&](auto value){
-                cursor=std::to_chars(cursor,line.data()+line.size(),value).ptr;
+                if(cursor>=end-1) return false;
+                const auto result=std::to_chars(cursor,end-1,value);
+                if(result.ec!=std::errc{}) return false;
+                cursor=result.ptr;
                 *cursor++=',';
+                return true;
             };
-            if(!locate_)field(order.locate);
-            field(reference);
+            if((!locate_&&!field(order.locate))||!field(reference)||end-cursor<3){
+                out.setstate(std::ios::badbit);
+                return;
+            }
             *cursor++=static_cast<char>(order.side);*cursor++=',';
-            field(order.price);field(order.shares);field(order.priority);
+            if(!field(order.price)||!field(order.shares)||!field(order.priority)){
+                out.setstate(std::ios::badbit);
+                return;
+            }
             cursor[-1]='\n';
             hash.update(std::as_bytes(std::span{line.data(),static_cast<std::size_t>(cursor-line.data())}));
         }

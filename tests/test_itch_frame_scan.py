@@ -174,6 +174,14 @@ class FrameScan(unittest.TestCase):
             changed[len(OPEN) + 12] ^= 1
             self.assertEqual(self.scan(changed, source_pin, *resume).stdout, b'')
             self.assertEqual(self.scan(prefix, source_pin, *resume).stdout, b'')
+            target = checkpoint.with_name('moved.state')
+            checkpoint.rename(target)
+            checkpoint.symlink_to(target)
+            self.assertEqual(self.scan(raw, source_pin, *resume).stdout, b'')
+            checkpoint.unlink()
+            os.mkfifo(checkpoint)
+            self.assertEqual(self.scan(raw, source_pin, *resume).stdout, b'')
+
 
 
 if __name__ == '__main__':
