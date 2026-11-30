@@ -89,3 +89,66 @@ s=FilingCheckpointStore(sys.argv[1],enabled=True,retention_approved=True);c,w,_=
     name=f'part-{i}.xhtml';raw=html('');data[PREFIX+name]=raw;m['documents'].append({'name':name,'sha256':hashlib.sha256(raw).hexdigest()});idx['directory']['item'].append({'name':name,'size':len(raw),'type':'file'})
    data[PREFIX+'index.json']=canonical(idx);c,w,_=client(data);await c.ingest(ACC,inline_manifest=m,transformation_profile=TRANSFORMATION_PROFILE)
    self.assertEqual(len(c.plans[ACC]['inline_keys']),count);self.assertEqual(len(w.calls),count+3);self.assertEqual(c.collection._filings[ACC]['facts'][0]['value'],'1234.50');self.assertEqual(json.loads(c.checkpoint())['schema'],'gig.sec.filing_ingestion.checkpoint.v4')
+
+
+def named_target_fixture():
+ data,manifest=fixture();raw=data[PREFIX+'primary.htm']
+ raw=raw.replace(b'</ix:references>',
+   b'</ix:references><ix:references target="Disclosures"><l:schemaRef xl:type="simple" xl:href="authored.xsd"/></ix:references>')
+ raw=raw.replace(b'</body>',
+   b'<ix:nonFraction target="Disclosures" name="g:Revenues" contextRef="D" unitRef="USD" decimals="2">29</ix:nonFraction></body>')
+ data[PREFIX+'primary.htm']=raw
+ manifest['documents'][0]['sha256']=hashlib.sha256(raw).hexdigest()
+ index=json.loads(data[PREFIX+'index.json']);index['directory']['item'][0]['size']=len(raw)
+ data[PREFIX+'index.json']=canonical(index)
+ return data,manifest
+
+
+class AcquiredTargetSelection(unittest.IsolatedAsyncioTestCase):
+ async def test_manifest_binding_named_target_and_preexisting_default_are_distinct(self):
+  data,manifest=named_target_fixture()
+  for choice,expected in [('Disclosures','29'),('','1234.50')]:
+   c,wire,_=client(data)
+   await c.ingest(ACC,inline_manifest=manifest,target_name=choice)
+   plan=c.collection._filings[ACC];before=c.checkpoint();calls=len(wire.calls)
+   self.assertEqual([f['value']for f in plan['facts']if f['value']is not None],[expected])
+   self.assertEqual(plan['document_set']['target']['name'],choice)
+   self.assertEqual(c.original_recipe(ACC,inline_required=True)['target_name'],choice)
+   self.assertEqual(json.loads(before)['schema'],'gig.sec.filing_ingestion.checkpoint.v7')
+   await c.ingest(ACC,inline_manifest=manifest,target_name=choice)
+   self.assertEqual(c.checkpoint(),before);self.assertEqual(len(wire.calls),calls)
+   with self.assertRaisesRegex(IngestError,'target_immutable'):
+    await c.ingest(ACC,inline_manifest=manifest,target_name='' if choice else 'Disclosures',fresh=True)
+   self.assertEqual(c.checkpoint(),before);self.assertEqual(len(wire.calls),calls)
+
+ async def test_target_validation_is_pre_transport_and_wrong_projection_does_not_publish(self):
+  data,manifest=named_target_fixture()
+  for target in (True,[],{},'x:Disclosures','1Invalid','Disclosures '):
+   c,wire,_=client(data)
+   with self.subTest(target=target),self.assertRaisesRegex(IngestError,'target_name'):
+    await c.ingest(ACC,inline_manifest=manifest,target_name=target)
+   self.assertEqual(wire.calls,[])
+  c,wire,_=client(data)
+  with self.assertRaisesRegex(IngestError,'target_manifest_required'):
+   await c.ingest(ACC,target_name='Disclosures')
+  self.assertEqual(wire.calls,[])
+  with self.assertRaisesRegex(ValueError,'selected_target_missing'):
+   await c.ingest(ACC,inline_manifest=manifest,target_name='Missing')
+  self.assertFalse(c.plans);self.assertEqual(c.collection.page()['total'],0)
+
+ async def test_checkpoint_target_reparsed_without_transport_and_rejects_coherent_selector_changes(self):
+  data,manifest=named_target_fixture();c,_,_=client(data)
+  await c.ingest(ACC,inline_manifest=manifest,target_name='Disclosures')
+  image=c.checkpoint();restored,wire,_=client();restored.enabled=False
+  restored.restore(image,hashlib.sha256(image).hexdigest())
+  self.assertEqual(restored.state,'PAUSED_RESTORED');self.assertEqual(restored.checkpoint(),image)
+  self.assertEqual(restored.collection._filings,c.collection._filings)
+  for change,diagnostic in (('downgrade','checkpoint_version'),('change_target','checkpoint_collection'),('invalid_target','checkpoint_target')):
+   update=json.loads(image)
+   if change=='downgrade':update['schema']='gig.sec.filing_ingestion.checkpoint.v6'
+   elif change=='change_target':update['plans'][ACC]['target_name']=''
+   else:update['plans'][ACC]['target_name']=None
+   raw=canonical(update)
+   with self.subTest(change=change),self.assertRaisesRegex(IngestError,diagnostic):
+    restored.restore(raw,hashlib.sha256(raw).hexdigest())
+   self.assertEqual(restored.checkpoint(),image);self.assertEqual(wire.calls,[])

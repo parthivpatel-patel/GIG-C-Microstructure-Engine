@@ -3,6 +3,7 @@ import {readSecFilingReadiness,requestV2} from './api';
 import {readOfflineJson} from './offlineJson';
 
 const accessionPattern=/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/;
+const targetPattern=/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const hashPattern=/^[a-f0-9]{64}$/;
 type Candidate={accession:string;filed:string;form:string;accepted_at:string|null;shard?:string};
 type Schedule={rows:Candidate[];truncated:boolean};
@@ -39,6 +40,7 @@ export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:st
  const [ready,setReady]=useState(false),[start,setStart]=useState(''),[end,setEnd]=useState('');
  const [schedule,setSchedule]=useState<Schedule|null>(null),[accession,setAccession]=useState('');
  const [amends,setAmends]=useState(''),[manifest,setManifest]=useState<File|null>(null);
+ const [selectTarget,setSelectTarget]=useState(false),[targetName,setTargetName]=useState('');
  const [imports,setImports]=useState<File|null>(null);
  const [transform,setTransform]=useState(''),[numericBounds,setNumericBounds]=useState(false),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[receipt,setReceipt]=useState('');
@@ -87,6 +89,7 @@ export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:st
    }else{
     if(!accessionPattern.test(accession)||amends&&!accessionPattern.test(amends))throw Error('Exact accession is required');
     if(manifest&&(!manifest.size||manifest.size>16384))throw Error('Invalid manifest size');
+    if(selectTarget&&targetName!==''&&!targetPattern.test(targetName))throw Error('Invalid inline target name');
     if(imports&&(!imports.size||imports.size>4096))throw Error('Invalid namespace map size');
     const inline_manifest=manifest?await readOfflineJson(manifest,signal):undefined;
     const namespace_locations=imports?await readOfflineJson(imports,signal):undefined;
@@ -99,7 +102,7 @@ export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:st
     const shard=schedule?.rows.find(row=>row.accession===accession)?.shard;
     const result=await requestV2<{schema:string;status:string;issuer_cik:string;accession:string;installed:boolean;collection_sha256:string}>(
      '/sec-filings/acquire',{action,symbol,accession,...(shard?{metadata_shard:shard}:{}),...(amends?{amends_accession:amends}:{}),
-     ...(manifest?{inline_manifest,...(transform?{transformation_profile:transform}:{})}:{}),
+     ...(manifest?{inline_manifest,...(transform?{transformation_profile:transform}:{}),...(selectTarget?{target_name:targetName}:{})}:{}),
       ...(numericBounds?{numeric_profile:'NUMERIC_BOUND_RESTRICTIONS_V6'}:{}),
       ...(imports?{namespace_locations}:{})},signal);
     if(signal.aborted)return;
@@ -130,13 +133,19 @@ export function FilingAcquisition({symbol,cik,onInstalled}:{symbol:string;cik:st
    <label>Exact accession<input required disabled={busy} value={accession} maxLength={20} onChange={e=>setAccession(e.target.value)}/></label>
    <label>Earlier accession for an amendment (optional)<input disabled={busy} value={amends} maxLength={20} onChange={e=>setAmends(e.target.value)}/></label>
    <label>Original inline document manifest (optional)<input type="file" accept="application/json,.json" disabled={busy}
-    onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform('')}}/></label>
+    onChange={e=>{setManifest(e.target.files?.[0]??null);setTransform('');setSelectTarget(false);setTargetName('')}}/></label>
    {manifest&&<label>Inline transformation profile<select disabled={busy} value={transform} onChange={event=>setTransform(event.target.value)}>
       <option value="">Legacy inline transformations</option>
       <option value="REGISTRY_2015_NUMERIC_V2">Registry 3 numeric subset</option>
       <option value="REGISTRY_2015_2022_SCALAR_V3">Registry 3–5 decimal, fixed-value and date subset</option>
       <option value="REGISTRY_2015_2022_SCALAR_V4">Registry 3–5 scalar subset with Registry 4/5 short-year dates</option>
      </select>
+   </label>}
+   {manifest&&<label><input type="checkbox" checked={selectTarget} disabled={busy}
+    onChange={e=>setSelectTarget(e.target.checked)}/>Select one Inline XBRL target</label>}
+   {manifest&&selectTarget&&<label>Inline target name (blank selects the default target)
+    <input disabled={busy} value={targetName} maxLength={128} pattern="[A-Za-z_][A-Za-z0-9_.\-]{0,127}"
+     onChange={e=>setTargetName(e.target.value)}/>
    </label>}
    <label>Namespace to approved schema URL map (optional)<input type="file" accept="application/json,.json" disabled={busy}
     onChange={e=>setImports(e.target.files?.[0]??null)}/></label>

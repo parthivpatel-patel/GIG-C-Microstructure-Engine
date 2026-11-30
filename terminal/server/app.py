@@ -801,7 +801,7 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             optional=set()
         elif action=='ingest':
             required={'action','symbol','accession'}
-            optional={'document','amends_accession','metadata_shard','inline_manifest','transformation_profile','numeric_profile','namespace_locations'}
+            optional={'document','amends_accession','metadata_shard','inline_manifest','transformation_profile','numeric_profile','namespace_locations','target_name'}
         else:
             return error('SEC_FILING_QUERY','expected explicit discovery or filing acquisition',422)
         if not required<=value.keys()<=required|optional:
