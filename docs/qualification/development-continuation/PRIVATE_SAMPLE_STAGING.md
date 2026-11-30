@@ -271,8 +271,10 @@ two local file receipts. Leave enable flags unset while scope is unresolved.
 From the GIG checkout on the approved local machine, replace
 `local-permission-record` with the identifier for your private provider-use
 record. Use the current GIG Python environment for Nasdaq. The output paths
-must be new. Append `--reference /absolute/path/to/itch-replay` to the Nasdaq
-command to include the pinned independent count comparison.
+must be new. To include the independent count comparison, append
+`--reference /absolute/path/to/itch-replay --reference-sha256 SHA256` to the
+Nasdaq command. Replace `SHA256` with the checksum from `sha256sum` after
+building and verifying the pinned reference revision above.
 
 ```bash
 private="$HOME/gig-private-samples"

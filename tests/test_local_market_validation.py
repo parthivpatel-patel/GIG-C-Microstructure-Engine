@@ -1,4 +1,5 @@
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +16,36 @@ SCRIPT = ROOT / 'scripts/local_market_validation.py'
 
 
 class LocalMarketValidation(unittest.TestCase):
+    def test_nasdaq_hands_only_the_verified_decoded_bytes_to_the_scanner(self):
+        from scripts import local_market_validation as local
+        driver = os.environ.get('GIG_ITCH_TEST_DRIVER')
+        if not driver:
+            self.skipTest('native scanner required')
+        raw = b'\0\x0cS' + b'\0'*10 + b'C'
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            archive = folder / local.NASDAQ
+            archive.write_bytes(gzip.compress(raw))
+            archive.chmod(0o600)
+            sidecar = archive.with_name(archive.name+'.sha256')
+            sidecar.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
+            sidecar.chmod(0o600)
+            args = SimpleNamespace(permission_reference='fixture', driver=Path(driver), reference=None)
+            for correct in (True,False):
+                output = folder / str(correct)
+                output.mkdir()
+                def fingerprint_stub(name,*argv):
+                    self.assertEqual(name,'fingerprint_nasdaq_itch_sample.py')
+                    Path(argv[-1]).write_text(json.dumps({'decoded_bytes':len(raw),
+                        'decoded_sha256':hashlib.sha256(raw).hexdigest() if correct else '0'*64}))
+                with patch.object(local,'script',side_effect=fingerprint_stub):
+                    if correct:
+                        local.nasdaq(args,folder,output)
+                        self.assertEqual(json.loads((output/'gig-frames.json').read_text())['record_count'],1)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'decoded byte identity'):
+                            local.nasdaq(args,folder,output)
+                        self.assertFalse((output/'gig-frames.json').exists())
     def test_requires_local_confirmation_before_opening_inputs(self):
         command = [sys.executable, str(SCRIPT), 'lobster', '--private-directory', '/missing',
                    '--result-directory', '/missing/result', '--permission-reference',

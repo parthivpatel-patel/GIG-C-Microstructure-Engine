@@ -123,9 +123,16 @@ def nasdaq(args, folder, output):
     with decoded.open('rb') as source, scan.open('xb') as report:
         subprocess.run([str(args.driver.absolute()), expected], stdin=source, stdout=report, check=True)
     if args.reference is not None:
+        executable = args.reference.absolute()
+        with executable.open('rb') as stream:
+            fingerprint = hashlib.sha256()
+            while chunk := stream.read(BLOCK):
+                fingerprint.update(chunk)
+        if fingerprint.hexdigest() != args.reference_sha256:
+            raise ValueError('independent executable pin mismatch')
         counts = output / 'independent-counts.txt'
         with counts.open('xb') as report:
-            subprocess.run([str(args.reference.absolute()), str(decoded)], stdout=report, check=True)
+            subprocess.run([str(executable), str(decoded)], stdout=report, check=True)
         with (output / 'count-comparison.json').open('xb') as report:
             script('compare_itch_frame_counts.py', scan, counts, '--decoded-sha256', expected, stdout=report)
 
@@ -141,6 +148,7 @@ def main():
                         help='GIG gig_itch_frame_scan or gig_lobster_validate executable.')
     parser.add_argument('--reference', type=Path,
                         help='Optional pinned independent itch-replay executable for Nasdaq.')
+    parser.add_argument('--reference-sha256', help='SHA-256 of the reviewed independent executable.')
     parser.add_argument('--confirm-local-processing', action='store_true',
                         help='Affirm authorized local storage and processing for this run.')
     args = parser.parse_args()
@@ -150,6 +158,9 @@ def main():
         parser.exit(2, 'Approved local processing is required.\n')
     if args.dataset == 'lobster' and args.reference is not None:
         parser.error('--reference applies to Nasdaq only')
+    if ((args.reference is None) != (args.reference_sha256 is None) or
+            args.reference_sha256 is not None and not re.fullmatch('[a-f0-9]{64}', args.reference_sha256)):
+        parser.error('--reference and its exact SHA-256 pin are required together')
     os.umask(0o077)
     try:
         folder = private(args.private_directory, directory=True)
