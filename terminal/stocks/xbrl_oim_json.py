@@ -274,7 +274,9 @@ def _xml_footnotes(root, facts, ids):
                         or len(notes) >= 64):
                     raise XBRLError('oim_xml_footnote_resource_outside_profile')
                 language = attrs.get(XML_LANG, link.attrs.get(XML_LANG, root.attrs.get(XML_LANG, '')))
-                if language and not LANGUAGE.fullmatch(language):
+                if not language:
+                    raise XBRLError('oime:missingLanguageForNoteFact')
+                if not LANGUAGE.fullmatch(language):
                     raise XBRLError('oim_text_language_outside_profile')
                 key = attrs.get('id')
                 if key is None:
@@ -330,9 +332,7 @@ def _append_footnotes(report, lineage, footprint):
         key = note['id']
         if key in facts:
             raise XBRLError('oim_inline_footnote_id_collision')
-        dimensions = {'concept': 'xbrl:note', 'noteId': key}
-        if note['language']:
-            dimensions['language'] = note['language'].lower()
+        dimensions = {'concept': 'xbrl:note', 'noteId': key, 'language': note['language'].lower()}
         facts[key] = {'value': escape(note['text'], quote=False).replace('\r', '&#13;'),
                       'dimensions': dimensions}
     for relationship in footprint['relationships']:
