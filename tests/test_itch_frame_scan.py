@@ -189,6 +189,24 @@ class FrameScan(unittest.TestCase):
             checkpoint.unlink()
             os.mkfifo(checkpoint)
             self.assertEqual(self.scan(raw, source_pin, *resume).stdout, b'')
+            checkpoint.unlink()
+            # A structural frame crosses the scanner's 1 MiB read boundary.
+            filler = (b'\xff\xff' + b'?' * 65535) * 17
+            large_prefix = prefix + filler
+            large_raw = large_prefix + replace + CLOSE
+            large_pin = hashlib.sha256(large_raw).hexdigest()
+            written = self.scan(large_prefix, large_pin, *save_prefix[:-1], '22')
+            self.assertEqual(written.returncode, 0, written.stderr)
+            saved = json.loads(written.stdout)
+            self.assertEqual(saved['prefix_sha256'], hashlib.sha256(large_prefix).hexdigest())
+            resumed = self.scan(large_raw, large_pin, *resume[:-1], saved['checkpoint_sha256'])
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            direct_large = self.scan(large_raw, large_pin, '--all-locates')
+            self.assertEqual(direct_large.returncode, 0, direct_large.stderr)
+            receipt = json.loads(resumed.stdout)
+            self.assertEqual(receipt.pop('restored_frame_count'), 22)
+            self.assertEqual(receipt, json.loads(direct_large.stdout))
+
 
 
 
