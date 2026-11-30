@@ -3,7 +3,7 @@ import copy,hashlib,unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 from .test_xbrl_accounting_statements import recipe,prepared,A,B,EARLY,LATE,ACCOUNTING,hidden_calculation_recipe,include_calculation_sources
-from .test_xbrl_statement_set import KINDS,EXT
+from .test_xbrl_statement_set import KINDS,EXT,ROLES
 from .test_xbrl_dts import document
 from .xbrl_accounting_relationships import REQUIRES
 from .xbrl_instance import canonical,digest,XBRLError
@@ -20,6 +20,15 @@ def raw_edit(e,old,new):
 def source_doc(e,index,raw):
  old=e['documents'][index];e['documents'][index]={**old,'raw':raw,'sha256':hashlib.sha256(raw).hexdigest()}
  return e
+
+def distinct_presentation_roles():
+ earlier_role = 'https://authored.invalid/earlier-presentation/income'
+ earlier = recipe()
+ original = earlier['documents'][1]['raw']
+ source_doc(earlier, 1, original.replace(ROLES['income_statement'].encode(), earlier_role.encode()))
+ workspace, originals, bindings = prepared(earlier, amendment())
+ bindings[A]['income_statement']['presentation_role'] = earlier_role
+ return workspace, originals, bindings
 
 def compare(*entries,cutoffs=None,inputs=None,bindings=None,**kw):
  w,i,b=prepared(*(entries or(recipe(),amendment())))
@@ -124,6 +133,28 @@ class StatementVintageComparison(unittest.TestCase):
   different=change(comparison(),'IncomeTotal')
   self.assertEqual(different['status'],'ROLE_BINDING_CHANGED')
   self.assertFalse(different['reported_values_comparable'])
+ def test_cached_vintages_support_distinct_original_presentation_roles(self):
+  from .financial_intelligence_product import admitted_filing_analysis
+  workspace, originals, bindings = distinct_presentation_roles()
+  collection = workspace.visible_xbrl_collection('AAPL')
+  cached = SimpleNamespace(original_recipe=lambda accession, **kw: originals[accession],
+                           collection=collection, status=lambda: {})
+  with patch.object(workspace, 'visible_filing_ingestor', return_value=cached):
+   def analyze(previous_options, cutoff=LATE):
+    return admitted_filing_analysis(workspace, 'AAPL', cutoff, '10-K', 'comparison', bindings[B],
+      expected_collection_sha256=collection.page()['collection_sha256'],
+      previous_as_of=EARLY, **previous_options)
+
+   result = analyze({'previous_role_binding': bindings[A]})
+   self.assertEqual(change(result)['status'], 'ROLE_BINDING_CHANGED')
+   self.assertFalse(change(result)['reported_values_comparable'])
+   for entry, accession in zip(result['entries'], (A, B)):
+    self.assertEqual(entry['accounting']['source_filing']['accession'], accession)
+    statement = entry['accounting']['statements']['income_statement']
+    self.assertEqual(statement['presentation_role'], bindings[accession]['income_statement']['presentation_role'])
+   with self.assertRaisesRegex(XBRLError, 'same_filing_role_conflict'):
+    analyze({'previous_role_binding': bindings[A]}, '2024-02-05T00:00:00Z')
+
  def test_strict_vintage_profile_requires_reviewable_calculation_on_both_sides(self):
   omitted=b'<ext:InvestingCash contextRef="FD" unitRef="USD" decimals="0">20</ext:InvestingCash>'
   for entries in [(raw_edit(recipe(),omitted,b''),amendment()),(recipe(),raw_edit(amendment(),omitted,b''))]:

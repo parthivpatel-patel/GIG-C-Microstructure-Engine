@@ -39,26 +39,33 @@ def company_inline_audit(workspace,symbol,as_of,originals,*,form='10-K',expected
  return _finish(result)
 
 
-def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=None,*,expected_collection_sha256,previous_as_of=None,calculation_role=None,calculation_profile=None):
+def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=None,*,expected_collection_sha256,previous_as_of=None,previous_role_binding=None,calculation_role=None,calculation_profile=None):
  """Analyze the same authorized bytes that produced the installed collection."""
  from .sec import acceptance_ns
  collection=workspace.visible_xbrl_collection(symbol)
  coordinator=workspace.visible_filing_ingestor(symbol)
  if collection is None or coordinator is None:
   raise XBRLError('financial_intelligence_admitted_source_required')
+ if previous_role_binding is not None and (action!='comparison' or type(previous_role_binding)is not dict):
+  raise XBRLError('statement_comparison_previous_roles')
  cutoffs=[as_of]
  if action=='comparison':
   if acceptance_ns(previous_as_of)>=acceptance_ns(as_of):
    raise XBRLError('statement_comparison_cutoff_order')
   cutoffs.insert(0,previous_as_of)
- recipes={}
- for cutoff in cutoffs:
+ recipes={};roles={}
+ for index,cutoff in enumerate(cutoffs):
   selected=company_contract(workspace,symbol,cutoff,form=form,profile='accuracy-extension-v2')['statement_view']
   source=selected['source_filing']
   if selected['collection_sha256']!=expected_collection_sha256:
    raise XBRLError('financial_intelligence_stale_collection')
   if source is not None and selected['status']!='AMBIGUOUS':
    accession=source['accession']
+   if action in ('accounting','comparison'):
+    binding=previous_role_binding if index==0 and previous_role_binding is not None else role_binding
+    if accession in roles and roles[accession]!=binding:
+     raise XBRLError('statement_comparison_same_filing_role_conflict')
+    roles[accession]=binding
    if accession not in recipes:
     candidate=coordinator.original_recipe(accession,inline_required=action=='inline')
     if candidate is not None:recipes[accession]=candidate
@@ -93,7 +100,7 @@ def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=Non
  if action=='inline':
   return company_inline_audit(workspace,symbol,as_of,recipes,form=form,
                              expected_collection_sha256=expected_collection_sha256)
- roles={accession:role_binding for accession in recipes}
+ roles={accession:roles[accession] for accession in recipes}
  if action=='accounting':
   return company_source_accounting(workspace,symbol,as_of,recipes,roles,form=form,
                                    expected_collection_sha256=expected_collection_sha256)

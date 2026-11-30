@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 def forbidden(*args,**kwargs):raise AssertionError('NO_APPLICATION_OR_NETWORK')
 socket.socket.bind=forbidden;socket.socket.connect=forbidden;socket.socket.connect_ex=forbidden
-from terminal.stocks.test_xbrl_statement_comparison import compare,recipe,amendment,raw_edit,source_doc,requires,EARLY,LATE,BEFORE
+from terminal.stocks.test_xbrl_statement_comparison import compare,recipe,amendment,raw_edit,source_doc,requires,distinct_presentation_roles,EARLY,LATE,BEFORE
 from terminal.stocks.test_xbrl_accounting_statements import prepared,A,B
 from terminal.stocks.xbrl_statement_comparison import company_statement_vintage_comparison
 from terminal.stocks.test_xbrl_statement_set import EXT
@@ -30,6 +30,8 @@ def fixtures():
  for e,maximum in [(old,'100'),(new,'200')]:
   d=e['documents'][2];declaration='<s:complexType name="ExpenseType"><s:simpleContent><s:restriction base="x:monetaryItemType"><s:maxInclusive value="'+maximum+'"/></s:restriction></s:simpleContent></s:complexType>';raw=d['raw'].replace(b'<s:schema ',('<s:schema xmlns:vintage="'+EXT+'" ').encode(),1).replace(b'id="ExpenseReported" name="ExpenseReported" type="x:monetaryItemType"',b'id="ExpenseReported" name="ExpenseReported" type="vintage:ExpenseType"').replace(b'</s:schema>',(declaration+'</s:schema>').encode());source_doc(e,2,raw)
  result.append(['type_path',compare(old,new)])
+ w,i,b=distinct_presentation_roles()
+ result.append(['distinct_presentation_roles',company_statement_vintage_comparison(w,'AAPL',[EARLY,LATE],i,b)])
  result.append(['eight_cutoffs',compare(recipe(),cutoffs=['2024-02-01T12:00:00.00000000'+str(n)+'Z'for n in range(1,9)])])
  w,i,b=prepared(recipe(),amendment());result.append(['missing_latest_originals',company_statement_vintage_comparison(w,'AAPL',[BEFORE,EARLY,LATE],{A:i[A]},b)])
  return result
