@@ -299,7 +299,7 @@ class LiveIEX:
                     else:
                         if generation>=2**53-2:raise ProtocolError('generation_exhausted')
                         symbols,channels=pending['symbols'],pending['channels'];generation+=1
-                        latest={};pending=None
+                        latest={};seen=[];pending=None
                     phase='SUBSCRIBED'
                 else:
                     if phase!='SUBSCRIBE_SENT':raise ProtocolError('subscription_mismatch')
@@ -552,6 +552,9 @@ class LiveIEX:
                     if self.pending:self.symbols,self.channels=self.pending['symbols'],self.pending['channels'];self.pending=None
                     if self.generation>=2**53-2:raise ProtocolError('generation_exhausted')
                     self.generation+=1;generation=self.generation
+                    # A row repeated by the source in a new generation must
+                    # still establish that generation's observed state.
+                    self.seen=[];self.trade_history={};self.trade_seen={}
                     self.phase='CONNECTED_PENDING';self.latest={};self.state='CONNECTING';self.last_data=None
                     self.persist_control()
                     self._require_current_transport(keys,reference)

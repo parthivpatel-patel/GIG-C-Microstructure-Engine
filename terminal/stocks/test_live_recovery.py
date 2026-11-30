@@ -24,6 +24,32 @@ class LiveRecovery(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(fences,[('BACKOFF','DISCONNECTED',None,'407'),('BACKOFF','DISCONNECTED',None,'500')])
   self.assertEqual((c.state,c.reason,c.failures),('FAILED','provider_error_406',2))
   self.assertEqual(c.view()['recovery']['source_loss'],'UNKNOWN_NO_EXCHANGE_SEQUENCE')
+ async def test_reconnect_deduplicates_only_within_the_current_generation(self):
+  from .test_final import packet,quote
+  c=client();attempts=[]
+  trade={'T':'t','S':'AAPL','t':quote()['t'],'i':27,'p':100.,'s':4}
+  class Repeating(FakeSocket):
+   async def recv(self):
+    if self.index<3:return await super().recv()
+    self.index+=1
+    if self.index in (4,5):return packet(quote(),trade)
+    if len(attempts)==1:raise OSError('AUTHORED_RECONNECT')
+    return packet({'T':'error','code':406})
+  def connect(*args,**kwargs):
+   attempts.append(c.generation);return Repeating(self,len(attempts))
+  c.connector=connect
+  with patch('terminal.stocks.retry.retry_delay',return_value=0):await c.run()
+  self.assertEqual((c.receipts,c.duplicates),(4,4))
+  self.assertEqual([r['generation'] for r in c.history],[attempts[0]]*2+[attempts[1]]*2)
+  self.assertEqual([r['generation'] for r in c.trade_history['AAPL']],[attempts[1]])
+ async def test_handover_accepts_same_source_row_after_subscription_ack(self):
+  from .test_final import packet,quote
+  c=client();ready(c);previous,=c.process(packet(quote()))
+  c.pending={'step':'SUBSCRIBE_SENT','symbols':('AAPL',),'channels':('quotes','trades'),'started':100}
+  current,=c.process(packet({'T':'subscription','quotes':['AAPL'],'trades':['AAPL']},quote()))
+  self.assertEqual(current['generation'],previous['generation']+1)
+  self.assertEqual(current['identity_sha256'],previous['identity_sha256'])
+  self.assertEqual(c.process(packet(quote())),[])
  async def test_finished_worker_with_stale_subscription_can_be_explicitly_restarted(self):
   c=client();ready(c)
   async def done():pass
