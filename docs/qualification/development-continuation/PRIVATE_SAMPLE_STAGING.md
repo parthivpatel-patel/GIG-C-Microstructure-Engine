@@ -145,6 +145,11 @@ python scripts/fingerprint_nasdaq_itch_sample.py "$archive" \
 
 The independent replay below requires a new private decoded file. Keep the
 decoded copy and the candidate's private summary only for the approved period.
+Build GIG's bounded structural scanner from the checkout first with
+`cmake --build --preset debug --target gig_itch_frame_scan`. Capture its
+absolute path there with `scanner="$PWD/build/debug/gig_itch_frame_scan"`.
+The scanner checks framing, the final End of Messages event, and the decoded
+digest. Its aggregate counts support comparisons with independent software.
 
 ```bash
 (
@@ -164,6 +169,8 @@ digest = Path('nasdaq.raw.itch.sha256').read_text().split()[0]
 if (receipt['decoded_sha256'] != digest or receipt['decoded_bytes'] != decoded.stat().st_size):
     raise SystemExit('Decoded file does not match the verified private receipt.')
 PY
+  "$scanner" "$(cut -d ' ' -f 1 nasdaq.raw.itch.sha256)" \
+    < nasdaq.raw.itch > gig-itch-frame-receipt.json
   "$reference/build/itch-replay" nasdaq.raw.itch --book > itch-book-summary.txt
 )
 ```

@@ -116,6 +116,10 @@ add_executable(gig_lobster_validate examples/lobster_validate.cpp)
 target_link_libraries(gig_lobster_validate PRIVATE gig::lobster gig::itch_reconstruction)
 gig_project_target(gig_lobster_validate)
 
+add_executable(gig_itch_frame_scan examples/itch_frame_scan.cpp)
+target_link_libraries(gig_itch_frame_scan PRIVATE gig::itch_context)
+gig_project_target(gig_itch_frame_scan)
+
 option(GIG_BUILD_ITCH_STREAMING "Build bounded synthetic gzip replay (requires zlib >=1.3.1)" OFF)
 if(GIG_BUILD_ITCH_STREAMING)
   find_package(ZLIB 1.3.1 REQUIRED)
@@ -135,6 +139,8 @@ gig_project_target(gig_engine_demo)
 
 if(BUILD_TESTING)
   find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME itch.full_file_frame_scan COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_itch_frame_scan.py $<TARGET_FILE:gig_itch_frame_scan>)
   add_test(NAME evidence.integrity_contracts COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_validation_evidence.py)
   if(GIG_BUILD_ITCH_STREAMING)

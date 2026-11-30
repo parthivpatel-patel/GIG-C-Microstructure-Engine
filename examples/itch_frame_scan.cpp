@@ -1,0 +1,71 @@
+// Bounded BinaryFILE structural scan. No orders, symbols or individual events are exported.
+#include "gig/itch/binary_file.hpp"
+#include "gig/itch/sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <string_view>
+
+int main(int argc, char** argv) {
+    using namespace gig::itch;
+    constexpr std::uint64_t byte_limit=12ULL*1024*1024*1024;
+    constexpr std::uint64_t frame_limit=400'000'000;
+    if(argc!=2){
+        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 < private.itch\n";
+        return 2;
+    }
+    const std::string_view expected=argv[1];
+    if(expected.size()!=64||expected.find_first_not_of("0123456789abcdef")!=std::string_view::npos)
+        return 2;
+    auto framer=BinaryFileFramer::create({65535,65535,frame_limit,byte_limit});
+    if(!framer) return 1;
+
+    const auto reject=[](){
+        std::cerr<<"Private ITCH frame scan refused.\n";
+        return 1;
+    };
+    std::array<char,1024*1024> block{};
+    std::array<std::uint64_t,256> counts{};
+    Sha256 identity;
+    bool ended=false;
+    for(;;){
+        std::cin.read(block.data(),static_cast<std::streamsize>(block.size()));
+        auto bytes=std::as_bytes(std::span{block}.first(static_cast<std::size_t>(std::cin.gcount())));
+        if(!identity.update(bytes))return reject();
+        while(!bytes.empty()){
+            const auto frame=framer.data->feed(bytes);
+            if(frame.error||frame.consumed==0)return reject();
+            bytes=bytes.subspan(frame.consumed);
+            if(!frame.frame)continue;
+            if(ended)return reject();
+            const auto payload=frame.frame->payload;
+            ++counts[std::to_integer<unsigned char>(payload.front())];
+            ended=payload.size()==12&&payload.front()==std::byte{'S'}&&payload.back()==std::byte{'C'};
+        }
+        if(std::cin.bad())return reject();
+        if(std::cin.eof())break;
+        if(!std::cin)return reject();
+    }
+    // Some BinaryFILE copies end directly after the End of Messages event.
+    const bool terminator=framer.data->terminated();
+    const auto finished=framer.data->finish(terminator?EndKind::source_eof:EndKind::bounded_prefix);
+    const auto hash=hex_digest(identity.finish());
+    if(finished.error||finished.residual_bytes!=0||!ended||
+       !std::equal(hash.begin(),hash.end(),expected.begin()))return reject();
+
+    std::cout<<"{\"schema\":\"gig.itch.frame_scan.v1\",\"decoded_sha256\":\""<<expected
+             <<"\",\"decoded_bytes\":"<<framer.data->position().value()
+             <<",\"record_count\":"<<framer.data->records()
+             <<",\"binaryfile_terminator\":"<<(terminator?"true":"false")
+             <<",\"exchange_completeness\":false,\"l3_reconstructed\":false,\"type_byte_counts\":{";
+    bool comma=false;
+    for(std::size_t i=0;i<counts.size();++i){
+        if(!counts[i])continue;
+        if(comma)std::cout<<',';
+        comma=true;
+        std::cout<<'\"'<<i<<"\":"<<counts[i];
+    }
+    std::cout<<"}}\n";
+    return std::cout?0:1;
+}

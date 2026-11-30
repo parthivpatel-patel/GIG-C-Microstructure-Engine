@@ -1,0 +1,50 @@
+"""Offline checks for the pinned BinaryFILE structural scan."""
+import hashlib
+import json
+import subprocess
+import sys
+import unittest
+
+DRIVER = None
+OPEN = b'\0\x0cS' + b'\0' * 10 + b'O'
+CLOSE = OPEN[:-1] + b'C'
+
+
+class FrameScan(unittest.TestCase):
+    def scan(self, raw, digest=None):
+        if DRIVER is None:
+            self.skipTest('native frame scan driver required')
+        return subprocess.run((DRIVER, digest or hashlib.sha256(raw).hexdigest()),
+                              input=raw, capture_output=True, timeout=10)
+
+    def test_explicit_termination_and_final_event(self):
+        for terminal in (b'', b'\0\0'):
+            raw = OPEN + CLOSE + terminal
+            result = self.scan(raw)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt['decoded_bytes'], len(raw))
+            self.assertEqual(receipt['record_count'], 2)
+            self.assertEqual(receipt['type_byte_counts'], {'83': 2})
+            self.assertEqual(receipt['binaryfile_terminator'], bool(terminal))
+            self.assertFalse(receipt['l3_reconstructed'])
+
+    def test_no_receipt_on_truncation_trailing_or_wrong_identity(self):
+        for raw in (OPEN, OPEN+CLOSE[:-1], OPEN+CLOSE+b'\0',
+                    OPEN+CLOSE+OPEN, OPEN+CLOSE+b'\0\0x'):
+            result = self.scan(raw)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b'')
+        self.assertEqual(self.scan(OPEN+CLOSE, '0'*64).returncode, 1)
+
+    def test_frame_split_at_io_block_boundary(self):
+        payload = b'A' * 65535
+        raw = OPEN + (b'\xff\xff' + payload) * 17 + CLOSE
+        result = self.scan(raw)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['type_byte_counts'], {'65': 17, '83': 2})
+
+
+if __name__ == '__main__':
+    DRIVER = sys.argv.pop(1)
+    unittest.main()
