@@ -148,6 +148,7 @@ decoded copy and the candidate's private summary only for the approved period.
 Build GIG's bounded structural scanner from the checkout first with
 `cmake --build --preset debug --target gig_itch_frame_scan`. Capture its
 absolute path there with `scanner="$PWD/build/debug/gig_itch_frame_scan"`.
+Capture the comparison script path with `compare="$PWD/scripts/compare_itch_frame_counts.py"`.
 The scanner checks framing, the final End of Messages event, and the decoded
 digest. Its aggregate counts support comparisons with independent software.
 
@@ -171,6 +172,9 @@ if (receipt['decoded_sha256'] != digest or receipt['decoded_bytes'] != decoded.s
 PY
   "$scanner" "$(cut -d ' ' -f 1 nasdaq.raw.itch.sha256)" \
     < nasdaq.raw.itch > gig-itch-frame-receipt.json
+  "$reference/build/itch-replay" nasdaq.raw.itch > itch-book-counts.txt
+  python3 "$compare" gig-itch-frame-receipt.json itch-book-counts.txt \
+    --decoded-sha256 "$(cut -d ' ' -f 1 nasdaq.raw.itch.sha256)" > itch-count-comparison.json
   "$reference/build/itch-replay" nasdaq.raw.itch --book > itch-book-summary.txt
 )
 ```
