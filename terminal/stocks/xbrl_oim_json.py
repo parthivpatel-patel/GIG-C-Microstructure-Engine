@@ -12,6 +12,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
+from .xbrl_typed_dimensions import TEMPORAL_TYPES
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -23,6 +24,11 @@ RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbr
 NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
 NCNAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 FACT_ATTRIBUTES = {'id', 'contextRef', 'unitRef', 'decimals', 'precision', tag(I, 'nil')}
+OIM_STRING_TYPES = {tag(XS, name) for name in ('normalizedString', 'token', 'language', 'Name', 'NCName')}
+OIM_BINARY_TYPES = {tag(XS, name) for name in ('hexBinary', 'base64Binary')}
+OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | set(TEMPORAL_TYPES) | {
+    tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}
+}
 
 
 def _period(period):
@@ -113,7 +119,7 @@ def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
     return digest(proof), records
 
 
-def _typed_value(dimension, proof):
+def _typed_value(dimension, proof, aliases):
     member = dimension['member']
     if proof is None or proof['member_tree_sha256'] != digest(member):
         raise XBRLError('oim_typed_dimension_proof_incomplete')
@@ -123,8 +129,18 @@ def _typed_value(dimension, proof):
         return member['text']
     if validation in ('NUMERIC_SCALAR_VALIDATED', 'BOOLEAN_LEXICAL_VALIDATED'):
         return member['text'].strip(' \t\r\n')
-    scalar_types = {tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean'}}
-    if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in scalar_types:
+    if validation == 'QNAME_LEXICAL_VALIDATED':
+        expanded = scalar['expanded_value']
+        if expanded['namespace'] is None:
+            raise XBRLError('oim_typed_qname_namespace_required')
+        return _label(tag(expanded['namespace'], expanded['local_name']), aliases)
+    if validation == 'XML_WHITESPACE_NORMALIZED' and scalar['resolved_type'] in OIM_STRING_TYPES:
+        return scalar['normalized_value']
+    if validation == 'BINARY_LEXICAL_VALIDATED' and scalar['resolved_type'] in OIM_BINARY_TYPES:
+        return re.sub(r'[ \t\r\n]+', '', member['text'])
+    if validation in ('TEMPORAL_LEXICAL_VALIDATED', 'DURATION_LEXICAL_VALIDATED'):
+        return member['text'].strip(' \t\r\n')
+    if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in OIM_NIL_TYPES:
         return None
     raise XBRLError('oim_typed_dimension_type_outside_profile')
 
@@ -229,7 +245,7 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
             if dimension['kind'] == 'explicit':
                 dims[name] = _label(dimension['member'], aliases)
             else:
-                dims[name] = _typed_value(dimension, typed.get(dimension['dimension']))
+                dims[name] = _typed_value(dimension, typed.get(dimension['dimension']), aliases)
         record = {'value': value, 'dimensions': dims}
         accuracy = _decimals(fact, value)
         if accuracy is not None:

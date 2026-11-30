@@ -26,7 +26,13 @@ class OimJson(unittest.TestCase):
         cases = (('+0007', 's:integer', '+0007'),
                  ('  -0.0100  ', 's:decimal', '-0.0100'),
                  ('  Research Desk  ', 's:string', '  Research Desk  '),
-                 (' 1 ', 's:boolean', '1'))
+                 (' 1 ', 's:boolean', '1'),
+                 ('  Research   Desk  ', 's:token', 'Research Desk'),
+                 (' 0aFF ', 's:hexBinary', '0aFF'),
+                 (' Z g == ', 's:base64Binary', 'Zg=='),
+                 (' 2024-02-29-04:00 ', 's:date', '2024-02-29-04:00'),
+                 ('2024-02-29T14:15:00.110Z', 's:dateTime', '2024-02-29T14:15:00.110Z'),
+                 (' -P2DT4.125S ', 's:duration', '-P2DT4.125S'))
         def typed_entry(text, kind, **kwargs):
             item = fixture(text, kind, **kwargs)
             relationships = item['documents'][1]['raw'].replace(
@@ -44,9 +50,35 @@ class OimJson(unittest.TestCase):
                 self.assertEqual(values, [expected])
                 self.assertEqual(len(receipt['dimensional_proof_sha256']), 64)
 
+        for lexical, attributes in (('desk:North', 'xmlns:desk="urn:authored:desk"'),
+                                    ('North', 'xmlns="urn:authored:desk"')):
+            with self.subTest(lexical=lexical):
+                report, _ = convert(**typed_entry(lexical, 's:QName', member_attrs=attributes),
+                                    dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+                fact, = report['facts'].values()
+                value, = (v for k, v in fact['dimensions'].items() if k.endswith(':DeskAxis'))
+                prefix, local = value.split(':')
+                self.assertEqual(local, 'North')
+                self.assertEqual(report['documentInfo']['namespaces'][prefix], 'urn:authored:desk')
+                self.assertNotEqual(prefix, 'desk')
+
+        with self.assertRaisesRegex(XBRLError, 'typed_qname_unbound_prefix'):
+            convert(**typed_entry('missing:North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'oim_typed_qname_namespace_required'):
+            convert(**typed_entry('North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
+        with self.assertRaisesRegex(XBRLError, 'oim_typed_dimension_type_outside_profile'):
+            convert(**typed_entry('North', 's:NMTOKEN'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_base64_binary_padding'):
+            convert(**typed_entry('Zh==', 's:base64Binary'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
         broken = typed_entry('<g:Nested>7</g:Nested>', 's:integer')
         with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedComplexTypedDimension'):
             convert(**broken, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_temporal_calendar'):
+            convert(**typed_entry('2023-02-29', 's:date'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_temporal_timezone'):
+            convert(**typed_entry('2024-02-29+14:01', 's:date'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
         malformed = typed_entry('abc', 's:decimal')
         with self.assertRaisesRegex(XBRLError, 'dts_type_decimal_lexical'):
             convert(**malformed, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
