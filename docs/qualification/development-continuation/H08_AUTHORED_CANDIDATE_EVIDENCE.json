@@ -1,0 +1,186 @@
+{
+  "schema": "gig.h08.authored_candidate_evidence.v1",
+  "source": "887e79f872100c5b29aa9619df2c9c281f6215de",
+  "scope": "H08 sections 1\u20133, 7\u20139 and phases 1\u20132, 7",
+  "release": {
+    "passed": 165,
+    "junit_sha256": "7752bdffe2c982d19b04c342a517a6ee2c32e745e1d501623205bb6d9e725056",
+    "frozen_identities": {
+      "itch.validation_demo_reference": "4ebdd734b5f11e368be1525f95a93070893ec14e9caafb161583807c88d23520",
+      "itch.independent_reference": "142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e",
+      "itch.context_reference": "58d6a2f6fd574bc8041676964307ac606422dcebba780bc10166b3019b99476e",
+      "itch.streaming_reference": "be5d6f5a15fa1dc77560e0a815b8397a605eab369fa66f44df12e5ed9b04a4d5",
+      "itch.l3_reference": "bb16d4ba9e400ee8f2bc40707de5aa89d0b0955819b4f1f45ca2cdf82cac7991",
+      "itch.auction_reference": "76ad62693c22631e4be0842f44029d779211451a395e8538d70450ae7015ebc6",
+      "itch.admin_reference": "87556148fdc43cb7d3c073aa5a5fa9a0b9a6368c15a5182edb72bced17957d03",
+      "itch.hy_reference": "ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af"
+    }
+  },
+  "benchmark": {
+    "command": "python3 scripts/run_phase2_benchmark.py --orders 32 --repetitions 2 --warmup 1 --output-dir build/a18-current-benchmarks",
+    "manifest_sha256": "20a046de562b01d85f284274df8f208f4a694668a5ba9689a4308d8e1fabc6d9",
+    "executable_sha256": "dc875f1df57a5963e46b15247dfeec5adcc28e0afd3a8827e73df14fc642af28",
+    "correctness": {
+      "benchmark_independent_reference_preflight": true,
+      "ctest_outcomes": 165,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests_xml_sha256": "598ecd2b4c300f99eab12a78771c5b43f9ec836d3c6f13e23d6ec3eae2786349"
+    },
+    "configuration": {
+      "affinity": [
+        0,
+        1,
+        2
+      ],
+      "architecture": "x86_64",
+      "build_type": "Release",
+      "clock": "std::chrono::steady_clock",
+      "cmake": "cmake version 3.31.6\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake).",
+      "compiler": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+      "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "flags": {
+        "CMAKE_CXX_FLAGS": "",
+        "CMAKE_CXX_FLAGS-ADVANCED": "1",
+        "CMAKE_CXX_FLAGS_DEBUG": "-g",
+        "CMAKE_CXX_FLAGS_DEBUG-ADVANCED": "1",
+        "CMAKE_CXX_FLAGS_MINSIZEREL": "-Os -DNDEBUG",
+        "CMAKE_CXX_FLAGS_MINSIZEREL-ADVANCED": "1",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE-ADVANCED": "1",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO-ADVANCED": "1",
+        "CMAKE_EXE_LINKER_FLAGS": "",
+        "CMAKE_EXE_LINKER_FLAGS-ADVANCED": "1",
+        "CMAKE_EXE_LINKER_FLAGS_DEBUG": "",
+        "CMAKE_EXE_LINKER_FLAGS_DEBUG-ADVANCED": "1",
+        "CMAKE_EXE_LINKER_FLAGS_MINSIZEREL": "",
+        "CMAKE_EXE_LINKER_FLAGS_MINSIZEREL-ADVANCED": "1",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE-ADVANCED": "1",
+        "CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO": "",
+        "CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO-ADVANCED": "1",
+        "GIG_BUILD_BENCHMARKS": "ON",
+        "GIG_BUILD_ITCH_STREAMING": "ON",
+        "GIG_BUILD_PYTHON": "ON",
+        "GIG_ENABLE_ASAN": "OFF",
+        "GIG_ENABLE_TSAN": "OFF",
+        "GIG_ENABLE_UBSAN": "OFF",
+        "GIG_WARNINGS_AS_ERRORS": "ON"
+      },
+      "generator": "Ninja",
+      "isolation": "shared cloud; uncontrolled scheduling/frequency",
+      "kernel": "6.18.57",
+      "logical_cpus": 3,
+      "os_release": "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"13\"\nVERSION=\"13 (trixie)\"\nVERSION_CODENAME=trixie\nDEBIAN_VERSION_FULL=13.6\nID=debian\nHOME_URL=\"https://www.debian.org/\"\nSUPPORT_URL=\"https://www.debian.org/support\"\nBUG_REPORT_URL=\"https://bugs.debian.org/\"\n",
+      "thread_count": 1
+    },
+    "parameters": {
+      "orders": 32,
+      "repetitions": 2,
+      "warmup": 1,
+      "threads": 1,
+      "seed": 1729
+    },
+    "measured_workloads": {
+      "add": {
+        "max_pmr_peak_bytes_including_setup": 5728,
+        "median_allocations_per_repetition": 121.0,
+        "median_operations_per_second": 3389419.754055052,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 301,
+        "p95_service_ns": 372,
+        "p99_service_ns": 498,
+        "service_samples": 64,
+        "worst_observed_service_ns": 498
+      },
+      "cancel": {
+        "max_pmr_peak_bytes_including_setup": 5728,
+        "median_allocations_per_repetition": 0.0,
+        "median_operations_per_second": 5685983.27746846,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 201,
+        "p95_service_ns": 264,
+        "p99_service_ns": 312,
+        "service_samples": 64,
+        "worst_observed_service_ns": 312
+      },
+      "depth_snapshot": {
+        "max_pmr_peak_bytes_including_setup": 6008,
+        "median_allocations_per_repetition": 64.0,
+        "median_operations_per_second": 7980057.815618376,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 141,
+        "p95_service_ns": 149,
+        "p99_service_ns": 340,
+        "service_samples": 64,
+        "worst_observed_service_ns": 340
+      },
+      "event_copy_add": {
+        "max_pmr_peak_bytes_including_setup": 0,
+        "median_allocations_per_repetition": 0.0,
+        "median_operations_per_second": 6547326.158234138,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 184,
+        "p95_service_ns": 189,
+        "p99_service_ns": 191,
+        "service_samples": 64,
+        "worst_observed_service_ns": 191
+      },
+      "event_copy_snapshot": {
+        "max_pmr_peak_bytes_including_setup": 0,
+        "median_allocations_per_repetition": 0.0,
+        "median_operations_per_second": 7337670.700508744,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 122,
+        "p95_service_ns": 128,
+        "p99_service_ns": 146,
+        "service_samples": 64,
+        "worst_observed_service_ns": 146
+      },
+      "execution": {
+        "max_pmr_peak_bytes_including_setup": 5728,
+        "median_allocations_per_repetition": 0.0,
+        "median_operations_per_second": 6942813.615863094,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 173,
+        "p95_service_ns": 202,
+        "p99_service_ns": 250,
+        "service_samples": 64,
+        "worst_observed_service_ns": 250
+      },
+      "payload_copy": {
+        "max_pmr_peak_bytes_including_setup": 0,
+        "median_allocations_per_repetition": 0.0,
+        "median_operations_per_second": 415792103.948026,
+        "operations_per_repetition": 32,
+        "p50_service_ns": 24,
+        "p95_service_ns": 26,
+        "p99_service_ns": 27,
+        "service_samples": 64,
+        "worst_observed_service_ns": 27
+      },
+      "replay": {
+        "max_pmr_peak_bytes_including_setup": 1179896,
+        "median_allocations_per_repetition": 128.0,
+        "median_operations_per_second": 76501.89337774954,
+        "operations_per_repetition": 64,
+        "p50_service_ns": 4498,
+        "p95_service_ns": 29515,
+        "p99_service_ns": 122268,
+        "service_samples": 128,
+        "worst_observed_service_ns": 128553
+      }
+    },
+    "limitations": [
+      "no production or ultra-low-latency claim",
+      "shared-cloud finite workload, no queueing/venue latency",
+      "PMR byte counts exclude allocator overhead and non-PMR driver allocations",
+      "snapshot recovery limited to Phase 1 capacities",
+      "canonical artifacts are deterministic and reproducible from this code/seed; generated files remain outside Git",
+      "comparison control omits metadata and is not an optimization candidate"
+    ]
+  },
+  "observed_data_processed": false
+}
