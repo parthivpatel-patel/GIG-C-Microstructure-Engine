@@ -345,3 +345,32 @@ python3 scripts/reconcile_listing_sources.py --confirm-private-observation \
 This command contacts the official sources. It requires a new receipt filename
 and records each source identity and the exact-ticker overlap. Overlap alone
 establishes neither security equivalence nor feed entitlement.
+
+## Android / Termux preparation
+
+Use an ARM64 Android device with an approved Termux installation. Keep the
+checkout, copied files, pins and receipts under Termux's private home. Shared
+Android storage can be used to locate the original downloads, subject to the
+device permissions, but does not provide the owner-only modes required by GIG.
+Copy into the private directory using the staging commands above and adjust the
+Downloads path for your device.
+
+Install the local build tools using your existing Termux package repository:
+
+```bash
+pkg install clang cmake ninja python git coreutils
+cmake -S . -B build/termux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGIG_BUILD_PYTHON=OFF -DGIG_BUILD_ITCH_STREAMING=OFF -DBUILD_TESTING=ON
+cmake --build build/termux --target gig_itch_frame_scan gig_lobster_validate
+ctest --test-dir build/termux -R itch.full_file_frame_scan --output-on-failure
+```
+
+In the consolidated validation commands, use the executables under
+`build/termux`. Both workflows use the Python standard library plus their
+native executable. For the full Nasdaq scan, check free space for the decoded
+file and keep the phone awake while it runs. The independent executable must
+be built separately for the device before supplying its pin.
+
+The authored scanner and local workflows were verified on Linux. This
+configuration is prepared for Termux, with Android execution and performance
+still to be verified on the device.

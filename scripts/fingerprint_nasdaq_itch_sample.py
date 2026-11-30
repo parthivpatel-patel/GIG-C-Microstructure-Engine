@@ -12,7 +12,6 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from gig_microstructure.itch_capsule_store import _identity, _parent
 from terminal.verification.artifacts import digest, write_private
 
 NAME = '12302019.NASDAQ_ITCH50.gz'
@@ -20,6 +19,32 @@ SOURCE_URL = 'https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/' + NAME
 PUBLISHED_BYTES = 3_524_013_057
 MAX_DECODED_BYTES = 12 * 1024**3
 BLOCK_BYTES = 1024**2
+
+
+def _identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_uid, info.st_mode,
+            info.st_nlink, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _open_sample(path):
+    # Open every directory component relative to a pinned descriptor. Keep
+    # this local workflow usable without the optional Python native extension.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open(path.anchor, flags)
+    try:
+        for component in path.parts[1:-1]:
+            if component == '..':
+                raise ValueError('private_sample_path_components')
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        info = os.fstat(directory)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError('private_sample_parent_required')
+        return os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                       dir_fd=directory)
+    finally:
+        os.close(directory)
 
 
 def fingerprint(path, permission_reference, expected_sha256=None, *, verify_gzip=False):
@@ -34,13 +59,7 @@ def fingerprint(path, permission_reference, expected_sha256=None, *, verify_gzip
     if path.name != NAME or path.resolve().is_relative_to(ROOT):
         raise ValueError('private_official_sample_path_required')
 
-    directory, leaf = _parent(path, private_directory=True)
-    try:
-        fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
-                     dir_fd=directory)
-    finally:
-        os.close(directory)
-    with os.fdopen(fd, 'rb') as source:
+    with os.fdopen(_open_sample(path), 'rb') as source:
         before = os.fstat(source.fileno())
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.geteuid()
                 or before.st_mode & 0o077 or before.st_nlink != 1):

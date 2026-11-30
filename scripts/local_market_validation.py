@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -106,6 +107,8 @@ def nasdaq(args, folder, output):
            args.permission_reference, '--expected-sha256', pin(archive), '--verify-gzip',
            '--receipt', receipt_path)
     receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    if shutil.disk_usage(output).free < receipt['decoded_bytes'] + 64 * BLOCK:
+        raise ValueError('insufficient private storage for decoded sample')
     decoded = output / 'nasdaq.itch'
     digest = hashlib.sha256()
     size = 0
