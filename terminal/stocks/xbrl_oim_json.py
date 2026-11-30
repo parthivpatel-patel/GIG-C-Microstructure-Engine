@@ -12,7 +12,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover
 from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
-from .xbrl_types import BOUNDS_PROFILE, _numeric_unit_check, _resolve, _value_check
+from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
 CIK_SCHEME = 'http://www.sec.gov/CIK'
@@ -71,12 +71,12 @@ def _decimals(fact, value):
     return None if number.is_zero() else int(fact['precision']) - 1 - number.adjusted()
 
 
-def _xml_ids(root, *, explicit_dimensions):
+def _xml_ids(root, *, dimensional_conversion):
     ids = set()
     pending = [root]
     while pending:
         node = pending.pop()
-        if not explicit_dimensions and node.name in (tag(X, 'segment'), tag(X, 'scenario')):
+        if not dimensional_conversion and node.name in (tag(X, 'segment'), tag(X, 'scenario')):
             raise XBRLError('oim_dimension_outside_profile')
         if tag(XML, 'base') in node.attrs:
             raise XBRLError('oim_xml_base_outside_profile')
@@ -94,9 +94,12 @@ def _xml_ids(root, *, explicit_dimensions):
 def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
     placements = set()
     for context in parsed['contexts'].values():
-        if context['opaque_segment'] or any(dim['kind'] != 'explicit' for dim in context['dimensions']):
+        if context['opaque_segment']:
             raise XBRLError('oim_dimension_outside_profile')
-        placements.update(dim['context_element'] for dim in context['dimensions'])
+        for dimension in context['dimensions']:
+            if dimension['kind'] == 'typed' and dimension['member']['children']:
+                raise XBRLError('xbrlxe:unsupportedComplexTypedDimension')
+            placements.add(dimension['context_element'])
     if len(placements) > 1:
         raise XBRLError('oim_inconsistent_dimensions_container')
 
@@ -104,9 +107,26 @@ def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
                           documents=documents, instance_uri=instance_uri, allow_observed=allow_observed)
     proof = derived['dts_corroboration']['dimensional_validation']
     eligible = {fact['source_fact_id'] for fact in parsed['facts']}
-    if {fact['source_fact_id'] for fact in proof['facts']} != eligible:
+    records = {fact['source_fact_id']: fact for fact in proof['facts']}
+    if set(records) != eligible or len(records) != len(proof['facts']):
         raise XBRLError('oim_dimensional_fact_proof_incomplete')
-    return digest(proof)
+    return digest(proof), records
+
+
+def _typed_value(dimension, proof):
+    member = dimension['member']
+    if proof is None or proof['member_tree_sha256'] != digest(member):
+        raise XBRLError('oim_typed_dimension_proof_incomplete')
+    scalar = proof['scalar_validation']
+    validation = scalar['validation']
+    if validation == 'STRING_LEXICAL_RETAINED':
+        return member['text']
+    if validation in ('NUMERIC_SCALAR_VALIDATED', 'BOOLEAN_LEXICAL_VALIDATED'):
+        return member['text'].strip(' \t\r\n')
+    scalar_types = {tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean'}}
+    if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in scalar_types:
+        return None
+    raise XBRLError('oim_typed_dimension_type_outside_profile')
 
 
 def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=False,
@@ -114,7 +134,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     """Return the xBRL-JSON document and a private, deterministic lineage map."""
     if dimensional_profile not in (None, EFFECTIVE_DOMAIN_PROFILE):
         raise XBRLError('oim_dimensional_profile_outside_scope')
-    explicit_dimensions = dimensional_profile is not None
+    dimensional_conversion = dimensional_profile is not None
     source = validate_manifest(raw, manifest, allow_observed)
     if source.get('source_url') not in (None, instance_uri):
         raise XBRLError('oim_instance_uri_mismatch')
@@ -122,13 +142,15 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     parsed = _interpret_instance(root, source, concepts)
     if parsed['unsupported_nodes'] or parsed.get('linkbase_references'):
         raise XBRLError('oim_instance_nodes_outside_profile')
-    ids = _xml_ids(root, explicit_dimensions=explicit_dimensions)
+    ids = _xml_ids(root, dimensional_conversion=dimensional_conversion)
     dts = discover(raw, instance_uri, source['source_sha256'], documents,
                    origin=source['origin'], permission_reference=manifest['permission_reference'],
                    allow_observed=allow_observed)
     if not dts['structural_closure'] or not parsed['facts']:
         raise XBRLError('oim_taxonomy_or_fact_scope')
-    proof_hash = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed) if explicit_dimensions else None
+    proof_hash, dimensional_records = (None, {})
+    if dimensional_conversion:
+        proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
@@ -136,7 +158,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         if set(fact['attributes']) - FACT_ATTRIBUTES:
             raise XBRLError('oim_fact_attributes_outside_profile')
         context = parsed['contexts'][fact['context_ref']]
-        if not explicit_dimensions and (context['dimensions'] or context['opaque_segment']):
+        if not dimensional_conversion and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         entry = dts['concepts'].get(fact['concept'])
         unit = parsed['units'].get(fact['unit_ref'])
@@ -163,11 +185,16 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
             dims['unit'] = encoded_unit
         # xBRL-JSON §5.2 requires reported QNames. Defaults are implicit in
         # the taxonomy, so only source dimensions enter the JSON dimensions.
+        fact_proof = dimensional_records.get(fact['source_fact_id'], {})
+        typed = {member['dimension']: member for member in fact_proof.get('typed_members', [])}
         for dimension in context['dimensions']:
             name = _label(dimension['dimension'], aliases)
             if name.startswith('xbrl:'):
                 raise XBRLError('oim_reserved_dimension_namespace')
-            dims[name] = _label(dimension['member'], aliases)
+            if dimension['kind'] == 'explicit':
+                dims[name] = _label(dimension['member'], aliases)
+            else:
+                dims[name] = _typed_value(dimension, typed.get(dimension['dimension']))
         record = {'value': value, 'dimensions': dims}
         accuracy = _decimals(fact, value)
         if accuracy is not None:

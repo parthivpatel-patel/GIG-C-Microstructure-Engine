@@ -1,6 +1,7 @@
 """Offline checks for numeric XML to xBRL-JSON conversion."""
 from contextlib import redirect_stdout
 from io import StringIO
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -19,6 +20,47 @@ CUTOFF = '2024-02-02T00:00:00Z'
 
 
 class OimJson(unittest.TestCase):
+    def test_simple_typed_scalars_preserve_exact_xml_lexical_values(self):
+        from .test_xbrl_typed_hypercubes import fixture
+        from .test_xbrl_cross_role import edited
+        cases = (('+0007', 's:integer', '+0007'),
+                 ('  -0.0100  ', 's:decimal', '-0.0100'),
+                 ('  Research Desk  ', 's:string', '  Research Desk  '),
+                 (' 1 ', 's:boolean', '1'))
+        def typed_entry(text, kind, **kwargs):
+            item = fixture(text, kind, **kwargs)
+            relationships = item['documents'][1]['raw'].replace(
+                b'urn:authored:closed', b'http://www.xbrl.org/2003/role/link')
+            edited(item, 1, relationships)
+            item['raw'] = item['raw'].replace(b'<g:Assets ', b'<g:Assets decimals="INF" ')
+            item['manifest']['source_sha256'] = hashlib.sha256(item['raw']).hexdigest()
+            return item
+
+        for raw, kind, expected in cases:
+            with self.subTest(kind=kind):
+                report, receipt = convert(**typed_entry(raw, kind), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+                fact, = report['facts'].values()
+                values = [value for key, value in fact['dimensions'].items() if key.endswith(':DeskAxis')]
+                self.assertEqual(values, [expected])
+                self.assertEqual(len(receipt['dimensional_proof_sha256']), 64)
+
+        broken = typed_entry('<g:Nested>7</g:Nested>', 's:integer')
+        with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedComplexTypedDimension'):
+            convert(**broken, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        malformed = typed_entry('abc', 's:decimal')
+        with self.assertRaisesRegex(XBRLError, 'dts_type_decimal_lexical'):
+            convert(**malformed, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
+        nil = typed_entry('', 's:string', member_attrs=(
+            'xmlns:i="http://www.w3.org/2001/XMLSchema-instance" i:nil="true"'))
+        with self.assertRaisesRegex(XBRLError, 'typed_domain_nil_not_allowed'):
+            convert(**nil, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        edited(nil, 0, nil['documents'][0]['raw'].replace(
+            b'name="Code" type=', b'name="Code" nillable="true" type='))
+        report, _ = convert(**nil, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        fact, = report['facts'].values()
+        self.assertEqual([v for k, v in fact['dimensions'].items() if k.endswith(':DeskAxis')], [None])
+
     def test_instant_precision_and_id_collision(self):
         raw = xml('<g:Assets contextRef="I" unitRef="USD" precision="3">1234</g:Assets>')
         # The fact is the fifth root child in this source. Reserve its positional ID.
