@@ -366,11 +366,13 @@ ctest --test-dir build/termux -R itch.full_file_frame_scan --output-on-failure
 ```
 
 In the consolidated validation commands, use the executables under
-`build/termux`. Both workflows use the Python standard library plus their
+`build/termux` and set `private="$(realpath "$HOME")/gig-private-samples"`
+to avoid aliases in Android's home path. Both workflows use the Python standard library plus their
 native executable. For the full Nasdaq scan, check free space for the decoded
 file and keep the phone awake while it runs. The independent executable must
 be built separately for the device before supplying its pin.
 
-The authored scanner and local workflows were verified on Linux. This
-configuration is prepared for Termux, with Android execution and performance
-still to be verified on the device.
+The same core-only Clang configuration built both native drivers on x86-64
+Linux. Authored scanner and local workflow checks passed with Python's site
+packages disabled. Android execution and performance still need verification
+on the device.
