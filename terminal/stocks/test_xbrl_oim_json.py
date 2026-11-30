@@ -81,7 +81,7 @@ class OimJson(unittest.TestCase):
         missing_id['taxonomy_documents'][0]['uri'] = BASE + 'supplement.xsd'
         with self.assertRaisesRegex(XBRLError, 'oim_inline_explicit_fact_ids_required'):
             convert_inline(**missing_id, target_name='Supplement')
-        fraction = html('<ix:fraction name="g:Revenues" contextRef="D" unitRef="USD" id="ratio">'
+        fraction = html('<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="ratio">'
                         '<ix:numerator>1</ix:numerator><ix:denominator>3</ix:denominator>'
                         '</ix:fraction>', resources=True)
         with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedFraction'):
