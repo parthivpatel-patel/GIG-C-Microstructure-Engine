@@ -26,7 +26,10 @@ class OimJson(unittest.TestCase):
         cases = (('+0007', 's:integer', '+0007'),
                  ('  -0.0100  ', 's:decimal', '-0.0100'),
                  ('  Research Desk  ', 's:string', '  Research Desk  '),
-                 (' 1 ', 's:boolean', '1'))
+                 (' 1 ', 's:boolean', '1'),
+                 ('  Research   Desk  ', 's:token', 'Research Desk'),
+                 (' 0aFF ', 's:hexBinary', '0aFF'),
+                 (' Z g == ', 's:base64Binary', 'Zg=='))
         def typed_entry(text, kind, **kwargs):
             item = fixture(text, kind, **kwargs)
             relationships = item['documents'][1]['raw'].replace(
@@ -60,6 +63,11 @@ class OimJson(unittest.TestCase):
             convert(**typed_entry('missing:North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
         with self.assertRaisesRegex(XBRLError, 'oim_typed_qname_namespace_required'):
             convert(**typed_entry('North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
+        with self.assertRaisesRegex(XBRLError, 'oim_typed_dimension_type_outside_profile'):
+            convert(**typed_entry('North', 's:NMTOKEN'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_base64_binary_padding'):
+            convert(**typed_entry('Zh==', 's:base64Binary'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
 
         broken = typed_entry('<g:Nested>7</g:Nested>', 's:integer')
         with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedComplexTypedDimension'):

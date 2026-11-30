@@ -23,6 +23,11 @@ RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbr
 NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
 NCNAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 FACT_ATTRIBUTES = {'id', 'contextRef', 'unitRef', 'decimals', 'precision', tag(I, 'nil')}
+OIM_STRING_TYPES = {tag(XS, name) for name in ('normalizedString', 'token', 'language', 'Name', 'NCName')}
+OIM_BINARY_TYPES = {tag(XS, name) for name in ('hexBinary', 'base64Binary')}
+OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | {
+    tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}
+}
 
 
 def _period(period):
@@ -128,8 +133,11 @@ def _typed_value(dimension, proof, aliases):
         if expanded['namespace'] is None:
             raise XBRLError('oim_typed_qname_namespace_required')
         return _label(tag(expanded['namespace'], expanded['local_name']), aliases)
-    scalar_types = {tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}}
-    if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in scalar_types:
+    if validation == 'XML_WHITESPACE_NORMALIZED' and scalar['resolved_type'] in OIM_STRING_TYPES:
+        return scalar['normalized_value']
+    if validation == 'BINARY_LEXICAL_VALIDATED' and scalar['resolved_type'] in OIM_BINARY_TYPES:
+        return re.sub(r'[ \t\r\n]+', '', member['text'])
+    if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in OIM_NIL_TYPES:
         return None
     raise XBRLError('oim_typed_dimension_type_outside_profile')
 
