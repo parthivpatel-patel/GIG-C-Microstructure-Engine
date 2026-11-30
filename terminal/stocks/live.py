@@ -335,6 +335,12 @@ class LiveIEX:
                 elif t=='b':
                     data={k:amount(row[f],True) for k,f in [('open','o'),('high','h'),('low','l'),('close','c')]};data['volume']=amount(row['v'])
                     if not Decimal(data['low'])<=min(Decimal(data['open']),Decimal(data['close']))<=max(Decimal(data['open']),Decimal(data['close']))<=Decimal(data['high']):raise ProtocolError('invalid_bar_ohlc')
+                    if 'vw' in row:data['vwap']=amount(row['vw'],True)
+                    if 'n' in row:
+                        count_value=row['n']
+                        if type(count_value) is not int or not 0<=count_value<2**64:
+                            raise ProtocolError('invalid_bar_trade_count')
+                        data['trade_count']=str(count_value)
                 elif t=='c':data={'original_id':reference(row['oi']),'corrected_id':reference(row['ci']),'original_price':amount(row['op'],True),'corrected_price':amount(row['cp'],True),'original_size':amount(row['os'],True),'corrected_size':amount(row['cs'],True),'policy':'correction observation only;no automatic tape/book rewrite'}
                 else:data={'trade_id':reference(row['i']),'price':amount(row['p'],True),'size':amount(row['s'],True),'action':reference(row['a']),'policy':'cancel/error observation only;no automatic liquidity restoration'}
                 conditions={}

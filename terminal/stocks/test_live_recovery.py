@@ -5,6 +5,32 @@ from .test_final import client,ready
 from .test_reconnect_stability import FakeSocket
 
 class LiveRecovery(unittest.IsolatedAsyncioTestCase):
+ def test_minute_bars_retain_documented_vwap_and_trade_count_atomically(self):
+  from .test_final import packet,quote
+
+  c=client();c.channels=('bars',);c.phase='SUBSCRIBE_SENT'
+  c.process(packet({'T':'subscription','bars':['AAPL']}))
+  bar={'T':'b','S':'AAPL','t':quote()['t'],'o':100.,'h':102.,'l':99.,'c':101.,
+       'v':125,'vw':100.75,'n':2**64-1}
+  event,=c.process(packet(bar))
+  self.assertEqual(event['data'],{'open':'100.0','high':'102.0','low':'99.0','close':'101.0',
+                                  'volume':'125','vwap':'100.75','trade_count':str(2**64-1)})
+  self.assertEqual(event['wire_binary64']['vw'],float(100.75).hex())
+  self.assertEqual(c.view()['observations'][0]['data'],event['data'])
+
+  legacy=bar.copy()
+  legacy.pop('vw');legacy.pop('n')
+  prior,=c.process(packet(legacy))
+  self.assertNotIn('vwap',prior['data'])
+  self.assertNotIn('trade_count',prior['data'])
+
+  before=(c.receipts,c.history[:],c.latest.copy())
+  fresh=dict(bar,t=bar['t'].replace('123456789','123456790'))
+  for field,value in [('n',True),('n',-1),('n',float(2**64)),('n',1.5),('vw',0),('vw',float('inf')),('vw',None)]:
+   with self.subTest(field=field,value=value),self.assertRaises(ValueError):
+    c.process(packet(fresh,{**fresh,field:value}))
+   self.assertEqual((c.receipts,c.history,c.latest),before)
+
  async def test_transient_provider_errors_reconnect_with_a_fresh_generation(self):
   from .test_final import packet
   c=client();attempts=[];fences=[];initial=c.generation

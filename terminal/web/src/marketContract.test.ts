@@ -10,3 +10,18 @@ test('market discovery preserves counts and explicit source without entitlement 
 test('malformed or contradictory directory rows do not publish accepted discovery state',()=>{const v={results:[{symbol:'AAPL'}],catalog_count:1,matches:1,returned:1,source:{authority:'AUTHORED'}};for(const x of [null,{}, {...v,results:[{symbol:'aapl'}]},{...v,results:[{symbol:'AAPL'},{symbol:'AAPL'}],matches:2,catalog_count:2,returned:2},{...v,catalog_count:NaN},{...v,matches:2},{...v,returned:0},{...v,source:{authority:''}}])assert.throws(()=>validateMarketDirectory(x))});
 
 test('provider rejection preserves exact numeric code with bounded phase diagnostics',()=>{const failure={category:'PROVIDER_AUTH_REJECTION',phase:'AUTH_SENT',provider_code:'999999999999',code:'provider_error_999999999999'};assert.equal(validateMarketState({...empty(),last_failure:failure}).last_failure?.provider_code,'999999999999');for(const last_failure of [{...failure,message:'arbitrary provider text'},{...failure,category:'GUESS_ENTITLEMENT'},{...failure,provider_code:'not-a-code'},{...failure,code:'x'.repeat(81)},{...failure,phase:'<unsafe>'}])assert.throws(()=>validateMarketState({...empty(),last_failure}));});
+
+
+test('minute bar provenance retains exact VWAP and uint64 trade count',()=>{
+ const data={open:'100',high:'102',low:'99',close:'101',volume:'125',vwap:'100.75',trade_count:'18446744073709551615'};
+ const view=(fields:Record<string,unknown>)=>({...empty(),accepted_observations:1,symbols:['AAPL'],
+  observations:[{...quote,kind:'bar',data:fields}]});
+ const valid=view(data);
+ assert.equal(validateMarketState(valid).observations[0].data.trade_count,data.trade_count);
+ const {vwap,trade_count,...legacy}=data;
+ assert.equal(validateMarketState(view(legacy)).observations[0].data.vwap,undefined);
+ for(const patch of [{vwap:'0x10'},{vwap:'0'},{vwap:'NaN'},{vwap:'1e20'},{vwap:100},
+  {trade_count:'18446744073709551616'},{trade_count:'01'},{trade_count:'1.5'},{trade_count:1}]){
+  assert.throws(()=>validateMarketState(view({...data,...patch})),/bar (VWAP|trade count)/);
+ }
+});

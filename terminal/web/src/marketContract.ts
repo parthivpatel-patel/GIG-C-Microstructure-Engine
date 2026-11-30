@@ -19,6 +19,14 @@ export function validateMarketState(raw:unknown,admitDerivations=true):Feed{
 
   const fields:{[key:string]:string[]}={quote:['bid','ask','bid_size','ask_size'],trade:['price','size'],bar:['open','high','low','close','volume'],correction:['original_price','corrected_price','original_size','corrected_size'],cancel:['price','size']};
   if(!fields[r.kind]||fields[r.kind].some(k=>typeof r.data[k]!=='string'||!r.data[k].trim()||!Number.isFinite(Number(r.data[k]))||Number(r.data[k])<0))throw Error('Invalid stock numeric observation');
+  if(r.kind==='bar'){
+   const {vwap,trade_count}=r.data;
+   if(vwap!==undefined&&(typeof vwap!=='string'||vwap.length>32||
+      !/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(vwap)||
+      !Number.isFinite(Number(vwap))||Number(vwap)<=0||Number(vwap)>1e15))throw Error('Invalid stock bar VWAP');
+   if(trade_count!==undefined&&(typeof trade_count!=='string'||!/^(?:0|[1-9][0-9]{0,19})$/.test(trade_count)||
+      BigInt(trade_count)>18446744073709551615n))throw Error('Invalid stock bar trade count');
+  }
  }
  if(!admitDerivations)return v;
  if(v.native_quote_analytics!==undefined){
