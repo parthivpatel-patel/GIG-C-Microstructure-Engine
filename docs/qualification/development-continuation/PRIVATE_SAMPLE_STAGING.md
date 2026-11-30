@@ -205,13 +205,26 @@ local research subject to provider terms and reported prior provider permission.
 There is no written cloud permission on record. Existing cloud manifests retain
 their separate permission gate.
 
-Once the documented processing gate is satisfied, obtain the member SHA-256
-values under the same approval and use the exact member names. Follow the
-[manifest contract](../../LOBSTER_REPRODUCIBILITY_GUIDE.md#future-private-workflow--do-not-execute-before-written-permission).
-Use `initialization: "unknown"`, session `2012-06-21`, symbol `AAPL`, and
-native and venue IDs of `1`. Leave derivative reporting disabled unless
-separately approved. Save the manifest as `lobster-manifest.json` in
-`$private`.
+Once the documented processing gate is satisfied, list the ZIP member names
+locally with `unzip -Z1 "$archive"`. Use the exact message and order-book CSV
+names shown. Stream the individual members into SHA-256 without extracting
+them. Run these lines in Bash and replace the example member names and private
+permission reference before use.
+
+```bash
+(
+  set -e -o pipefail -o noclobber
+  umask 077
+  private="$HOME/gig-private-samples"
+  archive="$private/LOBSTER_SampleFile_AAPL_2012-06-21_5.zip"
+  (cd "$private" && sha256sum --check --status "${archive##*/}.sha256")
+  message_sha=$(unzip -p "$archive" 'EXACT_MESSAGE_FILE.csv' | sha256sum | cut -d ' ' -f 1)
+  reference_sha=$(unzip -p "$archive" 'EXACT_REFERENCE_FILE.csv' | sha256sum | cut -d ' ' -f 1)
+  cat > "$private/lobster-manifest.json" <<JSON
+{"schema":"gig.lobster.local_run.v1","origin":"observed","dataset":"LOBSTER_AAPL_2012-06-21_5","session":"2012-06-21","instrument":{"symbol":"AAPL","native_id":1,"venue_id":1},"initialization":"unknown","message_sha256":"$message_sha","reference_sha256":"$reference_sha","permission":{"scope":"private-research","evidence_reference":"local-permission-record","local_processing_approved":true,"cloud_processing_approved":false,"derivative_reporting_approved":false}}
+JSON
+)
+```
 
 From the GIG checkout, with `umask 077`, run:
 
