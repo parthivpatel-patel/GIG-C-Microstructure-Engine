@@ -2,6 +2,7 @@
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
 Original XML and Inline support bounded numeric and standard string facts.
+Original XML additionally supports standard Boolean and namespace-qualified QName items.
 Original XML and Inline also admit standard plain-text footnotes.
 """
 from datetime import date, timedelta
@@ -13,7 +14,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, L, X, XL, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
-from .xbrl_typed_dimensions import TEMPORAL_TYPES
+from .xbrl_typed_dimensions import TEMPORAL_TYPES, _qname_value
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -23,6 +24,8 @@ XML = 'http://www.w3.org/XML/1998/namespace'
 XML_LANG = tag(XML, 'lang')
 LANGUAGE = re.compile(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,15}\Z')
 STRING_ITEM = tag(X, 'stringItemType')
+BOOLEAN_ITEM = tag(X, 'booleanItemType')
+QNAME_ITEM = tag(X, 'QNameItemType')
 FOOTNOTE_LINK = tag(L, 'footnoteLink')
 FOOTNOTE_ROLE = 'http://www.xbrl.org/2003/role/footnote'
 FOOTNOTE_GROUP = 'http://www.xbrl.org/2003/role/link'
@@ -128,6 +131,12 @@ def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
     return digest(proof), records
 
 
+def _serialize_qname(expanded, aliases, diagnostic):
+    if expanded['namespace'] is None:
+        raise XBRLError(diagnostic)
+    return _label(tag(expanded['namespace'], expanded['local_name']), aliases)
+
+
 def _typed_value(dimension, proof, aliases):
     member = dimension['member']
     if proof is None or proof['member_tree_sha256'] != digest(member):
@@ -139,10 +148,7 @@ def _typed_value(dimension, proof, aliases):
     if validation in ('NUMERIC_SCALAR_VALIDATED', 'BOOLEAN_LEXICAL_VALIDATED'):
         return member['text'].strip(' \t\r\n')
     if validation == 'QNAME_LEXICAL_VALIDATED':
-        expanded = scalar['expanded_value']
-        if expanded['namespace'] is None:
-            raise XBRLError('oim_typed_qname_namespace_required')
-        return _label(tag(expanded['namespace'], expanded['local_name']), aliases)
+        return _serialize_qname(scalar['expanded_value'], aliases, 'oim_typed_qname_namespace_required')
     if validation == 'XML_WHITESPACE_NORMALIZED' and scalar['resolved_type'] in OIM_STRING_TYPES:
         return scalar['normalized_value']
     if validation == 'BINARY_LEXICAL_VALIDATED' and scalar['resolved_type'] in OIM_BINARY_TYPES:
@@ -179,7 +185,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
     footprint = _xml_footnotes(root, parsed['facts'], ids)
     report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
-                              xml_language=root.attrs.get(XML_LANG, ''))
+                              xml_language=root.attrs.get(XML_LANG, ''), source_nodes=root.children)
     if footprint is not None:
         _append_footnotes(report, receipt['fact_source_ids'], footprint)
         receipt['xml_footnote_scope_sha256'] = digest(footprint)
@@ -342,30 +348,34 @@ def _append_footnotes(report, lineage, footprint):
         raise XBRLError('oim_output_budget')
 
 
-def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records, *, xml_language=None):
+def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records, *, xml_language=None, source_nodes=None):
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
     for fact in parsed['facts']:
         entry = dts['concepts'].get(fact['concept'])
-        text = xml_language is not None and entry is not None and entry['declaration']['type'] == STRING_ITEM
-        if text:
+        declared_type = entry['declaration']['type'] if entry is not None else None
+        text = xml_language is not None and declared_type == STRING_ITEM
+        scalar = source_nodes is not None and declared_type in (BOOLEAN_ITEM, QNAME_ITEM)
+        if text or scalar:
             if set(fact['attributes']) - TEXT_FACT_ATTRIBUTES:
-                raise XBRLError('oim_text_fact_attributes_outside_profile')
+                raise XBRLError('oim_text_fact_attributes_outside_profile' if text
+                                else 'oim_scalar_fact_attributes_outside_profile')
         elif set(fact['attributes']) - FACT_ATTRIBUTES:
             raise XBRLError('oim_fact_attributes_outside_profile')
         context = parsed['contexts'][fact['context_ref']]
         if dimensional_profile is None and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         unit = parsed['units'].get(fact['unit_ref'])
-        if entry is None or not text and unit is None:
+        if entry is None or not (text or scalar) and unit is None:
             raise XBRLError('oim_numeric_declaration_required')
         declaration = entry['declaration']
         kind = context['period']['kind']
         period_type = 'duration' if kind == 'forever' else kind
         if (declaration['abstract'] or declaration['substitution_group'] != tag(X, 'item')
                 or declaration['period_type'] != period_type or fact['nil'] and not declaration['nillable']):
-            raise XBRLError('oim_text_declaration_mismatch' if text else 'oim_numeric_declaration_mismatch')
+            kind_label = 'text' if text else 'scalar' if scalar else 'numeric'
+            raise XBRLError(f'oim_{kind_label}_declaration_mismatch')
         dims = {'concept': _label(fact['concept'], aliases),
                 'entity': 'cik:' + context['identifier_lexical']}
         period = _period(context['period'])
@@ -384,6 +394,21 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
                 if not LANGUAGE.fullmatch(language):
                     raise XBRLError('oim_text_language_outside_profile')
                 dims['language'] = language.lower()
+            accuracy = None
+        elif scalar:
+            lexical = fact['lexical_value']
+            if fact['nil']:
+                if lexical:
+                    raise XBRLError('oim_nil_scalar_fact_content')
+                value = None
+            elif declared_type == BOOLEAN_ITEM:
+                value = lexical.strip(' \t\r\n')
+                if value not in ('true', 'false', '1', '0'):
+                    raise XBRLError('oim_boolean_lexical')
+            else:
+                node = source_nodes[fact['ordinal']]
+                expanded = _qname_value(lexical.strip(' \t\r\n'), dict(node.ns))
+                value = _serialize_qname(expanded, aliases, 'oim_fact_qname_namespace_required')
             accuracy = None
         else:
             base, path = _resolve(declaration['type'], dts.get('type_declarations', {}), BOUNDS_PROFILE)
