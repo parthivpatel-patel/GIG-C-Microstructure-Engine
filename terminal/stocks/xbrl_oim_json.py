@@ -6,6 +6,7 @@ feature outside that subset rejects the report instead of disappearing from it.
 """
 from datetime import date, timedelta
 from decimal import Decimal
+from html import escape
 import re
 
 from .xbrl_binding import bind_declarations
@@ -171,34 +172,65 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
 
 
 def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=False,
-                   transformation_profile=None, target_name=None):
-    """Convert one bounded, undimensioned numeric Inline target using its receipts."""
+                   transformation_profile=None, target_name=None, dimensional_profile=None):
+    """Convert one bounded numeric Inline target using its original-source receipts."""
     from .inline_set import parse_document_set
 
+    if dimensional_profile not in (None, EFFECTIVE_DOMAIN_PROFILE):
+        raise XBRLError('oim_dimensional_profile_outside_scope')
     parsed = parse_document_set(documents, concepts, allow_observed=allow_observed,
-                                transformation_profile=transformation_profile, target_name=target_name)
+                                transformation_profile=transformation_profile, target_name=target_name,
+                                plain_footnotes=True)
     document_set = parsed['document_set']
     if 'fraction_scope' in document_set:
         raise XBRLError('xbrlxe:unsupportedFraction')
-    if (parsed['unsupported_nodes'] or not parsed['facts'] or 'footnotes' in document_set
-            or 'linkbase_references' in document_set):
+    if parsed['unsupported_nodes'] or not parsed['facts'] or 'linkbase_references' in document_set:
         raise XBRLError('oim_inline_nodes_outside_profile')
-    for context in parsed['contexts'].values():
-        if context['dimensions'] or context['opaque_segment']:
-            raise XBRLError('oim_dimension_outside_profile')
     ids = {fact['attributes'].get('id') for fact in parsed['facts']}
     if (len(ids) != len(parsed['facts']) or
             any(not isinstance(fact_id, str) or not NCNAME.fullmatch(fact_id) for fact_id in ids)):
         raise XBRLError('oim_inline_explicit_fact_ids_required')
-    dts = discover_inline_set(parsed, taxonomy_documents, allow_observed=allow_observed)
+    references = [entry['manifest']['permission_reference'] for entry in sorted(documents, key=lambda e: e['uri'])]
+    dts = discover_inline_set(parsed, taxonomy_documents, allow_observed=allow_observed,
+                              permission_references=references)
     if not dts['structural_closure']:
         raise XBRLError('oim_taxonomy_or_fact_scope')
-    bind_declarations(parsed, dts)
-    report, receipt = _report(parsed, dts, ids, None, None, {})
+    proof_hash, dimensional_records = (None, {})
+    if dimensional_profile is not None:
+        proof_hash, dimensional_records = _dimension_proof(parsed, dts, taxonomy_documents, None, allow_observed)
+    else:
+        bind_declarations(parsed, dts)
+    report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records)
+    if 'footnotes' in document_set:
+        footprint = document_set['footnotes']
+        _inline_footnotes(report, receipt['fact_source_ids'], footprint)
+        receipt['inline_footnote_scope_sha256'] = footprint['sha256']
     receipt['inline_target'] = target_name
     receipt['inline_source_set_sha256'] = document_set['sha256']
     receipt['inline_source_report_sha256'] = parsed['canonical_sha256']
     return report, receipt
+
+
+def _inline_footnotes(report, lineage, footprint):
+    # xBRL-JSON §5.3 maps standard footnotes to xbrl:note facts. Even
+    # plain source text must be escaped because the note value is XHTML.
+    info = report['documentInfo']
+    info['namespaces']['xbrl'] = 'https://xbrl.org/2021'
+    info['linkTypes'] = {'footnote': footprint['arcrole']}
+    info['linkGroups'] = {'_': footprint['link_role']}
+    facts = report['facts']
+    fact_ids = {source: fact_id for fact_id, source in lineage.items()}
+    for note in footprint['notes']:
+        key = note['id']
+        if key in facts:
+            raise XBRLError('oim_inline_footnote_id_collision')
+        facts[key] = {'value': escape(note['text'], quote=False).replace('\r', '&#13;'),
+                      'dimensions': {'concept': 'xbrl:note', 'noteId': key, 'language': note['language']}}
+    for relationship in footprint['relationships']:
+        fact = facts[fact_ids[relationship['source_fact_id']]]
+        fact.setdefault('links', {'footnote': {'_': []}})['footnote']['_'].append(relationship['footnote_id'])
+    if len(canonical(report)) > MAX_OUTPUT:
+        raise XBRLError('oim_output_budget')
 
 
 def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records):

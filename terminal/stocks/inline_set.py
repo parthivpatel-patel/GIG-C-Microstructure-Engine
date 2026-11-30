@@ -293,7 +293,8 @@ XML_LANG=tag('http://www.w3.org/XML/1998/namespace','lang')
 NCNAME=re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 
 
-def _value_chain(node,location,continuations,used,*,nonnumeric):
+def _value_chain(node,location,continuations,used,*,nonnumeric,plain=False):
+ if plain and node.children:raise XBRLError('oim_inline_footnote_markup_outside_profile')
  text=_text(node,nonnumeric=nonnumeric)
  segments=[location]
  next_id=node.attrs.get('continuedAt');chain=set()
@@ -305,6 +306,7 @@ def _value_chain(node,location,continuations,used,*,nonnumeric):
   if next_id not in continuations:raise XBRLError('inline_set_continuation_missing_or_wrong_kind')
   chain.add(next_id);used.add(next_id)
   part,part_location=continuations[next_id]
+  if plain and part.children:raise XBRLError('oim_inline_footnote_markup_outside_profile')
   text+=_text(part,nonnumeric=True);segments.append(part_location)
   if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
   next_id=part.attrs.get('continuedAt')
@@ -414,7 +416,7 @@ def _target_reference_blocks(blocks):
  return root_id
 
 
-def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None):
+def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None,plain_footnotes=False):
  # None retains the legacy default-only profile. An explicit empty string selects
  # the default target of a multi-target set, while an NCName selects a named target.
  if target_name is not None and (type(target_name)is not str or target_name and not NCNAME.fullmatch(target_name)):
@@ -592,7 +594,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
       not language or not re.fullmatch(r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}',language) or
       title is not None and len(title)>512):
    raise XBRLError('inline_set_footnote_profile')
-  text,segments=_value_chain(node,location,continuations,used,nonnumeric=True)
+  text,segments=_value_chain(node,location,continuations,used,nonnumeric=True,plain=plain_footnotes)
   if not text.strip():raise XBRLError('inline_set_footnote_text_required')
   note={'id':note_id,'language':language,'title':title,'text':text,'role':FOOTNOTE_ROLE,'segments':segments}
   trace_bytes+=len(canonical(note))
