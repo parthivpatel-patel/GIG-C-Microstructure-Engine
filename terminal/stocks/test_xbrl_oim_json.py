@@ -44,6 +44,23 @@ class OimJson(unittest.TestCase):
                 self.assertEqual(values, [expected])
                 self.assertEqual(len(receipt['dimensional_proof_sha256']), 64)
 
+        for lexical, attributes in (('desk:North', 'xmlns:desk="urn:authored:desk"'),
+                                    ('North', 'xmlns="urn:authored:desk"')):
+            with self.subTest(lexical=lexical):
+                report, _ = convert(**typed_entry(lexical, 's:QName', member_attrs=attributes),
+                                    dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+                fact, = report['facts'].values()
+                value, = (v for k, v in fact['dimensions'].items() if k.endswith(':DeskAxis'))
+                prefix, local = value.split(':')
+                self.assertEqual(local, 'North')
+                self.assertEqual(report['documentInfo']['namespaces'][prefix], 'urn:authored:desk')
+                self.assertNotEqual(prefix, 'desk')
+
+        with self.assertRaisesRegex(XBRLError, 'typed_qname_unbound_prefix'):
+            convert(**typed_entry('missing:North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'oim_typed_qname_namespace_required'):
+            convert(**typed_entry('North', 's:QName'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
         broken = typed_entry('<g:Nested>7</g:Nested>', 's:integer')
         with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedComplexTypedDimension'):
             convert(**broken, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)

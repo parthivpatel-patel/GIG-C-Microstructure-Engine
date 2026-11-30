@@ -113,7 +113,7 @@ def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
     return digest(proof), records
 
 
-def _typed_value(dimension, proof):
+def _typed_value(dimension, proof, aliases):
     member = dimension['member']
     if proof is None or proof['member_tree_sha256'] != digest(member):
         raise XBRLError('oim_typed_dimension_proof_incomplete')
@@ -123,7 +123,12 @@ def _typed_value(dimension, proof):
         return member['text']
     if validation in ('NUMERIC_SCALAR_VALIDATED', 'BOOLEAN_LEXICAL_VALIDATED'):
         return member['text'].strip(' \t\r\n')
-    scalar_types = {tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean'}}
+    if validation == 'QNAME_LEXICAL_VALIDATED':
+        expanded = scalar['expanded_value']
+        if expanded['namespace'] is None:
+            raise XBRLError('oim_typed_qname_namespace_required')
+        return _label(tag(expanded['namespace'], expanded['local_name']), aliases)
+    scalar_types = {tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}}
     if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in scalar_types:
         return None
     raise XBRLError('oim_typed_dimension_type_outside_profile')
@@ -229,7 +234,7 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
             if dimension['kind'] == 'explicit':
                 dims[name] = _label(dimension['member'], aliases)
             else:
-                dims[name] = _typed_value(dimension, typed.get(dimension['dimension']))
+                dims[name] = _typed_value(dimension, typed.get(dimension['dimension']), aliases)
         record = {'value': value, 'dimensions': dims}
         accuracy = _decimals(fact, value)
         if accuracy is not None:
