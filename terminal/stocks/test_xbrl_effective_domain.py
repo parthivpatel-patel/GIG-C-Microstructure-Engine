@@ -46,6 +46,57 @@ class EffectiveDomain(unittest.TestCase):
                 with self.assertRaisesRegex(XBRLError, 'member_without_supplied_domain'):
                     derive(overlapping_domains('North', root_first=root_first))
 
+    def test_shared_domain_suffix_cannot_hide_a_cross_role_directed_cycle(self):
+        for cached_first in (False, True):
+            with self.subTest(cached_first=cached_first):
+                entry = fixture('South')
+                if cached_first:
+                    schema = entry['documents'][0]['raw'].replace(b'name="Domain"', b'name="ZDomain"')
+                    edited(entry, 0, schema)
+                root = arc('dimension-domain', 'axis', 'domain', f'xd:targetRole="{ROLES[3]}"')
+                south_root = arc('dimension-domain', 'axis', 'south', f'xd:targetRole="{ROLES[3]}"')
+                roots = south_root + root if cached_first else root + south_root
+                north = arc('domain-member', 'domain', 'north', f'xd:targetRole="{ROLES[4]}"')
+                south = arc('domain-member', 'domain', 'south')
+                recurrence = arc('domain-member', 'south', 'domain', f'xd:targetRole="{ROLES[4]}"')
+                raw = entry['documents'][1]['raw'].replace(root.encode(), roots.encode())
+                edited(entry, 1, raw.replace((north + south).encode(), (south + recurrence).encode()))
+                with self.assertRaisesRegex(XBRLError, 'domain_cycle'):
+                    derive(entry)
+
+    def test_shared_domain_suffix_counts_its_full_depth(self):
+        for depth in (30, 31):
+            for cached_first in (False, True):
+                with self.subTest(depth=depth, cached_first=cached_first):
+                    entry = fixture(f'Node{depth}')
+                    nodes = range(1, depth + 1)
+                    declarations = ''.join(
+                        f'<s:element id="n{i}" name="Node{i}" substitutionGroup="x:item" x:periodType="duration"/>'
+                        for i in nodes)
+                    schema = entry['documents'][0]['raw']
+                    if cached_first:
+                        schema = schema.replace(b'name="Domain"', b'name="ZDomain"')
+                    edited(entry, 0, schema.replace(b'</s:schema>', declarations.encode() + b'</s:schema>'))
+                    locators = ''.join(f'<l:loc xl:type="locator" xl:label="n{i}" xl:href="authored.xsd#n{i}"/>'
+                                       for i in nodes)
+                    links = ''.join(arc('domain-member', 'north' if i == 1 else f'n{i - 1}', f'n{i}')
+                                    for i in nodes)
+                    root = arc('dimension-domain', 'axis', 'domain', f'xd:targetRole="{ROLES[3]}"')
+                    north_root = arc('dimension-domain', 'axis', 'north', f'xd:targetRole="{ROLES[3]}"')
+                    roots = north_root + root if cached_first else root + north_root
+                    raw = entry['documents'][1]['raw'].replace(root.encode(), roots.encode())
+                    north = arc('domain-member', 'domain', 'north', f'xd:targetRole="{ROLES[4]}"')
+                    leaf = arc('domain-member', 'north', 'leaf')
+                    raw = raw.replace(leaf.encode(), b'')
+                    # Keep the shared suffix in the same role as both roots.
+                    edited(entry, 1, raw.replace(north.encode(),
+                                 (locators + arc('domain-member', 'domain', 'north') + leaf + links).encode()))
+                    if depth == 30:
+                        self.assertTrue(proof(derive(entry))['facts'][0]['alternatives'][0]['valid'])
+                    else:
+                        with self.assertRaisesRegex(XBRLError, 'domain_depth'):
+                            derive(entry)
+
     def test_converging_inheritance_respects_consecutive_role_states(self):
         from .test_xbrl_inherited_cross_role import fixture as inherited_fixture
         from .test_xbrl_instance import NS
