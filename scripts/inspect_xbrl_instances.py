@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from terminal.verification.artifacts import read_bytes,decode,write_private
 from terminal.stocks.xbrl_instance import selected_concepts,XBRLError
 from terminal.stocks.xbrl_collection import FilingCollection,MAX_BATCH,MAX_BATCH_BYTES
-from terminal.stocks.xbrl_dimensions import INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE,PROFILES as DIMENSIONAL_PROFILES
+from terminal.stocks.xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE,INHERITED_PROFILE,OPEN_CROSS_ROLE_PROFILE,PROFILES as DIMENSIONAL_PROFILES
 from terminal.stocks.xbrl_dimensional_calculation import PROFILE as DIMENSIONAL_CALCULATIONS,BOUND_NUMERIC_PROFILE,WEIGHTED_DIMENSIONAL_PROFILE,EFFECTIVE_ROLE_CALCULATIONS,EFFECTIVE_DEFAULT_CALCULATIONS,EFFECTIVE_PARTICIPANT_CALCULATIONS
 from terminal.stocks.xbrl_types import BOUNDS_PROFILE
 from terminal.stocks.xbrl_calculation_report import WEIGHTED_PROFILE
@@ -30,7 +30,8 @@ def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,com
   raise XBRLError('xbrl_vintage_comparison_cutoff_contract')
  path=Path(batch_path).absolute();batch=decode(read_bytes(path,128*1024),numeric_policy='exact-integer')
  if oim_json and (batch.get('schema')!='gig.sec.xbrl.input_dts_batch.v1' or company_symbol is not None
-                  or statement_role is not None or dimensional_profile is not None or embedded_profile is not None
+                  or statement_role is not None or dimensional_profile not in (None,EFFECTIVE_DOMAIN_PROFILE)
+                  or embedded_profile is not None
                   or calculation_profile is not None or accounting_roles is not None):
   raise XBRLError('oim_original_xml_export_required')
  if batch.get('schema')=='gig.sec.xbrl.input_inline_set_batch.v1':return inspect_inline_sets(path,batch,as_of,allow_observed=allow_observed,dimensional_profile=dimensional_profile,company_symbol=company_symbol,statement_role=statement_role,statement_form=statement_form,statement_profile=statement_profile,embedded_profile=embedded_profile,inline_transformation_profile=inline_transformation_profile,calculation_profile=calculation_profile,calculation_role=calculation_role,accounting_roles=accounting_roles,compare_at=compare_at)
@@ -73,11 +74,14 @@ def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,com
   if (source['issuer_cik']!=collection.cik or source['origin']!=collection.origin or source['amends_accession'] is not None
       or source['accepted_at'] is None or sec.acceptance_ns(source['accepted_at'])>sec.acceptance_ns(as_of)):
    raise XBRLError('oim_filing_outside_selection')
-  report,lineage=convert(**entry,allow_observed=allow_observed)
-  return {'schema':'gig.sec.xbrl.oim_conversion_summary.v1','status':'OFFLINE_PROFILE_VALIDATED',
+  report,lineage=convert(**entry,allow_observed=allow_observed,dimensional_profile=dimensional_profile)
+  summary={'schema':'gig.sec.xbrl.oim_conversion_summary.v1','status':'OFFLINE_PROFILE_VALIDATED',
           'fact_count':len(report['facts']),'accession':source['accession'],
           'report_sha256':digest(report),'lineage_sha256':digest(lineage),'source_sha256':lineage['source_sha256'],
-          'dts_sha256':lineage['dts_sha256'],'provider_requested':False,'raw_source_retained':False},report
+          'dts_sha256':lineage['dts_sha256'],'provider_requested':False,'raw_source_retained':False}
+  if dimensional_profile is not None:
+   summary.update(dimensional_profile=dimensional_profile,dimensional_proof_sha256=lineage['dimensional_proof_sha256'])
+  return summary,report
  if dts:collection.ingest_dts_batch(entries,numeric_profile=batch['numeric_profile'],dimensional_profile=dimensional_profile,embedded_profile=embedded_profile)
  else:collection.ingest_batch(entries)
  if calculation_profile is not None:

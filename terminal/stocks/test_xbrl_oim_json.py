@@ -8,7 +8,10 @@ import unittest
 
 from scripts.inspect_xbrl_instances import main
 from .test_xbrl_binding import BASE, declaration, entry
-from .test_xbrl_instance import NS, xml
+from .test_xbrl_cross_role import fixture as cross_role_fixture
+from .test_xbrl_effective_domain import overlapping_domains
+from .test_xbrl_instance import NS, manifest, xml
+from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE
 from .xbrl_instance import XBRLError
 from .xbrl_oim_json import convert
 
@@ -80,26 +83,77 @@ class OimJson(unittest.TestCase):
         with self.assertRaisesRegex(XBRLError, 'document_digest'):
             convert(**candidate)
 
+    def dimensional_source(self, candidate):
+        raw = candidate['raw'].replace(b'<g:Assets ', b'<g:Assets decimals="0" ')
+        candidate['raw'] = raw
+        candidate['manifest'] = manifest(raw)
+        return candidate
+
+    def test_explicit_member_uses_qname_and_v23_exclusions(self):
+        candidate = self.dimensional_source(overlapping_domains())
+        with self.assertRaisesRegex(XBRLError, 'oim_dimension_outside_profile'):
+            convert(**candidate)
+        report, lineage = convert(**candidate, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        fact = next(iter(report['facts'].values()))
+        self.assertEqual(fact['dimensions']['ns4:RegionAxis'], 'ns4:Leaf')
+        self.assertEqual(report['documentInfo']['namespaces']['ns4'], NS)
+        self.assertEqual(lineage['dimensional_profile'], EFFECTIVE_DOMAIN_PROFILE)
+        self.assertEqual(len(lineage['dimensional_proof_sha256']), 64)
+        excluded = self.dimensional_source(overlapping_domains('North'))
+        with self.assertRaisesRegex(XBRLError, 'member_without_supplied_domain'):
+            convert(**excluded, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
+    def test_implicit_default_is_never_serialized(self):
+        candidate = self.dimensional_source(cross_role_fixture(None, default=True))
+        report, lineage = convert(**candidate, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        self.assertNotIn('ns4:RegionAxis', next(iter(report['facts'].values()))['dimensions'])
+        self.assertIn('dimensional_proof_sha256', lineage)
+
+    def test_rejects_mixed_context_placement_and_opaque_context(self):
+        candidate = self.dimensional_source(overlapping_domains())
+        raw = candidate['raw']
+        scenario = (b'<x:context id="I2"><x:entity><x:identifier scheme="http://www.sec.gov/CIK">'
+                    b'0000320193</x:identifier></x:entity><x:period><x:instant>2023-12-31</x:instant>'
+                    b'</x:period><x:scenario><d:explicitMember dimension="g:RegionAxis">g:Leaf'
+                    b'</d:explicitMember></x:scenario></x:context>')
+        mixed = raw.replace(b'<g:Assets ', scenario + b'<g:Assets ', 1)
+        opaque = raw.replace(b'</x:segment>', b'<g:Other/> </x:segment>')
+        for mutated, error in ((mixed, 'oim_inconsistent_dimensions_container'),
+                               (opaque, 'oim_dimension_outside_profile')):
+            with self.subTest(error=error), self.assertRaisesRegex(XBRLError, error):
+                convert(**{**candidate, 'raw': mutated, 'manifest': manifest(mutated)},
+                        dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
     def test_private_cli_emits_standard_document_and_refuses_future_cutoff(self):
-        candidate = entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>'))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'instance.xml').write_bytes(candidate['raw'])
-            document = candidate['documents'][0]
-            (root / 'authored.xsd').write_bytes(document['raw'])
-            batch = {'schema': 'gig.sec.xbrl.input_dts_batch.v1', 'issuer_cik': '0000320193',
-                     'origin': 'HISTORICAL_SYNTHETIC', 'numeric_profile': None, 'entries': [{
-                         'path': 'instance.xml', 'manifest': candidate['manifest'], 'gaap_namespace': NS,
-                         'instance_uri': candidate['instance_uri'], 'documents': [
-                             {'path': 'authored.xsd', 'uri': document['uri'], 'sha256': document['sha256']}],
-                     }]}
-            (root / 'batch.json').write_text(json.dumps(batch))
-            output = root / 'report.json'
-            args = ['--batch', str(root / 'batch.json'), '--xbrl-json', '--output', str(output)]
-            with redirect_stdout(StringIO()):
-                self.assertEqual(main([*args, '--as-of', '2023-12-31T00:00:00Z']), 2)
-            self.assertFalse(output.exists())
-            with redirect_stdout(StringIO()):
-                self.assertEqual(main([*args, '--as-of', CUTOFF]), 0)
-            self.assertEqual(json.loads(output.read_text())['facts'], convert(**candidate)[0]['facts'])
-            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        fixtures = (
+            (entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>')), None),
+            (self.dimensional_source(overlapping_domains()), EFFECTIVE_DOMAIN_PROFILE),
+        )
+        for candidate, profile in fixtures:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'instance.xml').write_bytes(candidate['raw'])
+                docs = []
+                for i, document in enumerate(candidate['documents']):
+                    filename = f'taxonomy{i}.xml'
+                    (root / filename).write_bytes(document['raw'])
+                    docs.append({'path': filename, 'uri': document['uri'], 'sha256': document['sha256']})
+                batch = {'schema': 'gig.sec.xbrl.input_dts_batch.v1', 'issuer_cik': '0000320193',
+                         'origin': 'HISTORICAL_SYNTHETIC', 'numeric_profile': None, 'entries': [{
+                             'path': 'instance.xml', 'manifest': candidate['manifest'], 'gaap_namespace': NS,
+                             'instance_uri': candidate['instance_uri'], 'documents': docs,
+                         }]}
+                (root / 'batch.json').write_text(json.dumps(batch))
+                output = root / 'report.json'
+                args = ['--batch', str(root / 'batch.json'), '--xbrl-json', '--output', str(output)]
+                if profile is not None:
+                    args.extend(('--dimensional-profile', profile))
+                with redirect_stdout(StringIO()):
+                    self.assertEqual(main([*args, '--as-of', '2023-12-31T00:00:00Z']), 2)
+                self.assertFalse(output.exists())
+                with redirect_stdout(StringIO()) as stdout:
+                    self.assertEqual(main([*args, '--as-of', CUTOFF]), 0)
+                self.assertEqual(json.loads(output.read_text())['facts'],
+                                 convert(**candidate, dimensional_profile=profile)[0]['facts'])
+                self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(stdout.getvalue()).get('dimensional_profile'), profile)

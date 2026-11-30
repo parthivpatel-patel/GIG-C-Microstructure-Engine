@@ -1,15 +1,17 @@
 """Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
-Only the numeric, undimensioned source subset is admitted. A fact or source
+Only the bounded numeric source subset is admitted. A fact or source
 feature outside that subset rejects the report instead of disappearing from it.
 """
 from datetime import date, timedelta
 from decimal import Decimal
 import re
 
+from .xbrl_binding import bind_declarations
+from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover
-from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, parse_xml, tag, validate_manifest
+from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
 from .xbrl_types import BOUNDS_PROFILE, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -69,12 +71,12 @@ def _decimals(fact, value):
     return None if number.is_zero() else int(fact['precision']) - 1 - number.adjusted()
 
 
-def _xml_ids(root):
+def _xml_ids(root, *, explicit_dimensions):
     ids = set()
     pending = [root]
     while pending:
         node = pending.pop()
-        if node.name in (tag(X, 'segment'), tag(X, 'scenario')):
+        if not explicit_dimensions and node.name in (tag(X, 'segment'), tag(X, 'scenario')):
             raise XBRLError('oim_dimension_outside_profile')
         if tag(XML, 'base') in node.attrs:
             raise XBRLError('oim_xml_base_outside_profile')
@@ -89,8 +91,30 @@ def _xml_ids(root):
     return ids
 
 
-def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=False):
+def _dimension_proof(parsed, dts, documents, instance_uri, allow_observed):
+    placements = set()
+    for context in parsed['contexts'].values():
+        if context['opaque_segment'] or any(dim['kind'] != 'explicit' for dim in context['dimensions']):
+            raise XBRLError('oim_dimension_outside_profile')
+        placements.update(dim['context_element'] for dim in context['dimensions'])
+    if len(placements) > 1:
+        raise XBRLError('oim_inconsistent_dimensions_container')
+
+    derived = corroborate(bind_declarations(parsed, dts), dts, profile=EFFECTIVE_DOMAIN_PROFILE,
+                          documents=documents, instance_uri=instance_uri, allow_observed=allow_observed)
+    proof = derived['dts_corroboration']['dimensional_validation']
+    eligible = {fact['source_fact_id'] for fact in parsed['facts']}
+    if {fact['source_fact_id'] for fact in proof['facts']} != eligible:
+        raise XBRLError('oim_dimensional_fact_proof_incomplete')
+    return digest(proof)
+
+
+def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=False,
+            dimensional_profile=None):
     """Return the xBRL-JSON document and a private, deterministic lineage map."""
+    if dimensional_profile not in (None, EFFECTIVE_DOMAIN_PROFILE):
+        raise XBRLError('oim_dimensional_profile_outside_scope')
+    explicit_dimensions = dimensional_profile is not None
     source = validate_manifest(raw, manifest, allow_observed)
     if source.get('source_url') not in (None, instance_uri):
         raise XBRLError('oim_instance_uri_mismatch')
@@ -98,12 +122,13 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     parsed = _interpret_instance(root, source, concepts)
     if parsed['unsupported_nodes'] or parsed.get('linkbase_references'):
         raise XBRLError('oim_instance_nodes_outside_profile')
-    ids = _xml_ids(root)
+    ids = _xml_ids(root, explicit_dimensions=explicit_dimensions)
     dts = discover(raw, instance_uri, source['source_sha256'], documents,
                    origin=source['origin'], permission_reference=manifest['permission_reference'],
                    allow_observed=allow_observed)
     if not dts['structural_closure'] or not parsed['facts']:
         raise XBRLError('oim_taxonomy_or_fact_scope')
+    proof_hash = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed) if explicit_dimensions else None
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
@@ -111,7 +136,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         if set(fact['attributes']) - FACT_ATTRIBUTES:
             raise XBRLError('oim_fact_attributes_outside_profile')
         context = parsed['contexts'][fact['context_ref']]
-        if context['dimensions'] or context['opaque_segment']:
+        if not explicit_dimensions and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         entry = dts['concepts'].get(fact['concept'])
         unit = parsed['units'].get(fact['unit_ref'])
@@ -136,6 +161,13 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         encoded_unit = _unit(unit, aliases)
         if encoded_unit is not None:
             dims['unit'] = encoded_unit
+        # xBRL-JSON §5.2 requires reported QNames. Defaults are implicit in
+        # the taxonomy, so only source dimensions enter the JSON dimensions.
+        for dimension in context['dimensions']:
+            name = _label(dimension['dimension'], aliases)
+            if name.startswith('xbrl:'):
+                raise XBRLError('oim_reserved_dimension_namespace')
+            dims[name] = _label(dimension['member'], aliases)
         record = {'value': value, 'dimensions': dims}
         accuracy = _decimals(fact, value)
         if accuracy is not None:
@@ -156,5 +188,8 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
               'facts': facts}
     if len(canonical(report)) > MAX_OUTPUT:
         raise XBRLError('oim_output_budget')
-    return report, {'source_sha256': source['source_sha256'], 'dts_sha256': dts['canonical_sha256'],
-                    'fact_source_ids': lineage}
+    receipt = {'source_sha256': source['source_sha256'], 'dts_sha256': dts['canonical_sha256'],
+               'fact_source_ids': lineage}
+    if proof_hash is not None:
+        receipt.update(dimensional_profile=dimensional_profile, dimensional_proof_sha256=proof_hash)
+    return report, receipt
