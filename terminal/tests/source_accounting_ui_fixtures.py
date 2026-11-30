@@ -39,8 +39,10 @@ def fixtures():
   p,g,docs,tax,concepts,manifest=inputs(profile=profile,observed=observed)
   if name=='short_year':
    from hashlib import sha256
-   fact=('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" xmlns:modern="'+MODERN_REGISTRIES[1]+
-         '" format="modern:date-month-day-year">2/29/00</ix:nonNumeric>').encode()
+   fact=(''.join('<ix:nonNumeric name="g:'+name+'" contextRef="D" xmlns:modern="'+MODERN_REGISTRIES[1]+
+         '" format="modern:'+transform+'">'+lexical+'</ix:nonNumeric>' for name,transform,lexical in (
+          ('AuthoredDate','date-month-day-year','2/29/00'),
+          ('AuthoredYearMonth','date-year-monthname-en','99 DEC')))).encode()
    docs[0]['raw']=docs[0]['raw'].replace(b'</body>',fact+b'</body>')
    original_sha=sha256(docs[0]['raw']).hexdigest()
    docs[0]['manifest']['source_sha256']=manifest['documents'][0]['sha256']=original_sha

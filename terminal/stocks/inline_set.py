@@ -63,7 +63,7 @@ def _registry_numeric(text,format_name):
 SHORT_YEAR_DATES={
  'date-month-day-year','date-day-month-year','date-year-month-day',
  'date-monthname-day-year-en','date-day-monthname-year-en',
- 'date-month-year','date-year-month','date-monthname-year-en',
+ 'date-month-year','date-year-month','date-monthname-year-en','date-year-monthname-en',
 }
 
 

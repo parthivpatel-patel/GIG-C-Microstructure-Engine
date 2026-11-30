@@ -23,6 +23,12 @@ test('retained short-year transforms use Registry 4/5 rules and remain opt-in',(
   assert.throws(()=>inlineTraceValue(trace,false,false));
   for(const text of ['2/29/01','1/1/001','2/29/00\u2028'])
    assert.throws(()=>inlineTraceValue({...trace,extracted_text:text},false,false,SHORT_YEAR_TRANSFORMATION_PROFILE));
+  const monthTrace={...trace,format:trace.format.replace('date-month-day-year','date-year-monthname-en'),
+   extracted_text:'99 DEC',transformed_lexical:'2099-12'};
+  assert.equal(inlineTraceValue(monthTrace,false,false,SHORT_YEAR_TRANSFORMATION_PROFILE),'2099-12');
+  assert.throws(()=>inlineTraceValue(monthTrace,false,false));
+  for(const text of ['099 DEC','99 Notamonth','99 DEC\u2028'])
+   assert.throws(()=>inlineTraceValue({...monthTrace,extracted_text:text},false,false,SHORT_YEAR_TRANSFORMATION_PROFILE));
  }
 });
 function replace(root:any,old:string,next:string){if(!root||typeof root!=='object'||old===next)return;for(const k of Object.keys(root)){if(root[k]===old)root[k]=next;else replace(root[k],old,next)}}

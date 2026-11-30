@@ -22,6 +22,8 @@ class RegistryNumeric(unittest.TestCase):
    ('date-monthname-day-year-en','February 29th, 4','2004-02-29'),
    ('date-day-monthname-year-en','31 DEC 99','2099-12-31'),
    ('date-monthname-year-en','Mar 1','2001-03'),
+   ('date-year-monthname-en','0 January','2000-01'),
+   ('date-year-monthname-en','99 DEC','2099-12'),
    ('date-month-year','3/00','2000-03'),
    ('date-year-month','9/12','2009-12'),
   ]
@@ -43,6 +45,8 @@ class RegistryNumeric(unittest.TestCase):
       (MODERN_REGISTRIES[1],'date-month-day-year','2/29/01'),
       (MODERN_REGISTRIES[1],'date-month-day-year','1/1/001'),
       (MODERN_REGISTRIES[1],'date-year-month','0000/2'),
+      (MODERN_REGISTRIES[1],'date-year-monthname-en','099 DEC'),
+      (MODERN_REGISTRIES[1],'date-year-monthname-en','99 Notamonth'),
       (TRANSFORMS,'datemonthdayyear','1/1/23')):
    raw=html('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" format="ixt:'+transform+'">'+lexical+'</ix:nonNumeric>',resources=True)
    with self.subTest(lexical=lexical), self.assertRaisesRegex(XBRLError,'lexical_subset'):

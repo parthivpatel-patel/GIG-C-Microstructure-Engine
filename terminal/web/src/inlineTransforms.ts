@@ -23,7 +23,7 @@ const short='([0-9]{1,2})',day=short+'(?:st|nd|rd|th|ST|ND|RD|TH)?';
 const shortYearDates=new Set([
  'date-month-day-year','date-day-month-year','date-year-month-day',
  'date-monthname-day-year-en','date-day-monthname-year-en',
- 'date-month-year','date-year-month','date-monthname-year-en',
+ 'date-month-year','date-year-month','date-monthname-year-en','date-year-monthname-en',
 ]);
 const partialDates=new Map([
  ['date-month-day','md'],['date-day-month','dm'],['date-monthname-day-en','Md'],['date-day-monthname-en','dM'],
