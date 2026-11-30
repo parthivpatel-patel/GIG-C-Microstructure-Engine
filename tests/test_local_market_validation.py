@@ -31,7 +31,7 @@ class LocalMarketValidation(unittest.TestCase):
             sidecar.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
             sidecar.chmod(0o600)
             args = SimpleNamespace(permission_reference='fixture', driver=Path(driver), reference=None,
-                                   stock_locate=None, all_locates=False, frame_count=None)
+                                   stock_locate=None, all_locates=False, frame_count=None, compare_orders=False)
             for correct in (True,False):
                 output = folder / str(correct)
                 output.mkdir()

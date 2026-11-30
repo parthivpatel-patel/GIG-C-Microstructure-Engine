@@ -130,6 +130,20 @@ def nasdaq(args, folder, output):
             scanner.append(str(args.frame_count))
     with decoded.open('rb') as source, scan.open('xb') as report:
         subprocess.run(scanner, stdin=source, stdout=report, check=True)
+    if args.compare_orders:
+        from reference_itch_selected_book import replay
+        native = json.loads(scan.read_text(encoding='utf-8'))
+        with decoded.open('rb') as source:
+            reference = replay(source, expected, args.stock_locate, args.frame_count)
+        fields = ('stock_locate', 'active_orders', 'mutations', 'order_state_sha256')
+        agree = (native['decoded_sha256'] == reference['decoded_sha256']
+                 and native['selected_book_frame_count'] == reference['selected_book_frame_count']
+                 and all(native['selected_book'][key] == reference[key] for key in fields))
+        with (output / 'order-comparison.json').open('x', encoding='utf-8') as report:
+            json.dump(dict(schema='gig.itch.selected_order_comparison.v1', agrees=agree, **reference), report)
+            report.write('\n')
+        if not agree:
+            raise ValueError('independent selected-order state differs')
     if args.reference is not None:
         executable = args.reference.absolute()
         with executable.open('rb') as stream:
@@ -160,6 +174,8 @@ def main():
     parser.add_argument('--stock-locate', type=int, help='Reconstruct the supplied Nasdaq stock locate.')
     parser.add_argument('--all-locates', action='store_true', help='Reconstruct all supplied Nasdaq locates.')
     parser.add_argument('--frame-count', type=int, help='Report selected order state after this many frames.')
+    parser.add_argument('--compare-orders', action='store_true',
+                        help='Run an independent Python order replay for a single Nasdaq locate.')
     parser.add_argument('--confirm-local-processing', action='store_true',
                         help='Affirm authorized local storage and processing for this run.')
     args = parser.parse_args()
@@ -173,6 +189,8 @@ def main():
         parser.error('--stock-locate must be a Nasdaq locate between 1 and 65535')
     if args.all_locates and (args.dataset != 'nasdaq' or args.stock_locate is not None):
         parser.error('--all-locates applies to Nasdaq without --stock-locate')
+    if args.compare_orders and args.stock_locate is None:
+        parser.error('--compare-orders requires a selected Nasdaq stock locate')
     if args.frame_count is not None and ((args.stock_locate is None and not args.all_locates)
                                          or not 1 <= args.frame_count <= 400_000_000):
         parser.error('--frame-count requires a replay scope and must be between 1 and 400000000')

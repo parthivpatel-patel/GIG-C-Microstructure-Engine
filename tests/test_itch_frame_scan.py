@@ -1,6 +1,8 @@
 """Offline checks for the pinned BinaryFILE structural scan."""
 import hashlib
 import json
+import io
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -48,6 +50,8 @@ class FrameScan(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['retained_layout_length_mismatch_count'],17)
 
     def test_selected_book_order_identity_priority_and_prefix(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+        from reference_itch_selected_book import replay
         def packet(kind, payload):
             wire=kind+b'\0\1'+b'\0'*8+payload
             return len(wire).to_bytes(2,'big')+wire
@@ -70,11 +74,15 @@ class FrameScan(unittest.TestCase):
         receipt=json.loads(result.stdout)
         self.assertEqual(receipt['selected_book']['order_state_sha256'],hashlib.sha256(expected).hexdigest())
         self.assertEqual(receipt['selected_book']['mutations'],6)
+        reference=replay(io.BytesIO(raw),hashlib.sha256(raw).hexdigest(),1)
+        self.assertEqual(reference['order_state_sha256'],receipt['selected_book']['order_state_sha256'])
         prefix=self.scan(raw,None,'1','5')
         self.assertEqual(prefix.returncode,0,prefix.stderr)
         point=json.loads(prefix.stdout)
         self.assertEqual(point['selected_book_frame_count'],5)
         self.assertEqual(point['selected_book']['mutations'],3)
+        reference_prefix=replay(io.BytesIO(raw),hashlib.sha256(raw).hexdigest(),1,5)
+        self.assertEqual(reference_prefix['order_state_sha256'],point['selected_book']['order_state_sha256'])
         self.assertEqual(self.scan(raw,None,'1','10').returncode,1)
         for malformed in (OPEN+directory+execution+CLOSE,OPEN+directory+add_bid+add_bid+CLOSE,
                           OPEN+add_bid+CLOSE):

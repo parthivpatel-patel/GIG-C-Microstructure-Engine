@@ -306,6 +306,16 @@ The mode assumes an empty selected book at the supplied Start of Messages and
 does not certify that initialization against another source. The independent
 `--reference` option still compares frame counts only.
 
+Use `--all-locates` instead of `--stock-locate` to reconstruct all supplied
+locates in one pass. The shared limits are 8 million active orders and a 1 GiB
+tracked allocation budget. That digest adds the locate as the first field of
+each row. For independent order-level comparison, use `--compare-orders`
+with `--stock-locate` and, optionally, `--frame-count`. A separate Python
+parser hashes the input and reconstructs the same selected order identities,
+prices, quantities and FIFO ordinals. The private comparison receipt records
+agreement or disagreement. The extra full-file pass can take substantially
+longer than native replay.
+
 ## Configure the SEC contact and check existing Alpaca secrets
 
 Open this repository's approved Codespace on GitHub. Use its own terminal,
