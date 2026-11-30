@@ -311,11 +311,11 @@ def _value_chain(node,location,continuations,used,*,nonnumeric):
  return text,segments
 
 
-def _footnote_relationships(footnotes,relationships,facts):
- # Inline XBRL 1.1 §§6 and 13, default fact-footnote relationships only.
+def _footnote_relationships(footnotes,relationships,source_facts,selected_facts):
+ # Inline XBRL 1.1 §§6 and 13.2: the fact's target determines which
+ # XBRL instance gets the footnote resource. Validate the whole IXDS first.
  notes={note['id']:note for note in footnotes}
- fact_ids={fact['attributes']['id']:fact['source_fact_id']for fact in facts if 'id'in fact['attributes']}
- linked=set();arcs=[];seen=set()
+ linked=set();selected_notes=set();arcs=[];seen=set()
  for node,location in relationships:
   attrs=node.attrs
   if (set(attrs)-{'fromRefs','toRefs','arcrole','linkRole','order'} or node.children or node.text().strip() or
@@ -328,19 +328,23 @@ def _footnote_relationships(footnotes,relationships,facts):
   if order is not None and not re.fullmatch(r'[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})',order):
    raise XBRLError('inline_set_footnote_relationship_order')
   if (not 1<=len(sources)<=32 or len(set(sources))!=len(sources) or
-      any(not NCNAME.fullmatch(key) or key not in fact_ids for key in sources) or
+      any(not NCNAME.fullmatch(key) or key not in source_facts for key in sources) or
       not 1<=len(targets)<=32 or len(set(targets))!=len(targets) or any(key not in notes for key in targets)):
    raise XBRLError('inline_set_footnote_relationship_endpoints')
   for source in sources:
    for target in targets:
-    origin=fact_ids[source];key=(origin,target)
+    key=(source,target)
     if key in seen:raise XBRLError('inline_set_footnote_relationship_duplicate')
     seen.add(key);linked.add(target)
-    arcs.append({'source_fact_id':origin,'footnote_id':target,'order':order,'source':location})
-    if len(arcs)>256:raise XBRLError('inline_set_footnote_relationship_budget')
+    if len(seen)>256:raise XBRLError('inline_set_footnote_relationship_budget')
+    if source in selected_facts:
+     arcs.append({'source_fact_id':selected_facts[source],'footnote_id':target,'order':order,'source':location})
+     selected_notes.add(target)
  if notes.keys()!=linked:raise XBRLError('inline_set_unlinked_footnote_unsupported')
+ if not arcs:return None
  core={'schema':'gig.sec.inline_text_footnotes.v1','arcrole':FOOTNOTE_ARCROLE,
-       'link_role':FOOTNOTE_LINK_ROLE,'notes':footnotes,'relationships':arcs}
+       'link_role':FOOTNOTE_LINK_ROLE,'notes':[n for n in footnotes if n['id'] in selected_notes],
+       'relationships':arcs}
  return {**core,'sha256':digest(core)}
 
 
@@ -500,10 +504,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    pending.extend((child,in_value or value,node.name,language)for child in reversed(node.children))
  if target_name is not None:
   if target_name not in target_facts:raise XBRLError('inline_set_selected_target_missing')
-  if target_facts!=targets.keys():raise XBRLError('inline_set_target_references_required')
+  if not target_facts.issubset(targets):raise XBRLError('inline_set_target_references_required')
   if len(targets)>8:raise XBRLError('inline_set_target_budget')
-  if len(targets)>1 and (footnote_nodes or relationship_nodes):
-   raise XBRLError('inline_set_multi_target_relationships_unsupported')
   target_root_ids={name:_target_reference_blocks(blocks)for name,blocks in targets.items()}
  elif linkbase_refs:
   namespaces={};has_root_id=False
@@ -614,7 +616,13 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   ds['limitations'][1]='Explicit target projection only;no tuples,escaped HTML or full DTS/schema validation'
  if linkbase_refs:result['document_set']['linkbase_references']=linkbase_refs
  if footnotes or relationship_nodes:
-  result['document_set']['footnotes']=_footnote_relationships(footnotes,relationship_nodes,result['facts'])
+  source_facts={node.attrs['id']for node,_,_ in fact_nodes if 'id'in node.attrs}
+  selected_facts={fact['attributes']['id']:fact['source_fact_id']
+                  for fact in result['facts'] if 'id'in fact['attributes']}
+  selected_facts.update({row['source']['id']:row['source_fact_id']
+                         for row in fractions if row['source']['id'] is not None})
+  footprint=_footnote_relationships(footnotes,relationship_nodes,source_facts,selected_facts)
+  if footprint is not None:result['document_set']['footnotes']=footprint
  if transformation_profile is not None:
   result['document_set']['transformation_profile']=transformation_profile
   result['document_set']['limitations'][0]=(

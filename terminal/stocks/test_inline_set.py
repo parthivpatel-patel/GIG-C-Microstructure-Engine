@@ -167,6 +167,33 @@ class InlineSet(unittest.TestCase):
   self.assertTrue(missing['nil']);self.assertIsNone(missing['exact_value'])
   self.assertEqual(present['exact_value'],{'numerator':'1','denominator':'2'})
 
+ def test_shared_and_target_specific_footnotes_follow_fact_targets(self):
+  facts=numeric('17',attrs=' id="main"')+numeric('29',attrs=' id="supplement" target="Supplement"')
+  notes=('<ix:footnote id="shared" xml:lang="en" continuedAt="end">Shared </ix:footnote>'
+         '<ix:footnote id="private" xml:lang="en">Supplement only</ix:footnote>')
+  raw=html(facts+notes,resources=True).replace(b'</ix:references>',
+   b'</ix:references><ix:references target="Supplement"><l:schemaRef xl:type="simple" xl:href="authored.xsd"/></ix:references>')
+  raw=raw.replace(b'</ix:resources>',
+   b'<ix:relationship fromRefs="main supplement" toRefs="shared" order="2"/><ix:relationship fromRefs="supplement" toRefs="private"/></ix:resources>')
+  tail=doc('b.xhtml',html('<ix:continuation id="end">note</ix:continuation>'))
+  docs=[doc('a.xhtml',raw),tail]
+  for target,wanted in [('',{'shared'}),('Supplement',{'shared','private'})]:
+   result=parse_document_set(docs,selected_concepts(NS),target_name=target)
+   footprint=result['document_set']['footnotes']
+   self.assertEqual({n['id']for n in footprint['notes']},wanted)
+   self.assertEqual({r['footnote_id']for r in footprint['relationships']},wanted)
+   self.assertEqual({r['source_fact_id']for r in footprint['relationships']},{result['facts'][0]['source_fact_id']})
+   self.assertEqual(footprint['notes'][0]['text'],'Shared note')
+   self.assertEqual(footprint['notes'][0]['segments'][-1]['document_uri'],tail['uri'])
+  # The default projection must still reject an invalid sibling relationship.
+  for marker,replacement,diagnostic in (
+   (b'fromRefs="supplement" toRefs="private"',b'fromRefs="missing" toRefs="private"','relationship_endpoints'),
+   (b'fromRefs="supplement" toRefs="private"',b'fromRefs="supplement" toRefs="shared"','relationship_duplicate'),
+  ):
+   bad=doc('a.xhtml',raw.replace(marker,replacement))
+   with self.subTest(diagnostic=diagnostic),self.assertRaisesRegex(XBRLError,diagnostic):
+    parse_document_set([bad,tail],selected_concepts(NS),target_name='')
+
  def test_nil_and_fact_kind_conflicts_never_become_zero_or_numeric_facts(self):
   p=parse([doc('a.xhtml',html(numeric('',format='',attrs=' xsi:nil="true"'),resources=True))]);self.assertTrue(p['facts'][0]['nil']);self.assertFalse(selected_financials(p)['history']['revenue'])
   for fact in('<ix:nonNumeric name="g:Revenues" contextRef="D">100</ix:nonNumeric>',numeric().replace(' unitRef="USD"','')):
