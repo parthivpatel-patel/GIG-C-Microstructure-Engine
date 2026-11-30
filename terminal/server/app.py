@@ -30,7 +30,7 @@ import gig_microstructure as gig
 
 MAX_BODY = 4096
 SEC_BODY_LIMITS = {'/api/v2/sec-filings/acquire': 24*1024,
-                   '/api/v2/sec-filings/analyze': 8*1024}
+                   '/api/v2/sec-filings/analyze': 16*1024}
 MAX_CLIENTS = 8
 SEND_TIMEOUT = 2.0
 ROOT = Path(__file__).resolve().parents[2]
@@ -832,9 +832,14 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         action=value.get('action')
         required={'symbol','as_of','form','action','collection_sha256'}
         if action in ('accounting','comparison'):required.add('roles')
-        if action=='comparison':required.add('previous_as_of')
+        optional=set()
+        if action=='comparison':
+            required.add('previous_as_of')
+            optional.add('previous_roles')
         if action=='calculation':required.update(('calculation_role','calculation_profile'))
-        if action not in ('accounting','inline','comparison','calculation') or set(value)!=required:
+        if (action not in ('accounting','inline','comparison','calculation')
+                or not (required <= value.keys() <= required | optional)
+                or ('previous_roles' in value and type(value['previous_roles']) is not dict)):
             return error('SEC_FILING_ANALYSIS_QUERY','explicit cutoff, filing family and analysis selection required',422)
         if analysis.busy:return error('XBRL_STATEMENT_BUSY','one bounded analytical request at a time',429)
         try:
@@ -847,7 +852,8 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             collection=stocks.visible_xbrl_collection(symbol)
             packet=await analysis.run(partial(admitted_filing_analysis,stocks,symbol,value['as_of'],
                                              value['form'],action,value.get('roles'),expected_collection_sha256=digest,
-                                             previous_as_of=value.get('previous_as_of'),calculation_role=value.get('calculation_role'),
+                                             previous_as_of=value.get('previous_as_of'),previous_role_binding=value.get('previous_roles'),
+                                             calculation_role=value.get('calculation_role'),
                                              calculation_profile=value.get('calculation_profile')))
             if not stocks.sec_filing_readiness(symbol)['ready'] or stocks.visible_xbrl_collection(symbol) is not collection:
                 return error('SEC_FILING_ANALYSIS_UNAVAILABLE','source or authorization changed during analysis',409)
