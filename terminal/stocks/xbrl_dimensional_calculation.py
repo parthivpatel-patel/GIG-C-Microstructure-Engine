@@ -92,6 +92,8 @@ def bind_dimensional_calculation_report(parsed,dts,*,role=None,rounding_mode='ro
  retained=parsed.get('dts_corroboration')
  if retained is not None and(type(retained)is not dict or retained.get('dts_sha256')!=dts['canonical_sha256']):raise XBRLError('dimcalc_original_binding')
  bound=bind_declarations(parsed,dts)
+ if parsed.get('document_set',{}).get('fraction_scope') is not None:
+  raise XBRLError('xbrlxe:unsupportedFraction')
  if numeric_profile==BOUNDS_PROFILE:
   _bound_sources(bound)
   if retained is not None:

@@ -80,6 +80,8 @@ def bind_calculation_report(parsed,dts,*,role=None,rounding_mode='round-to-neare
  proof=parsed.get('dts_corroboration')
  if proof is not None and(type(proof)is not dict or proof.get('dts_sha256')!=dts['canonical_sha256']):raise XBRLError('calculation_report_existing_binding')
  bind_declarations(parsed,dts) # Revalidate original instance/set and declaration scope.
+ if parsed.get('document_set',{}).get('fraction_scope') is not None:
+  raise XBRLError('xbrlxe:unsupportedFraction')
  if dts.get('instance_linkbase_references') or dts.get('inline_linkbase_references'):raise XBRLError('calculation_report_direct_linkbase_reference_unsupported')
  if dts.get('structural_closure')is not True or dts.get('unresolved')or dts.get('definition'):raise XBRLError('calculation_report_dts_or_dimension_scope')
  # This legacy discovery flag refers to calculation content independently handled

@@ -536,7 +536,7 @@ def selected_financials(parsed):
     row['source_fact_id']=digest({k:v for k,v in row.items()if k!='source_fact_id'})
  result['xbrl_coverage']={'dts_corroboration':parsed.get('dts_corroboration'),'excluded':skipped,'instance_sha256':parsed['canonical_sha256'],'completeness':parsed['completeness'],'filing_fiscal_metadata':'No fiscal-year/quarter inferred from calendar dates;reported context start/end and duration remain authoritative','original_received_at':source['received_at']}
  if document_set is not None:
-  result['xbrl_coverage']['document_set']={k:document_set[k]for k in('schema','sha256','documents','resource_sources','profile','target')if k in document_set}
+  result['xbrl_coverage']['document_set']={k:document_set[k]for k in('schema','sha256','documents','resource_sources','profile','target','fraction_scope')if k in document_set}
  # Returned coverage must not expose mutable admitted source/proof ownership.
  result['xbrl_coverage']=copy.deepcopy(result['xbrl_coverage'])
  return result

@@ -6,6 +6,7 @@ HTML rendering,full inline-XBRL/schema validation or complete financial statemen
 """
 import copy,re
 from datetime import date
+from fractions import Fraction
 from urllib.parse import urljoin
 from .xbrl_instance import X,L,I,XL,MAX_BYTES,MAX_FACTS,Node,tag,parse_xml,qname,identifier,validate_manifest,_interpret_instance,digest,canonical,XBRLError,linkbase_reference
 from .inline_xbrl import IX,HTML,transformed
@@ -343,6 +344,54 @@ def _footnote_relationships(footnotes,relationships,facts):
  return {**core,'sha256':digest(core)}
 
 
+FRACTION=tag(IX,'fraction')
+FRACTION_COMPONENTS={tag(IX,name):name for name in ('numerator','denominator')}
+FRACTION_REASON='INLINE_FRACTION_OUTSIDE_DECIMAL_ACCOUNTING_PROFILE'
+
+
+def _fraction_fact(node,location,locations,transformation_profile):
+ # Inline XBRL 1.1 §7. Apply each component's transform, scaling and sign
+ # independently. Keep the two source values as well as their exact ratio.
+ attrs=node.attrs
+ if set(attrs)-{'contextRef','unitRef','name','id','target',tag(I,'nil')}:
+  raise XBRLError('inline_set_fraction_attributes')
+ context_ref=identifier(attrs.get('contextRef'));unit_ref=identifier(attrs.get('unitRef'))
+ nil=attrs.get(tag(I,'nil'),'false')
+ if nil not in ('true','false','1','0'):raise XBRLError('inline_set_fraction_nil')
+ nil=nil in ('true','1')
+ components={};pending=list(reversed(node.children))
+ while pending:
+  child=pending.pop()
+  if child.name not in FRACTION_COMPONENTS:
+   if not child.name.startswith('{'+HTML+'}')or child.name.split('}',1)[1]not in PASSIVE:
+    raise XBRLError('inline_set_fraction_content')
+   pending.extend(reversed(child.children));continue
+  part=FRACTION_COMPONENTS[child.name]
+  if nil or part in components or set(child.attrs)-{'format','scale','sign'}:
+   raise XBRLError('inline_set_fraction_component')
+  text=_text(child,nonnumeric=False)
+  fmt=qname(child.attrs['format'],child)if 'format'in child.attrs else None
+  if fmt is None and not re.fullmatch(r'\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)',text.strip(' \t\r\n')):
+   raise XBRLError('inline_set_fraction_component_lexical')
+  token=text.strip(' \t\r\n')
+  if fmt is None:
+   if token.startswith(('.', '+.')):token=token.replace('.','0.',1)
+   if token.endswith('.'):token+='0'
+  scale=child.attrs.get('scale','0');sign=child.attrs.get('sign')
+  lexical=_numeric(text if fmt is not None else token,fmt,scale,sign,transformation_profile)
+  components[part]={'extracted_text':text,'transformed_lexical':lexical,'format':fmt,
+                    'scale':scale,'sign':sign,'source':locations[id(child)]}
+ ratio=None
+ if not nil:
+  if components.keys()!={'numerator','denominator'}:raise XBRLError('inline_set_fraction_components_required')
+  denominator=Fraction(components['denominator']['transformed_lexical'])
+  if not denominator:raise XBRLError('inline_set_fraction_zero_denominator')
+  exact=Fraction(components['numerator']['transformed_lexical'])/denominator
+  ratio={'numerator':str(exact.numerator),'denominator':str(exact.denominator)}
+ return {'name':qname(attrs.get('name',''),node),'reason':FRACTION_REASON,'context_ref':context_ref,
+         'unit_ref':unit_ref,'nil':nil,'components':components,'exact_value':ratio,'source':location}
+
+
 def _target_reference_blocks(blocks):
  # Inline XBRL 1.1 §12.1.2. Namespace and root ID constraints are per target.
  namespaces={};root_id=None;default_namespaces=set()
@@ -399,14 +448,15 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     if id_ in ids:raise XBRLError('inline_set_duplicate_id')
     ids[id_]=node
    is_ix=node.name.startswith('{'+IX+'}');kind=node.name.split('}',1)[1]if is_ix else None
-   if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude','footnote','relationship'):raise XBRLError('inline_set_feature_unsupported')
+   if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude','footnote','relationship','fraction','numerator','denominator'):raise XBRLError('inline_set_feature_unsupported')
    target=node.attrs.get('target','')if is_ix else ''
    if target_name is None and target:raise XBRLError('inline_set_named_target_unsupported')
    if target_name is not None and is_ix and 'target'in node.attrs and (
-       kind not in('references','nonFraction','nonNumeric')or not NCNAME.fullmatch(target)):
+       kind not in('references','nonFraction','nonNumeric','fraction')or not NCNAME.fullmatch(target)):
     raise XBRLError('inline_set_target_attribute')
-   value=kind in('nonFraction','nonNumeric','continuation','footnote')
+   value=kind in('nonFraction','nonNumeric','continuation','footnote','fraction')
    if value and in_value and not (kind=='nonFraction'and parent==NONFRACTION):raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
+   if kind in('numerator','denominator') and not in_value:raise XBRLError('inline_set_fraction_component_location')
    if kind=='exclude'and not in_value:raise XBRLError('inline_set_exclude_without_value')
    if kind=='resources':
     if target_name is not None and parent!=tag(IX,'header'):raise XBRLError('inline_set_target_resource_location')
@@ -443,7 +493,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    elif kind=='continuation':
     if 'id'not in node.attrs or set(node.attrs)-{'id','continuedAt'}:raise XBRLError('inline_set_continuation_contract')
     continuations[node.attrs['id']]=(node,location)
-   elif kind in('nonFraction','nonNumeric'):
+   elif kind in('nonFraction','nonNumeric','fraction'):
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
     target_facts.add(target)
@@ -467,14 +517,31 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     namespaces[prefix]=namespace
  if not resources or not fact_nodes:raise XBRLError('inline_set_resources_and_facts_required')
  nested_values,nested_edges=_nested_numeric_values(fact_nodes,transformation_profile)
- if target_name is not None and nested_edges:
+ if (target_name is not None or any(kind=='fraction'for _,_,kind in fact_nodes))and nested_edges:
   indexes={index:selected for selected,index in enumerate(
-   i for i,(node,_,_) in enumerate(fact_nodes)if node.attrs.get('target','')==target_name)}
+   i for i,(node,_,kind) in enumerate(fact_nodes)if kind!='fraction'and
+   (target_name is None or node.attrs.get('target','')==target_name))}
   nested_edges=[{'parent':indexes[edge['parent']],'child':indexes[edge['child']]}
                 for edge in nested_edges if edge['parent'] in indexes]
- virtual=Node(tag(X,'xbrl'),{},());virtual.children.extend(resources);traces=[];used=set();trace_bytes=0
- resource_ids={id(resource)for resource in resources}if target_name is not None else None
+ virtual=Node(tag(X,'xbrl'),{},());virtual.children.extend(resources);traces=[];fractions=[];fraction_component_locations=set();used=set();trace_bytes=0
+ resource_ids={id(resource)for resource in resources}
  for index,(node,location,kind) in enumerate(fact_nodes):
+  selected=target_name is None or node.attrs.get('target','')==target_name
+  if kind=='fraction':
+   fraction=_fraction_fact(node,location,locations,transformation_profile)
+   if fraction['name']in concepts:raise XBRLError('inline_set_fraction_selected_decimal_concept')
+   for ref,resource_name in ((fraction['context_ref'],tag(X,'context')),(fraction['unit_ref'],tag(X,'unit'))):
+    resource=ids.get(ref)
+    if resource is None or resource.name!=resource_name or id(resource)not in resource_ids:
+     raise XBRLError('inline_set_fraction_resource_reference')
+   fraction_component_locations.update((part['source']['document_uri'],part['source']['node_ordinal'])
+                                       for part in fraction['components'].values())
+   if selected:
+    fraction['source_fact_id']=digest({'document_set_sha256':set_sha,'target_name':target_name,'fraction':fraction})
+    trace_bytes+=len(canonical(fraction))
+    if trace_bytes>MAX_OUTPUT:raise XBRLError('inline_set_trace_budget')
+    fractions.append(fraction)
+   continue
   nonnumeric=kind=='nonNumeric';nil=node.attrs.get(tag(I,'nil'),'false')
   if any(k in node.attrs for k in('tupleRef','tupleID','order'))or node.attrs.get('escape','false')not in('false','0'):raise XBRLError('inline_set_fact_feature_unsupported')
   if not nonnumeric and 'continuedAt'in node.attrs:raise XBRLError('inline_set_numeric_continuation_unsupported')
@@ -519,6 +586,9 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   trace_bytes+=len(canonical(note))
   if trace_bytes>MAX_OUTPUT:raise XBRLError('inline_set_trace_budget')
   footnotes.append(note)
+ if any((loc['document_uri'],loc['node_ordinal'])not in fraction_component_locations
+        for node,loc in nodes if node.name in FRACTION_COMPONENTS):
+  raise XBRLError('inline_set_fraction_component_location')
  if used!=set(continuations):raise XBRLError('inline_set_unreferenced_continuation_unsupported')
  source=copy.deepcopy(first);source.update(source_sha256=set_sha,source_url=None,received_at=None,permission_reference_sha256=None,source_hash_kind='DERIVED_DOCUMENT_SET_MANIFEST_V1')
  result=_interpret_instance(virtual,source,concepts);result.pop('canonical_sha256');result['schema']='gig.sec.xbrl.inline_set.v1';mapping={}
@@ -529,6 +599,10 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
   fact['source_fact_id']=digest(identity);mapping[old]=fact['source_fact_id']
  for conflict in result['conflicts']:conflict['source_fact_ids']=[mapping[v]for v in conflict['source_fact_ids']]
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
+ if fractions:
+  result['unsupported_nodes'].extend(fractions)
+  result['document_set']['fraction_scope']={'status':'RETAINED_EXACT_SOURCE_FRACTIONS','count':len(fractions),
+                                             'sha256':digest(fractions),'oim_error':'xbrlxe:unsupportedFraction'}
  if nested_edges:
   result['document_set']['numeric_nesting']={'schema':NUMERIC_NESTING_SCHEMA,'edges':nested_edges}
   result['document_set']['limitations'][1]='Only direct nonFraction nesting;no named targets,tuples,escaped HTML or full DTS/schema validation'

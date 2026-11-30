@@ -35,7 +35,7 @@ def fixtures():
  accounting.append(['partial',company_source_accounting(w,'AAPL',LATE,i,partial)])
  accounting.append(['no_collection',company_source_accounting(StockWorkspace(environment={}),'AAPL',LATE,{}, {})])
  inline=[]
- for name,profile,observed,intent in [('legacy',None,False,True),('named_target',None,False,True),('transformed',TRANSFORMATION_PROFILE,False,True),('short_year',SHORT_YEAR_TRANSFORMATION_PROFILE,False,True),('without_acquisition',None,False,False),('permission_receipts',None,True,True)]:
+ for name,profile,observed,intent in [('legacy',None,False,True),('named_target',None,False,True),('exact_fraction',None,False,True),('transformed',TRANSFORMATION_PROFILE,False,True),('short_year',SHORT_YEAR_TRANSFORMATION_PROFILE,False,True),('without_acquisition',None,False,False),('permission_receipts',None,True,True)]:
   p,g,docs,tax,concepts,manifest=inputs(profile=profile,observed=observed)
   target_name=None
   if name=='named_target':
@@ -48,6 +48,14 @@ def fixtures():
     doc['raw']=updated;doc['manifest']['source_sha256']=sha256(updated).hexdigest()
     member=next(row for row in manifest['documents'] if doc['uri'].endswith('/'+row['name']))
     member['sha256']=doc['manifest']['source_sha256']
+  if name=='exact_fraction':
+   from hashlib import sha256
+   fact=b'<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD"><ix:numerator>1</ix:numerator>/<ix:denominator>3</ix:denominator></ix:fraction>'
+   docs[0]['raw']=docs[0]['raw'].replace(b'</body>',fact+b'</body>')
+   docs[0]['manifest']['source_sha256']=manifest['documents'][0]['sha256']=sha256(docs[0]['raw']).hexdigest()
+   declaration=b'<s:element name="Fraction" id="fraction" type="x:fractionItemType" substitutionGroup="x:item" x:periodType="duration"/>'
+   tax[0]['raw']=tax[0]['raw'].replace(b'</s:schema>',declaration+b'</s:schema>')
+   tax[0]['sha256']=sha256(tax[0]['raw']).hexdigest()
   if name=='short_year':
    from hashlib import sha256
    fact=(''.join('<ix:nonNumeric name="g:'+name+'" contextRef="D" xmlns:modern="'+MODERN_REGISTRIES[1]+

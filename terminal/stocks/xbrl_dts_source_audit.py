@@ -124,6 +124,8 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  if target_name is not None:
   result['inline_target']=original['document_set']['target']
   result['limitations'][0]='Original pre-binding explicit target projection;explicit concepts/original manifests/profiles required'
+ if 'fraction_scope'in original['document_set']:
+  result['fraction_scope']=original['document_set']['fraction_scope']
  if 'footnotes' in original['document_set']:
   notes=original['document_set']['footnotes']
   result['footnotes']={'sha256':notes['sha256'],'notes':len(notes['notes']),'relationships':len(notes['relationships'])}
@@ -186,7 +188,7 @@ def reconstruct_admitted_inline(e,stored,*,allow_observed=False,planned_identity
  if type(e)is not dict or not required<=set(e)<=required|{'namespace_locations','target_name'}:raise XBRLError('financial_intelligence_inline_recipe')
  _inline_preflight(e,stored,allow_observed,planned_identity,has_plan)
  parsed=parse_document_set(e['documents'],e['concepts'],allow_observed=allow_observed,transformation_profile=e['transformation_profile'],target_name=e.get('target_name'))
- if parsed['concept_profile_sha256']!=stored['concept_profile_sha256']or canonical(parsed['source'])!=canonical(stored['source'])or any(canonical(parsed[k])!=canonical(stored[k])for k in('facts','contexts','units','document_set')):raise XBRLError('financial_intelligence_inline_source_mismatch')
+ if parsed['concept_profile_sha256']!=stored['concept_profile_sha256']or canonical(parsed['source'])!=canonical(stored['source'])or any(canonical(parsed[k])!=canonical(stored[k])for k in('facts','contexts','units','document_set','unsupported_nodes')):raise XBRLError('financial_intelligence_inline_source_mismatch')
  refs=[d['manifest']['permission_reference']for d in sorted(e['documents'],key=lambda d:d['uri'])]
  graph=discover_inline_set(parsed,e['taxonomy_documents'],allow_observed=allow_observed,permission_references=refs,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'))
  if stored.get('dts_corroboration',{}).get('dts_sha256')!=graph['canonical_sha256']:raise XBRLError('financial_intelligence_inline_dts_mismatch')

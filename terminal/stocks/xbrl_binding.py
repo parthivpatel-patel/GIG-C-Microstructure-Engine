@@ -5,7 +5,7 @@ facts fail the whole batch. Custom types,dimensions/DRS,calculations and complet
 statements remain unverified;no QName/type/unit mapping is guessed here.
 """
 import copy
-from .xbrl_instance import digest,canonical,XBRLError,linkbase_href,LINKBASE_ROLES
+from .xbrl_instance import X,tag,digest,canonical,XBRLError,linkbase_href,LINKBASE_ROLES
 
 def bind_declarations(parsed,dts):
  if type(parsed)is not dict or parsed.get('schema')not in('gig.sec.xbrl.instance.v1','gig.sec.xbrl.inline_set.v1')or digest({k:v for k,v in parsed.items()if k!='canonical_sha256'})!=parsed.get('canonical_sha256'):raise XBRLError('dts_binding_instance_identity')
@@ -49,8 +49,28 @@ def bind_declarations(parsed,dts):
   if declaration['abstract']:raise XBRLError('dts_binding_abstract_fact')
   if fact['nil']and not declaration['nillable']:raise XBRLError('dts_binding_nil_not_declared')
   selected.append({'source_fact_id':fact['source_fact_id'],'concept':fact['concept'],'source_documents':entry['source_documents'],'period_type':period,'declared_type':declaration['type'],'type_validation':'NOT_PERFORMED'})
+ fraction_receipts=[]
+ if is_set and 'fraction_scope'in parsed['document_set']:
+  from .inline_set import FRACTION_REASON
+  scoped=[row for row in parsed['unsupported_nodes'] if row.get('reason')==FRACTION_REASON]
+  if parsed['document_set']['fraction_scope']!={
+      'status':'RETAINED_EXACT_SOURCE_FRACTIONS','count':len(scoped),
+      'sha256':digest(scoped),'oim_error':'xbrlxe:unsupportedFraction'} or not scoped:
+   raise XBRLError('dts_binding_fraction_scope')
+  for row in scoped:
+   entry=dts['concepts'].get(row['name'])
+   if entry is None:raise XBRLError('dts_binding_fraction_declaration_missing')
+   declaration=entry['declaration']
+   if (declaration['type']!=tag(X,'fractionItemType') or declaration['abstract'] or
+       declaration['substitution_group']!=tag(X,'item') or
+       declaration['period_type']!=parsed['contexts'][row['context_ref']]['period']['kind'] or
+       row['nil'] and not declaration['nillable']):
+    raise XBRLError('dts_binding_fraction_declaration_unsupported')
+   fraction_receipts.append({'source_fact_id':row['source_fact_id'],'concept':row['name'],
+                            'declared_type':declaration['type'],'source_documents':entry['source_documents']})
  result=copy.deepcopy(parsed);result.pop('canonical_sha256')
  result['dts_corroboration']={'profile':'SELECTED_DECLARATION_CONSISTENCY_V1','dts_sha256':dts['canonical_sha256'],'documents':dts['documents'],'selected_facts':selected,'unverified_facts':unverified,'structural_closure':dts['structural_closure'],'unresolved':dts['unresolved'],'unsupported_semantics':dts['unsupported_semantics'],'schema_type_validation':False,'complete_statements':False,'accounting_mapping':'Existing explicit selected-fact profile;not derived from presentation ordering','received_at_authority':'Original supplied receipt only;missing stays unknown'}
+ if fraction_receipts:result['dts_corroboration']['inline_fraction_declarations']=fraction_receipts
  result['dts_corroboration']['definition_relationships_present']=None if any(u['feature']=='EMBEDDED_LINKBASE_UNSUPPORTED'for u in dts['unsupported_semantics'])else bool(dts.get('definition'))
  if 'type_declarations'in dts:result['dts_corroboration']['type_declarations']=copy.deepcopy(dts['type_declarations'])
  if 'effective_relationships'in dts:result['dts_corroboration']['effective_relationships']=copy.deepcopy(dts['effective_relationships']);result['dts_corroboration']['concept_declarations']=copy.deepcopy(dts['concepts'])

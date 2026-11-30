@@ -110,6 +110,63 @@ class InlineSet(unittest.TestCase):
    with self.subTest(diagnostic=diagnostic),self.assertRaisesRegex(XBRLError,diagnostic):
     parse_document_set([doc('a.xhtml',altered)],selected_concepts(NS),target_name=target)
 
+ def test_inline_fraction_exact_value_original_components_and_oim_refusal(self):
+  from .xbrl_binding import bind_declarations
+  from .xbrl_calculation_report import bind_calculation_report
+  from .xbrl_dimensional_calculation import bind_dimensional_calculation_report
+  from .xbrl_dts import discover_inline_set
+  from .xbrl_dts_source_audit import audit_inline_dts_sources
+  from .xbrl_instance import digest
+  fraction='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="f">'
+  fraction+='<span><ix:numerator format="ixt:numdotdecimal" scale="-3">1,000</ix:numerator></span>'
+  fraction+='/<ix:denominator sign="-">3</ix:denominator></ix:fraction>'
+  docs=[doc('fraction.xhtml',html(fraction+numeric('2'),resources=True))]
+  concepts=selected_concepts(NS);parsed=parse(docs)
+  row,=parsed['unsupported_nodes']
+  self.assertEqual(row['exact_value'],{'numerator':'-1','denominator':'3'})
+  self.assertEqual(row['components']['numerator']['extracted_text'],'1,000')
+  self.assertEqual(row['components']['numerator']['transformed_lexical'],'1.000')
+  self.assertEqual(row['components']['denominator']['transformed_lexical'],'-3')
+  self.assertEqual(row['components']['denominator']['source']['document_sha256'],docs[0]['manifest']['source_sha256'])
+  self.assertEqual(parsed['document_set']['fraction_scope']['sha256'],digest([row]))
+  self.assertEqual(selected_financials(parsed)['history']['revenue'][0]['value'],'2')
+  declaration_bytes=declaration(period='duration',name='Revenues')
+  self.assertIn(b'</s:schema>',declaration_bytes)
+  declaration_bytes=declaration_bytes.replace(b'</s:schema>',
+    b'<s:element name="Fraction" id="fraction" type="x:fractionItemType" substitutionGroup="x:item" x:periodType="duration"/></s:schema>')
+  taxonomy=[{'uri':BASE+'authored.xsd','raw':declaration_bytes,'sha256':hashlib.sha256(declaration_bytes).hexdigest()}]
+  graph=discover_inline_set(parsed,taxonomy)
+  bound=bind_declarations(parsed,graph)
+  self.assertEqual(bound['dts_corroboration']['inline_fraction_declarations'][0]['source_fact_id'],row['source_fact_id'])
+  receipt=audit_inline_dts_sources(parsed,graph,docs,taxonomy,concepts=concepts)
+  self.assertEqual(receipt['fraction_scope']['sha256'],digest([row]))
+  for calculate in (bind_calculation_report,bind_dimensional_calculation_report):
+   with self.assertRaisesRegex(XBRLError,'xbrlxe:unsupportedFraction'):calculate(parsed,graph)
+  wrong=declaration_bytes.replace(b'fractionItemType',b'decimalItemType')
+  graph=discover_inline_set(parsed,[{'uri':BASE+'authored.xsd','raw':wrong,'sha256':hashlib.sha256(wrong).hexdigest()}])
+  with self.assertRaisesRegex(XBRLError,'fraction_declaration_unsupported'):bind_declarations(parsed,graph)
+
+ def test_inline_fraction_adversarial_and_nil(self):
+  start='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD"'
+  end='</ix:fraction>'
+  numerator='<ix:numerator>.5</ix:numerator>'
+  denominator='<ix:denominator>1.</ix:denominator>'
+  for authored,diagnostic in (
+   (start+'>'+numerator+denominator.replace('1.','0')+end,'zero_denominator'),
+   (start+'>'+numerator+end,'components_required'),
+   (start+'>'+numerator+numerator+denominator+end,'fraction_component'),
+   (start+'>'+numerator.replace('.5','-1')+denominator+end,'component_lexical'),
+   (start+' decimals="1">'+numerator+denominator+end,'fraction_attributes'),
+   (start+' xsi:nil="true">'+numerator+denominator+end,'fraction_component'),
+   (start+'>'+numerator+denominator+end+numerator,'component_location'),
+  ):
+   with self.subTest(diagnostic=diagnostic),self.assertRaisesRegex(XBRLError,diagnostic):
+    parse([doc('a.xhtml',html(authored,resources=True))])
+  parsed=parse([doc('nil.xhtml',html(start+' xsi:nil="true"/>'+start+'>'+numerator+denominator+end,resources=True))])
+  missing,present=parsed['unsupported_nodes']
+  self.assertTrue(missing['nil']);self.assertIsNone(missing['exact_value'])
+  self.assertEqual(present['exact_value'],{'numerator':'1','denominator':'2'})
+
  def test_nil_and_fact_kind_conflicts_never_become_zero_or_numeric_facts(self):
   p=parse([doc('a.xhtml',html(numeric('',format='',attrs=' xsi:nil="true"'),resources=True))]);self.assertTrue(p['facts'][0]['nil']);self.assertFalse(selected_financials(p)['history']['revenue'])
   for fact in('<ix:nonNumeric name="g:Revenues" contextRef="D">100</ix:nonNumeric>',numeric().replace(' unitRef="USD"','')):
