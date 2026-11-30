@@ -14,6 +14,11 @@ def fixtures():
  for name,new in [('changed',amendment(income='101',alias='101')),('unchanged',amendment()),('missing',amendment(alias=None)),('conflict',amendment(alias='101')),('unit',raw_edit(amendment(),b'>iso:USD<',b'>iso:EUR<')),('context',raw_edit(amendment(),b'>0000320193<',b'>320193<')),('calculation',raw_edit(amendment(),b'>30</ext:CashFlowTotal>',b'>80</ext:CashFlowTotal>'))]:result.append([name,compare(recipe(),new)])
  old=raw_edit(recipe(),b'<ext:InvestingCash contextRef="FD" unitRef="USD" decimals="0">20</ext:InvestingCash>',b'')
  result.append(['strict_incomplete_calculation',compare(old,amendment(),require_matching_calculations=True)])
+ w,i,b=prepared(recipe(),amendment())
+ for by_kind in b.values():
+  by_kind['cash_flow_statement']['calculation_role']='http://example.test/role/unavailable'
+ result.append(['strict_unavailable_calculation_role',company_statement_vintage_comparison(w,'AAPL',[EARLY,LATE],i,b,
+                require_matching_calculations=True)])
  result.append(['unavailable',compare(cutoffs=[BEFORE,EARLY,LATE])]);result.append(['single',compare(cutoffs=[EARLY])]);result.append(['same_filing',compare(cutoffs=[EARLY,'2024-02-05T00:00:00Z'])])
  new=amendment();d=new['documents'][2];source_doc(new,2,d['raw'].replace(b'id="ExpenseReported" name="ExpenseReported"',b'id="ExpenseReported" name="ExpenseReported" x:balance="debit"'));result.append(['declaration',compare(recipe(),new)])
  new=amendment();d=new['documents'][-1];source_doc(new,len(new['documents'])-1,d['raw'].replace(b'xl:from="a" xl:to="b"',b'xl:from="b" xl:to="a"'));result.append(['relationship',compare(recipe(),new)])

@@ -19,8 +19,9 @@ async function resign(p:StatementComparisonPacket){const {sha256,...body}=p;void
 for(const [name,raw]of generated)test(`actual Python comparison -> strict admission -> React source table: ${name}`,async()=>{
  const packet:StatementComparisonPacket=await readStatementComparison(new Blob([JSON.stringify(raw)]),'AAPL','0000320193');const html=renderToStaticMarkup(createElement(StatementComparisonView,{packet}));assert.match(html,/aria-label="Admitted statement-vintage comparison"/);assert.match(html,/restatements are not established/);assert.match(html,/do not independently authenticate the issuer/);assert.ok(html.includes(packet.sha256));for(const entry of packet.entries){assert.ok(html.includes(entry.cutoff_ns));assert.ok(html.includes(entry.sha256));if(entry.accounting.source_filing)assert.ok(html.includes(entry.accounting.source_filing.origin))}for(const comparison of packet.comparisons.slice(0,1))for(const section of Object.values(comparison.statements))for(const row of section.rows){assert.ok(html.includes(row.status));for(const side of [row.previous,row.current])if(side){assert.ok(html.includes(side.source_sha256));assert.ok(html.includes(side.row_sha256))}}if(packet.comparisons.slice(0,1).some(c=>Object.values(c.statements).some(s=>s.rows.length))){assert.match(html,/scope="col"/);assert.match(html,/scope="row"/);assert.match(html,/tabindex="0"/)}
 });
-test('strict historical comparison rejects a re-signed value claim with an incomplete source calculation',async()=>{
- const packet=structuredClone(generated.find(([name])=>name==='strict_incomplete_calculation')![1]);
+for(const scenario of ['strict_incomplete_calculation','strict_unavailable_calculation_role'])
+test(`strict historical comparison rejects a re-signed value claim: ${scenario}`,async()=>{
+ const packet=structuredClone(generated.find(([name])=>name===scenario)![1]);
  const row=packet.comparisons[0].statements.cash_flow_statement.rows.find(r=>r.concept.endsWith('}CashFlowTotal'))!;
  assert.equal(row.status,'CALCULATION_COMPATIBILITY_NOT_ESTABLISHED');
  assert.equal(row.reported_values_comparable,false);

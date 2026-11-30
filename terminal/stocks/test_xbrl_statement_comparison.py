@@ -129,6 +129,22 @@ class StatementVintageComparison(unittest.TestCase):
   self.assertEqual(row['current_calculations'][0]['calculation']['status'],'UNSUPPORTED_ACCURACY')
   self.assertEqual(row['status'],'CALCULATION_COMPATIBILITY_NOT_ESTABLISHED')
   self.assertFalse(row['reported_values_comparable'])
+ def test_explicitly_requested_calculation_role_cannot_be_absent_in_both_vintages(self):
+  w,source,bindings=prepared(recipe(),amendment())
+  for by_kind in bindings.values():
+   by_kind['cash_flow_statement']['calculation_role']='http://example.test/role/unavailable'
+  for strict in (False,True):
+   result=company_statement_vintage_comparison(w,'AAPL',[EARLY,LATE],source,bindings,
+                                                require_matching_calculations=strict)
+   row=change(result,'CashFlowTotal','cash_flow_statement')
+   self.assertEqual(row['status'],'CALCULATION_COMPATIBILITY_NOT_ESTABLISHED' if strict else
+                    'REPORTED_NUMERIC_VALUE_UNCHANGED')
+   self.assertIs(row['reported_values_comparable'],not strict)
+   self.assertEqual(row['previous_calculations'],[])
+   self.assertEqual(row['current_calculations'],[])
+   for entry in result['entries']:
+    self.assertEqual(entry['accounting']['statements']['cash_flow_statement']['calculation_role_status'],
+                     'SOURCE_ROLE_NOT_IN_SELECTED_FILING')
  def test_changed_explicit_role_bindings_are_not_semantically_inferred(self):
   w,i,b=prepared(recipe(),amendment());b[B]['income_statement']['accounting_role']=None;r=company_statement_vintage_comparison(w,'AAPL',[EARLY,LATE],i,b);self.assertEqual({v['status']for v in changes(r)},{'ROLE_BINDING_CHANGED'});self.assertTrue(all(not v['reported_values_comparable']for v in changes(r)))
  def test_unknown_or_missing_latest_originals_never_fall_back_to_older_source(self):
