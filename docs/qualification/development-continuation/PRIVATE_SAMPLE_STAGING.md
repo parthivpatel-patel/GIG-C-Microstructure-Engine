@@ -295,6 +295,17 @@ workflow builds the local-only manifest and validates the exact archive and
 member hashes before running the native driver. It leaves cloud processing
 and derivative reporting disabled.
 
+For a selected-stock Nasdaq replay, append `--stock-locate N`, using the
+locate from that file's Stock Directory. To compare at an exact prefix, also
+append `--frame-count N`, the number of frames from the beginning of the file.
+The scanner still verifies the full source pin and reports only a SHA-256 of
+the selected active orders. Its digest input is one row per active order, sorted
+by numeric order reference, with comma-separated reference, wire side, Price(4),
+remaining shares and zero-based priority frame ordinal. Each row ends with LF.
+The mode assumes an empty selected book at the supplied Start of Messages and
+does not certify that initialization against another source. The independent
+`--reference` option still compares frame counts only.
+
 ## Configure the SEC contact and check existing Alpaca secrets
 
 Open this repository's approved Codespace on GitHub. Use its own terminal,
