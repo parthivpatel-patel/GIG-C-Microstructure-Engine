@@ -13,9 +13,26 @@ ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 from lobster_synthetic import rows,write,manifest
 import run_lobster_validation as runner
 import lobster_archive
+from unittest.mock import patch
 DRIVER=sys.argv.pop(1) if len(sys.argv)>1 else str(ROOT/'build/phase9-clean-debug/gig_lobster_validate')
 
 class Workflow(unittest.TestCase):
+    def test_local_permission_is_separate_and_refuses_managed_execution(self):
+        m=manifest(b'authored-message',b'authored-reference')
+        m.update(schema=runner.LOCAL_SCHEMA,origin='observed')
+        m['permission'].update(local_processing_approved=True,cloud_processing_approved=False,
+                               derivative_reporting_approved=False)
+        runner.validate_manifest(m)
+        with patch.dict('os.environ',{},clear=True):
+            self.assertTrue(runner.processing_allowed(m,local_only=True))
+            self.assertFalse(runner.processing_allowed(m))
+        with patch.dict('os.environ',{'CODESPACES':'true'},clear=True):
+            result=runner.run(m,'absent','absent','absent',local_only=True)
+            self.assertFalse(result['input_opened'])
+            self.assertFalse(lobster_archive.inspect('absent',m,'0'*64,local_only=True)['input_opened'])
+        m['permission']['cloud_processing_approved']=True
+        with self.assertRaisesRegex(ValueError,'local-only permission'):
+            runner.validate_manifest(m)
     def setUp(self):self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name);self.messages,self.books=rows()
     def execute(self,messages=None,books=None,**kwargs):
         m,mp,bp=write(self.root/str(len(list(self.root.iterdir()))),self.messages if messages is None else messages,self.books if books is None else books)

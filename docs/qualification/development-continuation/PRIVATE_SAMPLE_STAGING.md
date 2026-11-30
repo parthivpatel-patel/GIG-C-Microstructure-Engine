@@ -184,11 +184,15 @@ exchange-certified matching reference or initial-order snapshot for this file.
 
 ## 4. Validate and replay LOBSTER after the applicable processing gate clears
 
-The CLI requires a private `gig.lobster.run.v1` manifest with approved processing
-scope, a permission reference, and exact hashes for the two CSV members. The
-existing `cloud_processing_approved` contract currently gates **all observed
-CLI runs**. A local machine or the fact that the archive is public does not
-justify flipping that field. Stop at staging if that scope remains unresolved.
+Use `gig.lobster.local_run.v1` and pass `--local-only` on the approved
+local machine. In the manifest's permission object, set
+`local_processing_approved: true` only within the permitted provider scope,
+and keep `cloud_processing_approved` and `derivative_reporting_approved` false.
+The CLI refuses the local contract in known hosted environments. The operator
+must still verify that the machine and storage are local. The owner authorized
+local research subject to provider terms and reported prior provider permission.
+There is no written cloud permission on record. Existing cloud manifests retain
+their separate permission gate.
 
 Once the documented processing gate is satisfied, obtain the member SHA-256
 values under the same approval and use the exact member names. Follow the
@@ -205,7 +209,7 @@ private="$HOME/gig-private-samples"
 archive="$private/LOBSTER_SampleFile_AAPL_2012-06-21_5.zip"
 python3 scripts/lobster_archive.py "$private/lobster-manifest.json" "$archive" \
   --sha256 "$(cut -d ' ' -f 1 "$archive.sha256")" \
-  --extract-to "$private/lobster-extracted" \
+  --local-only --extract-to "$private/lobster-extracted" \
   --report "$private/lobster-inventory.json"
 ```
 
@@ -217,7 +221,7 @@ names below and retain the results privately.
 python3 scripts/run_lobster_validation.py "$private/lobster-manifest.json" \
   "$private/lobster-extracted/EXACT_MESSAGE_FILE.csv" \
   "$private/lobster-extracted/EXACT_REFERENCE_FILE.csv" \
-  --driver build/debug/gig_lobster_validate \
+  --local-only --driver build/debug/gig_lobster_validate \
   --output "$private/lobster-analysis.json"
 ```
 

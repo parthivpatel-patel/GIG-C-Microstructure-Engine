@@ -10,12 +10,12 @@ import struct
 import tempfile
 import time
 import zipfile
-from run_lobster_validation import validate_manifest,ROOT
+from run_lobster_validation import validate_manifest,processing_allowed,ROOT
 
 
-def inspect(path,manifest,expected_sha256,output=None):
+def inspect(path,manifest,expected_sha256,output=None,*,local_only=False):
     validate_manifest(manifest)
-    if manifest['origin']=='observed' and not manifest['permission']['cloud_processing_approved']:
+    if not processing_allowed(manifest,local_only=local_only):
         return dict(status='BLOCKED_PERMISSION',input_opened=False)
     if manifest['origin']=='observed' and (Path(path).resolve().is_relative_to(ROOT) or (output is not None and Path(output).resolve().is_relative_to(ROOT))):raise ValueError('private archive/data must remain outside Git')
     if output is not None and Path(output).exists():raise ValueError('private output already exists')
@@ -97,13 +97,13 @@ def inspect(path,manifest,expected_sha256,output=None):
 def main():
     import argparse
     from run_lobster_validation import load_manifest
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('manifest');p.add_argument('archive');p.add_argument('--sha256',required=True);p.add_argument('--extract-to');p.add_argument('--report');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('manifest');p.add_argument('archive');p.add_argument('--sha256',required=True);p.add_argument('--extract-to');p.add_argument('--report');p.add_argument('--local-only',action='store_true');a=p.parse_args()
     try:
         m=load_manifest(a.manifest)
-        if m['origin']=='observed' and m['permission']['cloud_processing_approved']:
+        if m['origin']=='observed' and processing_allowed(m,local_only=a.local_only):
             if not a.report or Path(a.report).resolve().is_relative_to(ROOT):
                 raise ValueError('observed inspection requires a private report outside Git')
-        result=inspect(a.archive,m,a.sha256,a.extract_to)
+        result=inspect(a.archive,m,a.sha256,a.extract_to,local_only=a.local_only)
         if a.report and result['status']!='BLOCKED_PERMISSION':
             fd=os.open(a.report,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             with os.fdopen(fd,'wb') as f:f.write((json.dumps(result,sort_keys=True,indent=2)+'\n').encode())
