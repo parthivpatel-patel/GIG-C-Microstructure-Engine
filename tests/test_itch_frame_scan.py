@@ -94,6 +94,16 @@ class FrameScan(unittest.TestCase):
         self.assertEqual(receipt['directory_count'],2)
         self.assertEqual(receipt['active_orders'],2)
         self.assertEqual(receipt['order_state_sha256'],hashlib.sha256(b'1,11,B,10000,10,3\n2,30,S,10200,9,4\n').hexdigest())
+        for limit in (None, 4):
+            args = ('--all-locates',) if limit is None else ('--all-locates', str(limit))
+            native = json.loads(self.scan(raw, None, *args).stdout)
+            reference = replay(io.BytesIO(raw), hashlib.sha256(raw).hexdigest(), 0, limit)
+            self.assertEqual(native['market_book_frame_count'], reference['market_book_frame_count'])
+            for field in ('directory_count', 'active_orders', 'mutations', 'order_state_sha256'):
+                self.assertEqual(native['market_book'][field], reference[field])
+        invalid = raw[:-len(CLOSE)] + second(execution) + CLOSE
+        with self.assertRaisesRegex(ValueError, 'unknown live order'):
+            replay(io.BytesIO(invalid), hashlib.sha256(invalid).hexdigest(), 0)
         self.assertEqual(self.scan(raw[:-len(CLOSE)]+second(execution)+CLOSE,None,'--all-locates').returncode,1)
 
 
