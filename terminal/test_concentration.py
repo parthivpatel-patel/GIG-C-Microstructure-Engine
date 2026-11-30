@@ -80,7 +80,7 @@ class Concentration(unittest.TestCase):
         s=authored([1]);out=calculate(s)
         self.assertEqual(out['source']['parents']['dataset'],'independent-concentration-test')
         self.assertEqual(out['source']['origin'],'HISTORICAL_SYNTHETIC')
-        self.assertIn('NOT_ORIGINAL_REQUIREMENT_ACCEPTANCE',out['contract_status'])
+        self.assertIn('HISTORICAL_A19_UNRESOLVED',out['contract_status'])
         s['origin']='UNAVAILABLE';out=calculate(s)
         self.assertEqual(out['reason'],'source_unavailable');self.assertIsNone(out['hhi'])
 

@@ -1,7 +1,8 @@
-# A19 prospective estimator for owner approval
+# A19 owner-approved prospective estimator
 
-**Decision requested.** Approve supplied-depth quantity concentration v1 as the
-prospective research definition for the current engine. The retained H02 text
+**Owner decision.** The owner approved this supplied-depth quantity concentration
+v1 definition for prospective research use, including both-side depth 10, the
+single-bucket convention and explicit supplied-subset coverage. The retained H02 text
 names liquidity concentration without specifying an estimator. An approval now
 would apply from the recorded decision date. Historical A19 remains unresolved
 unless its original authority is recovered. [H08 and H02 trace](H08_REQUIREMENT_TRACE.md)
@@ -74,8 +75,3 @@ instrument/source, sampling, tick, side and depth conventions, with comparable
 coverage. Report actual coverage separately. The score supplies no inference
 about hidden orders, order ownership, consolidated depth, time-averaged
 liquidity, trading readiness or returns.
-
-Suggested approval text for the owner: “Approve the supplied-depth quantity HHI
-and normalization in A19_PROSPECTIVE_ESTIMATOR.md for prospective research use,
-including the default both-side depth of 10, the single-bucket convention and
-explicit subset coverage. Keep historical A19 acceptance open.”

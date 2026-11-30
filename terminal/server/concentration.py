@@ -18,7 +18,7 @@ def calculate(state,side='both',depth=10):
     parents=state.get('provenance',{})
     source['parents']={k:parents.get(k) for k in ('dataset','fixture_sha256','recording_sha256','clock')}
     result={'schema':'gig.research.supplied_depth_concentration.v1',
-            'contract_status':'PROPOSED_RESEARCH_NOT_ORIGINAL_REQUIREMENT_ACCEPTANCE',
+            'contract_status':'OWNER_APPROVED_PROSPECTIVE_RESEARCH_HISTORICAL_A19_UNRESOLVED',
             'status':'UNAVAILABLE','reason':None,'side':side,'requested_depth_per_side':depth,
             'hhi':None,'normalized_hhi':None,'selected_levels':0,'source':source,
             'units':'dimensionless quantity shares squared;not price/notional concentration',

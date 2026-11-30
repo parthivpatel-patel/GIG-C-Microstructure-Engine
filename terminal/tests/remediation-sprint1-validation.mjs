@@ -14,10 +14,10 @@ try{
  const navigation=p.getByRole('navigation',{name:'Research sections',exact:true});
  await navigation.getByRole('button',{name:'Order Book',exact:true}).click();
  for(let i=0;i<3;i++)await p.getByRole('button',{name:'Step replay',exact:true}).click();
- const panel=p.getByRole('region',{name:'Proposed supplied-depth concentration',exact:true});
+ const panel=p.getByRole('region',{name:'Supplied-depth concentration',exact:true});
  await panel.getByTestId('concentration-result').waitFor();
  const source=await(await p.request.get(base+'/api/v2/research/concentration')).json();
- assert.equal(source.contract_status,'PROPOSED_RESEARCH_NOT_ORIGINAL_REQUIREMENT_ACCEPTANCE');
+ assert.equal(source.contract_status,'OWNER_APPROVED_PROSPECTIVE_RESEARCH_HISTORICAL_A19_UNRESOLVED');
  assert.equal(source.source.origin,'HISTORICAL_SYNTHETIC');checks.push('Native-backed readonly research metric retains source and proposal status');
  for(const width of [390,1280]){
   await p.setViewportSize({width,height:900});
