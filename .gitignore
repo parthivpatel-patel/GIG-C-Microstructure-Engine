@@ -1,0 +1,66 @@
+build/
+build-*/
+.cache/
+.vscode/
+.idea/
+*.o
+*.obj
+*.exe
+*.a
+*.so
+*.dll
+*.dylib
+
+# Python research packaging and local validation
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+
+# Private historical market data: keep outside the repository whenever possible.
+private-market-data/
+private_market_data/
+market-data-private/
+LOBSTER_SampleFile*.zip
+*_message_[0-9]*.csv
+*_orderbook_[0-9]*.csv
+*_message_[0-9]*.csv.gz
+*_orderbook_[0-9]*.csv.gz
+
+# Terminal dependency/build caches and private recordings
+node_modules/
+terminal/.runtime/
+terminal/recordings/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Owner-private opt-in historical snapshot storage (never source artifacts).
+.gig-history/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Owner contact and SEC startup policy configuration (never source artifacts).
+.gig-sec/
+
+# Owner-private calendar evidence (never credentials or repository data).
+.gig-session/
+
+# Owner-permitted private market identity catalogs.
+.gig-symbols/
+
+# Explicitly authorized private observation ledger.
+.gig-observations/
+
+# Private authored paper-sandbox state; never broker/provider records
+.gig-paper-demo/
+
+# Independently gated future paper-provider audit state;never credentials
+.gig-paper-provider/
+
+# Explicitly approved private SEC filing/DTS ingestion revisions.
+.gig-sec-xbrl/

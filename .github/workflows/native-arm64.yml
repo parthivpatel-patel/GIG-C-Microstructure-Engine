@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   build-and-test:
-    if: inputs.free_usage_verified && github.ref == 'refs/heads/feat/bootstrap-cpp20-engine'
+    if: inputs.free_usage_verified && (github.ref == 'refs/heads/feat/bootstrap-cpp20-engine' || github.ref == 'refs/heads/feat/atlas-final-release' || github.ref == 'refs/heads/development/gig-ui-redesign')
     timeout-minutes: 60
     runs-on: ubuntu-24.04-arm
     strategy:
@@ -20,7 +20,9 @@ jobs:
         compiler: [gcc, clang]
         preset: [debug, release, asan-ubsan]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0; official immutable tag, Node24
+        with:
+          persist-credentials: false
       - name: Authenticate fresh native runner and source
         shell: bash
         run: |
@@ -63,21 +65,28 @@ jobs:
         run: |
           if [ "${{ matrix.compiler }}" = gcc ] && [ "${{ matrix.preset }}" = release ]; then
             cmake --preset release -DZLIB_ROOT="$GIG_CI_ZLIB_ROOT" -DGIG_BUILD_PYTHON=ON -DPython3_EXECUTABLE="${{ github.workspace }}/.venv/bin/python" -Dpybind11_DIR="$(.venv/bin/python -m pybind11 --cmakedir)"
+          elif [ "${{ matrix.preset }}" = asan-ubsan ]; then
+            # Keep instrumentation, debug symbols and assertions; avoid -O0's
+            # repeated serialization/hash overhead on native ARM64 sanitizers.
+            cmake --preset asan-ubsan -DZLIB_ROOT="$GIG_CI_ZLIB_ROOT" -DCMAKE_CXX_FLAGS_DEBUG="-g -O1"
           else
             cmake --preset ${{ matrix.preset }} -DZLIB_ROOT="$GIG_CI_ZLIB_ROOT"
           fi
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
+        env:
+          GIG_PROFILE_TRACE: '1'
         shell: bash
         run: |
-          /usr/bin/time -v ctest --preset ${{ matrix.preset }} --output-junit "${{ github.workspace }}/build/${{ matrix.preset }}/tests.xml"
+          python3 tests/test_profile_probe_diagnostics.py
+          /usr/bin/time -v ctest --preset ${{ matrix.preset }} --test-output-size-passed 16384 --test-output-size-failed 65536 --output-junit "${{ github.workspace }}/build/${{ matrix.preset }}/tests.xml"
           python3 - <<'PY'
           import json, pathlib, xml.etree.ElementTree as ET
           root = ET.parse(pathlib.Path('build/${{ matrix.preset }}/tests.xml')).getroot()
           counts = {key: int(root.get(key, '0')) for key in ('tests', 'failures', 'skipped', 'disabled')}
           python_enabled = '${{ matrix.compiler }}' == 'gcc' and '${{ matrix.preset }}' == 'release'
-          if counts['tests'] != (157 if python_enabled else 154) or any(counts[k] for k in ('failures', 'skipped', 'disabled')):
+          if counts['tests'] != (165 if python_enabled else 161) or any(counts[k] for k in ('failures', 'skipped', 'disabled')):
             raise SystemExit('required CTest outcomes missing, failed, skipped or disabled')
           expected = {
             'itch.independent_reference': '142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e',
@@ -90,7 +99,9 @@ jobs:
             'itch.hy_reference': 'ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af',
           }
           cases = {case.get('name'): case for case in root.findall('testcase')}
-          if python_enabled and not {'python.research_interface', 'python.export_contracts', 'python.schema_compatibility'} <= cases.keys():
+          if 'market_data.aggregate_depth' not in cases:
+              raise SystemExit('required native aggregate-depth test missing')
+          if python_enabled and not {'python.research_interface', 'python.export_contracts', 'python.schema_compatibility', 'python.itch_durable_recovery'} <= cases.keys():
             raise SystemExit('required Python tests missing')
           for name, digest in expected.items():
             if digest not in ''.join(cases[name].itertext()):
@@ -113,6 +124,25 @@ jobs:
           build/wheel-consumer/bin/python tests/test_python.py
           build/wheel-consumer/bin/python tests/test_export_contracts.py
           build/wheel-consumer/bin/python examples/python_research.py
+      - name: Native-backed terminal fixture qualification (no provider connections)
+        if: matrix.compiler == 'gcc' && matrix.preset == 'release'
+        env:
+          GIG_LIVE_ENABLED: '0'
+          GIG_COINBASE_ENABLED: '0'
+          GIG_SEC_ENABLED: '0'
+          GIG_ALPACA_ENABLED: '0'
+          GIG_ALPACA_IEX_STREAM_ENABLED: '0'
+          GIG_ALPACA_LIVE_ENABLED: '0'
+          GIG_PAPER_EXECUTION_ENABLED: '0'
+          GIG_TERMINAL_NATIVE_BUILD: ${{ github.workspace }}/build/release
+          GIG_TERMINAL_L2_RECORDINGS: ${{ runner.temp }}/gig-terminal-recordings
+        run: |
+          build/wheel-consumer/bin/python -m pip install -r terminal/server/requirements.txt
+          build/wheel-consumer/bin/python -c 'import platform; assert platform.machine() == "aarch64"'
+          /usr/bin/time -v build/wheel-consumer/bin/python terminal/tests/run_native_suite.py --expected-tests 274
+          PYTHONPATH="${{ github.workspace }}/terminal/tests/offline_guard:${{ github.workspace }}" build/wheel-consumer/bin/python terminal/tests/run_final_qualification.py
+          PYTHONPATH="${{ github.workspace }}/terminal/tests/offline_guard:${{ github.workspace }}" build/wheel-consumer/bin/python terminal/tests/run_production_hardening.py
+          PYTHONPATH="${{ github.workspace }}/terminal/tests/offline_guard:${{ github.workspace }}" build/wheel-consumer/bin/python terminal/tests/run_institutional_sprint2.py
       - name: Source archive reproducibility and integrity
         if: matrix.compiler == 'gcc' && matrix.preset == 'release'
         shell: bash

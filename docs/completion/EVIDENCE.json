@@ -1,0 +1,2560 @@
+{
+  "schema": "gig.atlas.completion.offline.v1",
+  "date": "2026-10-26 America/New_York",
+  "baseline": "9a5ad1b013ab30d2697a9e55686a53f256acad2d",
+  "branch": "feat/atlas-final-release",
+  "implementation_commits": [
+    "5919729e7ab906bd83bd0560f7fd6560b60459b5",
+    "27433e147f6e91efcff685f446a531f4843585ae",
+    "ca5cd02a869c21888850adc63e53d69fa30fa6e6",
+    "5b9ce7669b69537088962ad757a6e24ec929965a"
+  ],
+  "verified_remote_source_checkpoint": "5b9ce7669b69537088962ad757a6e24ec929965a",
+  "unchanged_main": "12f3a53943dc245e36f2cbbc35b9910fb21c0718",
+  "classification": "AUTHORED_SYNTHETIC_AND_DEFAULT_GATED_NATIVE_APPLICATION_NOT_LIVE_MARKET_QUALIFICATION",
+  "provider_readiness": {
+    "sec_user_agent_present": false,
+    "sec_ready": false,
+    "alpaca_credential_pair_present": false,
+    "alpaca_explicit_live_enabled": false,
+    "values_printed": false,
+    "provider_network_attempted": false
+  },
+  "provider_requests": 0,
+  "new_head_arm64_qualified": false,
+  "hosted_ci_claimed": false,
+  "native_sources_changed": false,
+  "native_binaries_recompiled": false,
+  "native_matrix": {
+    "configurations": [
+      {
+        "configuration": "gcc-release",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "28",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      },
+      {
+        "configuration": "gcc-debug",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "82",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      },
+      {
+        "configuration": "gcc-sanitizer",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "131",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      },
+      {
+        "configuration": "clang-release",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "26",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      },
+      {
+        "configuration": "clang-debug",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "79",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      },
+      {
+        "configuration": "clang-sanitizer",
+        "passed": 155,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": "127",
+        "canonical_matches": 8,
+        "artifact_build_reused_not_recompiled": true
+      }
+    ],
+    "total_passed": 930,
+    "canonical_expected_and_observed_all_six": {
+      "itch.independent_reference": "142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e",
+      "itch.context_reference": "58d6a2f6fd574bc8041676964307ac606422dcebba780bc10166b3019b99476e",
+      "itch.l3_reference": "bb16d4ba9e400ee8f2bc40707de5aa89d0b0955819b4f1f45ca2cdf82cac7991",
+      "itch.streaming_reference": "be5d6f5a15fa1dc77560e0a815b8397a605eab369fa66f44df12e5ed9b04a4d5",
+      "itch.validation_demo_reference": "4ebdd734b5f11e368be1525f95a93070893ec14e9caafb161583807c88d23520",
+      "itch.auction_reference": "76ad62693c22631e4be0842f44029d779211451a395e8538d70450ae7015ebc6",
+      "itch.admin_reference": "87556148fdc43cb7d3c073aa5a5fa9a0b9a6368c15a5182edb72bced17957d03",
+      "itch.hy_reference": "ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af"
+    }
+  },
+  "python_cohorts": [
+    {
+      "name": "terminal-release",
+      "passed": 274,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/terminal-release.log",
+        "bytes": 40306,
+        "sha256": "d2054b9291b9f272da25a51fb143da3d963b60091252e618afc8e979a7968c96"
+      }
+    },
+    {
+      "name": "terminal-debug",
+      "passed": 274,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/terminal-debug.log",
+        "bytes": 40306,
+        "sha256": "1721dd12ad8c81daa7281acf69a7df091a9aebfa044e4709c054edf7039efadd"
+      }
+    },
+    {
+      "name": "terminal-sanitizer",
+      "passed": 274,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/terminal-sanitizer.log",
+        "bytes": 41063,
+        "sha256": "b8acc5235947663088e8d5ba9efb3922447c846facd59a8f47c5ee424c8b8abe"
+      }
+    },
+    {
+      "name": "stocks-release",
+      "passed": 114,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/stocks-release.log",
+        "bytes": 18740,
+        "sha256": "677dd86c5d6f018a2a240219e72e91c70b23e5c02a9069b315e92caa4235c37f"
+      }
+    },
+    {
+      "name": "stocks-debug",
+      "passed": 114,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/stocks-debug.log",
+        "bytes": 18740,
+        "sha256": "1d7cf477c6217b08e412e67c2e88555cece53bd2bd73c5331640a524c0b2385a"
+      }
+    },
+    {
+      "name": "stocks-sanitizer",
+      "passed": 114,
+      "failed": 0,
+      "skipped": 0,
+      "artifact": {
+        "path": "build/completion/stocks-sanitizer.log",
+        "bytes": 18758,
+        "sha256": "a06a9f25e87c7dbf21f4beeb57e0a4b98f485e74e70004fd299a07e351c012b5"
+      }
+    }
+  ],
+  "other_final_cohorts": {
+    "security": 46,
+    "verified_local_tls_wss": 8,
+    "frontend": 22,
+    "old_browser": 91,
+    "new_browser": 20,
+    "default_gated_mobile": 1,
+    "wheel_interface_and_exports": 14,
+    "packaging_regressions": 3
+  },
+  "selected_final_outcomes": {
+    "passed": 2299,
+    "failed": 0,
+    "skipped": 0,
+    "scope": "Configuration/cohort outcomes,not distinct test functions;native artifacts reused"
+  },
+  "browser_existing": {
+    "browser": {
+      "passed": 21,
+      "artifact": {
+        "path": "build/atlas2/resume/browser-validation.log",
+        "bytes": 6209,
+        "sha256": "7384d90217e8a7e4c02af71f724d7c7896553a5001404091dcde66a82aa843ae"
+      }
+    },
+    "stock-intelligence": {
+      "passed": 10,
+      "artifact": {
+        "path": "build/atlas2/resume/stock-intelligence-validation.log",
+        "bytes": 908,
+        "sha256": "9b17312da08f2299e93b4fb0c6b9ce2c95b6ff4da13d6472d8828f16480eecd2"
+      }
+    },
+    "stock-loading": {
+      "passed": 10,
+      "artifact": {
+        "path": "build/atlas2/resume/stock-loading-validation.log",
+        "bytes": 983,
+        "sha256": "05f428c266d2474d12a7aebb5779925a4929ce55c08b053c5f4aab800932a926"
+      }
+    },
+    "atlas": {
+      "passed": 21,
+      "artifact": {
+        "path": "build/atlas2/resume/atlas-validation.log",
+        "bytes": 3291,
+        "sha256": "3ad39c3e895267137260a8d82c1e75dae3b83702a14ac6c7acbd8e2db5063769"
+      }
+    },
+    "atlas2": {
+      "passed": 11,
+      "artifact": {
+        "path": "build/atlas2/resume/atlas2-validation.log",
+        "bytes": 2542,
+        "sha256": "ec3109518f3e2b63e6b821f0ed4eaea12f0f9bba10f00e8d601c9adcc9d60f8a"
+      }
+    },
+    "recorded-playback": {
+      "passed": 9,
+      "artifact": {
+        "path": "build/atlas2/resume/recorded-playback-validation.log",
+        "bytes": 396,
+        "sha256": "497f4eba8c71ac01715786607856d793fa5041f55016594be48cd5d13bfdd425"
+      }
+    },
+    "live-controls": {
+      "passed": 9,
+      "artifact": {
+        "path": "build/atlas2/resume/live-controls-validation.log",
+        "bytes": 496,
+        "sha256": "101c82417ef8a4013cccad93261808740b1034c9c4f2c248cc834fb07e584659"
+      }
+    }
+  },
+  "browser_new": {
+    "schema": "gig.live_market.browser.v1",
+    "passed": 20,
+    "failed": 0,
+    "origin": "HISTORICAL_SYNTHETIC",
+    "observed_provider_verified": false,
+    "screenshots": [
+      "live-market-desktop-synthetic.png",
+      "live-market-mobile-synthetic.png"
+    ]
+  },
+  "browser_unavailable": {
+    "schema": "gig.market.unavailable.browser.v1",
+    "passed": 1,
+    "failed": 0,
+    "scope": "Default-gated native application,360px viewport,no source acquisition"
+  },
+  "asset_sha256": {
+    ".vite/manifest.json": "18faeae75989a74c3fcc952c6409365ebe921f34b79d5ecfede7c0e8c318f748",
+    "assets/Landscape3D-CYs5yQeM.js": "76ed40a744f9141babd9ea534e88c574ae3a91db8d566fe9fe937722a772fac1",
+    "assets/MarketHealth-36jtv2jA.js": "0ab4c993acd6ea3e1cf5bc72140c915694fae6f3f404181e6c077faccfe1ac49",
+    "assets/OrbitControls-CFB5RmRs.js": "91c499b6dbf4fe9797252a668451f32a644d43127887263d78cee639b7881497",
+    "assets/QuoteCloud-XOs9Dddd.js": "9d7ea8d72d16f76ae03135e7ddb49ccf58f20a71eca5c4e01bccea9e3a416f43",
+    "assets/StockIntelligence-Da21Y_rO.js": "4521adef72226648bd2f24bfb92a569fadb3a14d3b14aadd9f60dea03107f824",
+    "assets/VolatilitySurface-DzyYo6BW.js": "6e7a73664eaad755475056316c0be1dac23fca750cca341c8dfbfd9cf29d1a61",
+    "assets/index-BHe2_pP8.js": "d8fb1d2e1bb185b4c7927f3e0895b1ea79dc6f40b425e02f54b560d831f98d19",
+    "assets/index-C8MOz8_4.css": "7f102b970eb5016c668f5f86da1ea84734c0e40f20279f25b3de795a023f56a8",
+    "index.html": "e63a57286d6fe7eb3e46be0bd2b3fd7ae633a3304b281e93112f19414b0df6ea"
+  },
+  "asset_bytes": {
+    ".vite/manifest.json": 1753,
+    "assets/Landscape3D-CYs5yQeM.js": 6614,
+    "assets/MarketHealth-36jtv2jA.js": 2132,
+    "assets/OrbitControls-CFB5RmRs.js": 513793,
+    "assets/QuoteCloud-XOs9Dddd.js": 5729,
+    "assets/StockIntelligence-Da21Y_rO.js": 87262,
+    "assets/VolatilitySurface-DzyYo6BW.js": 2507,
+    "assets/index-BHe2_pP8.js": 231715,
+    "assets/index-C8MOz8_4.css": 42882,
+    "index.html": 466
+  },
+  "memory_throughput": {
+    "schema": "gig.live_market.measure.v1",
+    "classification": "AUTHORED_SYNTHETIC_NOT_PROVIDER_PERFORMANCE",
+    "python": "3.12.14",
+    "architecture": "x86_64",
+    "platform": "Linux-6.18.55-x86_64-with-glibc2.41",
+    "warmup_events": 256,
+    "measured_events": 1000,
+    "repetitions": 1,
+    "elapsed_seconds": 17.582305096962955,
+    "events_per_second": 56.87536386640982,
+    "tracemalloc_current_bytes": 580351,
+    "tracemalloc_peak_bytes": 848294,
+    "process_peak_rss_kib_linux": 35916,
+    "retained_events": 256,
+    "dedup_identities": 256,
+    "receipt_count": 1256,
+    "limitations": [
+      "Includes tracemalloc instrumentation and full view calculation per event",
+      "Python allocation peak is not native/GPU allocation accounting",
+      "No socket/network/exchange latency or production throughput claim",
+      "Single run on shared cloud CPU,no stable performance baseline"
+    ]
+  },
+  "measurement_source_checkpoint": "ca5cd02a869c21888850adc63e53d69fa30fa6e6",
+  "host": {
+    "architecture": "x86_64",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "visible_logical_cpus": 5,
+    "cgroup_memory_limit_bytes": 34359738368,
+    "shared_not_dedicated": true
+  },
+  "browser_performance": {
+    "classification": "SINGLE_AUTHORED_CHROMIUM_SWIFTSHADER_RUN_NOT_GPU_BENCHMARK",
+    "metrics": [
+      {
+        "name": "Nodes",
+        "value": 1706
+      },
+      {
+        "name": "LayoutCount",
+        "value": 118
+      },
+      {
+        "name": "ScriptDuration",
+        "value": 0.844559
+      },
+      {
+        "name": "JSHeapUsedSize",
+        "value": 8739400
+      },
+      {
+        "name": "JSHeapTotalSize",
+        "value": 27860992
+      }
+    ]
+  },
+  "render_measurements": {
+    "classification": "CHROMIUM_SWIFTSHADER_FIXTURE_SNAPSHOT_NOT_PHYSICAL_GPU",
+    "renderer": [
+      {
+        "engine": "three.js r180",
+        "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+        "renderMilliseconds": "0.20000004768371582",
+        "geometries": "2",
+        "drawCalls": "2"
+      },
+      {
+        "engine": "three.js r180",
+        "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+        "renderMilliseconds": "0.19999998807907104",
+        "geometries": "2",
+        "drawCalls": "2"
+      },
+      {
+        "engine": "three.js r180",
+        "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+        "renderMilliseconds": "0.20000004768371582",
+        "geometries": "2",
+        "drawCalls": "2"
+      },
+      {
+        "engine": "three.js r180",
+        "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+        "renderMilliseconds": "0.19999998807907104",
+        "geometries": "2",
+        "drawCalls": "2"
+      }
+    ]
+  },
+  "render_measurement_limitations": "Software renderer CPU submission snapshots,not physical GPU frame latency/FPS,network latency or sustained leak proof",
+  "screenshots": [
+    {
+      "path": "build/completion/live-market-desktop-synthetic.png",
+      "bytes": 601143,
+      "sha256": "ca55f14de56385a829609f19c84ad59ad4b9c6ce4588b2950a5a763f5c521707"
+    },
+    {
+      "path": "build/completion/live-market-mobile-synthetic.png",
+      "bytes": 624416,
+      "sha256": "a543eaf14e719dd7df339e76671de7d59159a8a563aea4aa6f55b7790c012ca7"
+    },
+    {
+      "path": "build/completion/default-gated-mobile.png",
+      "bytes": 289081,
+      "sha256": "85a4b35e23396bf499fef0ae347b24ca1e800a2a33b011056237381c9a19e01a"
+    }
+  ],
+  "source_inventory": [
+    {
+      "path": ".gitignore",
+      "bytes": 942,
+      "sha256": "686afa7b3fbd817cb3ae7766918cae25bce2feb5c14c856ad0df114bd7e69cf2"
+    },
+    {
+      "path": "docs/OVERNIGHT_ENGINEERING_PROGRESS.md",
+      "bytes": 50795,
+      "sha256": "6893af0b368ee641c858327c59ea94e12964ec8d4570d0b4e39dc353f569bbf6"
+    },
+    {
+      "path": "docs/completion/COMPLETION_MATRIX.md",
+      "bytes": 9129,
+      "sha256": "6c4c3fa0a7abb74ca6f89c4c28a5df2976345b5937e9887fee1842ff7836ec8b"
+    },
+    {
+      "path": "docs/completion/DEPLOYMENT.md",
+      "bytes": 3545,
+      "sha256": "cd5fcb765331ca55db10bfe92bcb41602abc258bafe4d7b75e933a9fdbd9cb4c"
+    },
+    {
+      "path": "docs/completion/FINAL_REPORT.md",
+      "bytes": 12780,
+      "sha256": "14a050947d70f3fc932b3e24956810e0134ecb45224f5db4cf7d4d93c8e58f6e"
+    },
+    {
+      "path": "terminal/server/__main__.py",
+      "bytes": 949,
+      "sha256": "7a2bc306d7d93e396b7b5772e938f6e7bcde75356d059118d3f2e7459252b4d1"
+    },
+    {
+      "path": "terminal/server/app.py",
+      "bytes": 49297,
+      "sha256": "2b5ef07ac2f2c224f6a8aca921dfe0efe9ff8a4da2ad330817932a0000450f08"
+    },
+    {
+      "path": "terminal/server/market_events.py",
+      "bytes": 2610,
+      "sha256": "2854bb7fd811c3724c98648fdf636a6b8d1fe41b83b0b6b562105638671c695c"
+    },
+    {
+      "path": "terminal/server/request_proofs.py",
+      "bytes": 3258,
+      "sha256": "5b0967400df224b31c16bf2f7b60102bc9e89dfd6e410fb1b756bc1c9209e51f"
+    },
+    {
+      "path": "terminal/stocks/live.py",
+      "bytes": 19526,
+      "sha256": "d9117421bf5f00224d8a6c4d4c00fa53969939979f5b326503658430ed091406"
+    },
+    {
+      "path": "terminal/stocks/session_schedule.py",
+      "bytes": 3124,
+      "sha256": "3fe79887643a73e20eeb12f4bf2eea7373c974bbda789301c351206c5a33d0c0"
+    },
+    {
+      "path": "terminal/stocks/test_completion.py",
+      "bytes": 7832,
+      "sha256": "3716334f29d615ec99159009a3766bc5c9ea3c112cf8e826fad706bb1d09f620"
+    },
+    {
+      "path": "terminal/tests/live-market-validation.mjs",
+      "bytes": 7527,
+      "sha256": "90c92eb6f3598e0f0625c31610fc854ac63341e954c7572498ef33bde4745003"
+    },
+    {
+      "path": "terminal/tests/live_market_fixture_server.py",
+      "bytes": 2209,
+      "sha256": "60ca98678f4cc784345e63284f3cce28452c3746c689880c05d2991b3058b7bd"
+    },
+    {
+      "path": "terminal/tests/market-unavailable-validation.mjs",
+      "bytes": 1524,
+      "sha256": "28348899360e949b843f5e5d3ee23b8f33a2d82b2686231de75e659c82ad2cf1"
+    },
+    {
+      "path": "terminal/tests/measure_market_ingestion.py",
+      "bytes": 2412,
+      "sha256": "609efb293b88986bb3852b3ad779036194f679a9b8e9764e41ab19f77d21aff6"
+    },
+    {
+      "path": "terminal/tests/run_live_market_suite.py",
+      "bytes": 1014,
+      "sha256": "d42f39ed5033345d5d1807bcac31f932461bdca4075ad16d9b8c53b3f5787afc"
+    },
+    {
+      "path": "terminal/web/package.json",
+      "bytes": 626,
+      "sha256": "a9baf459677e6f5361bcc0bcc91fb47c0ade8f980bfb464691fbde2e6318b1c8"
+    },
+    {
+      "path": "terminal/web/src/App.tsx",
+      "bytes": 35362,
+      "sha256": "f3059a2384f6506f40e9838301d383888524bef321accddf318ea9364204d6da"
+    },
+    {
+      "path": "terminal/web/src/LiveMarket.tsx",
+      "bytes": 11489,
+      "sha256": "45fd41491115f2475e79d7cd89b0b5a789ed94a41867f03d63b5966d68bd7fc1"
+    },
+    {
+      "path": "terminal/web/src/MarketHealth.tsx",
+      "bytes": 2136,
+      "sha256": "201d5c959dbb62b5ddffcf12091dba024b13a12f2bda73ae1306cd44994d5c79"
+    },
+    {
+      "path": "terminal/web/src/QuoteCloud.tsx",
+      "bytes": 7048,
+      "sha256": "9007c581dbb7a9967d133464fb08150206c6b52be12c8a112826b3656cf05e03"
+    },
+    {
+      "path": "terminal/web/src/api.ts",
+      "bytes": 3347,
+      "sha256": "c92277242ca6fb93341fb6d9a8cfcaa9a6bc92c55d8dcbabbaeb852b9f306ca1"
+    },
+    {
+      "path": "terminal/web/src/marketContract.test.ts",
+      "bytes": 1281,
+      "sha256": "f60a59c02ed0ca889b4bb2767e29bb8b9e1bc2d9ab79c2b7f19c379174193f34"
+    },
+    {
+      "path": "terminal/web/src/marketContract.ts",
+      "bytes": 2124,
+      "sha256": "2abe0ebeb6833079244e72f780a89356d388c76473d6dda88eb2df329827c328"
+    },
+    {
+      "path": "terminal/web/src/marketStream.test.ts",
+      "bytes": 1825,
+      "sha256": "4abf55bfb95d79b1486736bf9f31c8fc06027775cf711124d525b2b65729d65a"
+    },
+    {
+      "path": "terminal/web/src/marketStream.ts",
+      "bytes": 1309,
+      "sha256": "7dd62b7ac891dec0f9d0df6f20bcb8dda1d2e1a336cad8a5891ebcd54fb6f5cc"
+    },
+    {
+      "path": "terminal/web/src/marketStreamProtocol.ts",
+      "bytes": 1428,
+      "sha256": "8ceebcb7b2148ef0be591ec4478e0e3ae807fbf4d5c617dce05f4173dc6009fd"
+    }
+  ],
+  "source_inventory_scope": "All changed/new source/docs relative to baseline;this self-manifest excluded",
+  "source_archive": {
+    "path": "build/completion/dist/gig_microstructure-0.1.1.tar.gz",
+    "bytes": 2367206,
+    "sha256": "c99560768ebb87a7572a851767f0ebae085ed0fb7703d3933eaae6404e5dd38d",
+    "verified_members": 738,
+    "self_manifest_not_archived": true,
+    "release_published": false
+  },
+  "evidence_artifacts": [
+    {
+      "path": "build/completion/browser-checkbox-failure.log",
+      "bytes": 386,
+      "sha256": "d26b228c5341af2056cdf998cb5c8e691376810df670113df53cd12cd32c195a"
+    },
+    {
+      "path": "build/completion/browser-lifetime-counter-fixture-failure.log",
+      "bytes": 399,
+      "sha256": "af2e692a3c3ee969f709675d96eeb345616bc506e297c45d2a18082639ec1fc8"
+    },
+    {
+      "path": "build/completion/browser-performance.json",
+      "bytes": 427,
+      "sha256": "8b7caf4e1534b3d1c0f79eff2a54527e68608b5b919077368cdfe9cc27fe0606"
+    },
+    {
+      "path": "build/completion/browser-regressions.log",
+      "bytes": 78,
+      "sha256": "74358e67ac4cb93012eb0ded29561041b679787b8856a2973aeae91c8282eb2a"
+    },
+    {
+      "path": "build/completion/browser.log",
+      "bytes": 255,
+      "sha256": "ae6ed61d6156b01d8c615c7f048113c20af3201e4e3a713304b61940632c1738"
+    },
+    {
+      "path": "build/completion/coalesced-failing-before.log",
+      "bytes": 3524,
+      "sha256": "32b7b8665bc064b6b42e7f70ed284193ac82f517d2e20f93ae6bc78b575062c6"
+    },
+    {
+      "path": "build/completion/empty-ack-failing-before.log",
+      "bytes": 2109,
+      "sha256": "aeea786049ae8ce8945e1c46158c984f6e7c8ae8bb497b140ff7c0f6a318f57a"
+    },
+    {
+      "path": "build/completion/focused-final.log",
+      "bytes": 358,
+      "sha256": "ab2f2928bb429b2aec15e3154e6dabb545aa17f8c7594d835455984f784d6a21"
+    },
+    {
+      "path": "build/completion/focused-handover-repair.log",
+      "bytes": 340,
+      "sha256": "024df9b46ed290c4af9d2fb51f83e346270310171e8316b22c24838ddf699ae8"
+    },
+    {
+      "path": "build/completion/focused-wire-budget.log",
+      "bytes": 340,
+      "sha256": "e7aad51b6b8a87059a6a535947d5d22e227f4c7f056c35d5c1463a5353428aec"
+    },
+    {
+      "path": "build/completion/frontend-build-contract.log",
+      "bytes": 1529,
+      "sha256": "11cbdb161412c502b0e13e0baa8416c7527f9ce552918e6798c8b093e802c7bd"
+    },
+    {
+      "path": "build/completion/frontend-tests.log",
+      "bytes": 2673,
+      "sha256": "991d7b089fdfe77235d66746cfc327d15ea13b431d5b8f2c9eb7de979572b431"
+    },
+    {
+      "path": "build/completion/initial-incomplete-test.log",
+      "bytes": 233,
+      "sha256": "e8025db116845b1921b98c66f33731c6c1e2ee5cd44e30c549a46e563cfd1ecb"
+    },
+    {
+      "path": "build/completion/initial.log",
+      "bytes": 366,
+      "sha256": "5f439d9da6ec2e1a30eeaa4ab19561b12f759a412e87880e55954bc9c2a99bcf"
+    },
+    {
+      "path": "build/completion/memory-throughput-final.json",
+      "bytes": 877,
+      "sha256": "83a85cbd1f2f38d0168f0ff2b6d9549e14e6f4df05b4b029add260bda1483399"
+    },
+    {
+      "path": "build/completion/packaging.log",
+      "bytes": 101,
+      "sha256": "7d59a8fbca92ef540f42b6883247c3844892d23f501b6cf2621d0e535813fb81"
+    },
+    {
+      "path": "build/completion/provider-readiness.json",
+      "bytes": 210,
+      "sha256": "176e15666e428c7b46efe648b1b779c365e40dabe72a82344bc9f7955607dc87"
+    },
+    {
+      "path": "build/completion/render-measurements.json",
+      "bytes": 984,
+      "sha256": "46b2f73e4b557eaaf28c29287344085d03d3ef8f6025fbb1b90c54ac8edf210d"
+    },
+    {
+      "path": "build/completion/sdist-build.log",
+      "bytes": 150,
+      "sha256": "5187c09463dca38e30567373d25514e363c411eceb6d27603b7fd4a3a892d2dc"
+    },
+    {
+      "path": "build/completion/sdist-check.log",
+      "bytes": 81,
+      "sha256": "1cedb1db11d2cb860d1d564a692389fb38dfd41d945308f27bc90f5d60354d29"
+    },
+    {
+      "path": "build/completion/sdist-inventory.json",
+      "bytes": 116918,
+      "sha256": "3e3ce98f4b56260d287ea4ac855d5ca24cb922f29e03b16b68f422ba3ed2575a"
+    },
+    {
+      "path": "build/completion/sec-readiness.json",
+      "bytes": 403,
+      "sha256": "6037f8789a22e2b587685224d925fa7dfa9fa1e8c2d4b4f09f3b6c84401d788b"
+    },
+    {
+      "path": "build/completion/security.log",
+      "bytes": 376,
+      "sha256": "bca348142819d2b6e68934f01083f078fe1966ff63773cbe4cc963d0c28b17cb"
+    },
+    {
+      "path": "build/completion/stocks-initial-failure.log",
+      "bytes": 22033,
+      "sha256": "eda3d438454b86c2a889baa89b7165b890243644a45b4d2ae6bc810f6c50967a"
+    },
+    {
+      "path": "build/completion/tiered-performance.json",
+      "bytes": 1966,
+      "sha256": "c0dc4af02764d41126199841f4192af02ca9359de73517f2eb23628955c18f6e"
+    },
+    {
+      "path": "build/completion/tls.log",
+      "bytes": 4364,
+      "sha256": "bae4019d097fcc0956c2fde2fc197092f2d94f8609ed96f7ae8347cbf83b520f"
+    },
+    {
+      "path": "build/completion/unavailable-browser.log",
+      "bytes": 166,
+      "sha256": "5d163b4689601eefd035b811ebb264202e8a43fb8fc5dd80c9aa2d1a817503ef"
+    },
+    {
+      "path": "build/completion/wheel-exports.log",
+      "bytes": 959,
+      "sha256": "ff405d425a6145565cddc871933ec6315fda342dda80341d42179b95446d899f"
+    },
+    {
+      "path": "build/completion/wheel-interface.log",
+      "bytes": 964,
+      "sha256": "84f4ce56cec3f8baba03e5478dd0c5dd69df2ed0e7c3eafdb9a7b5ae73c3f219"
+    },
+    {
+      "path": "build/completion/wire-budget-failing-before.log",
+      "bytes": 1050615,
+      "sha256": "72a48f30d4cc4ca395bfd47db57cd81b39f680dedbf50acaec9c227f8da025c6"
+    }
+  ],
+  "remaining_gap_matrix": "docs/completion/COMPLETION_MATRIX.md",
+  "restrictions_preserved": [
+    "No main modification,force push,tag,release or workflow dispatch",
+    "No paid resources,broker actions or provider gate activation",
+    "No real market downloads,LOBSTER processing or raw market data in Git",
+    "No actual source,complete L3,forecasting,physical device or production-readiness claim"
+  ],
+  "sec_private_configuration_readiness": {
+    "schema": "gig.sec.configuration.v1",
+    "ready": false,
+    "reason": "sec_disabled_pending_fair_access_review",
+    "missing_configuration": [
+      "GIG_SEC_ENABLED",
+      "GIG_SEC_POLICY_REVIEWED",
+      "GIG_SEC_USER_AGENT"
+    ],
+    "enabled": false,
+    "policy_reviewed": false,
+    "user_agent_present": false,
+    "user_agent_valid": false,
+    "invalid_boolean_variables": [],
+    "configuration_source": "environment",
+    "contact_disclosed": false
+  },
+  "tiered_performance": {
+    "schema": "gig.market.tiered.microbenchmark.v1",
+    "source_commit": "ca5cd02a869c21888850adc63e53d69fa30fa6e6",
+    "implementation": "Python IEX frame validation/context commit;not native matching engine",
+    "classification": "AUTHORED_SYNTHETIC_NO_PROVIDER_NETWORK",
+    "symbols": [
+      "AAPL",
+      "MSFT",
+      "NVDA",
+      "TSLA"
+    ],
+    "channels": "quotes only for measurement",
+    "generator": "fixed2024 timestamp;round-robin four symbols,integer size counter,no RNG",
+    "warmup_events": 256,
+    "measured_events_per_trial": 10000,
+    "input_bytes_per_trial": 800000,
+    "repetitions": 3,
+    "trials": [
+      {
+        "ingestion_seconds": 0.261444573989138,
+        "ingestion_events_per_second": 38249.024821664345,
+        "snapshot_serialization_seconds_100": 0.4948995530139655,
+        "snapshot_serialization_mean_ms": 4.948995530139655,
+        "snapshot_bytes_utf8": 283181,
+        "retained_events": 256,
+        "accepted_receipts": 10256
+      },
+      {
+        "ingestion_seconds": 0.2609577439725399,
+        "ingestion_events_per_second": 38320.38033350059,
+        "snapshot_serialization_seconds_100": 0.599600774992723,
+        "snapshot_serialization_mean_ms": 5.99600774992723,
+        "snapshot_bytes_utf8": 283181,
+        "retained_events": 256,
+        "accepted_receipts": 10256
+      },
+      {
+        "ingestion_seconds": 0.34054393699625507,
+        "ingestion_events_per_second": 29364.78648894568,
+        "snapshot_serialization_seconds_100": 0.9642079340410419,
+        "snapshot_serialization_mean_ms": 9.642079340410419,
+        "snapshot_bytes_utf8": 283181,
+        "retained_events": 256,
+        "accepted_receipts": 10256
+      }
+    ],
+    "median_ingestion_events_per_second": 38249.024821664345,
+    "limitations": [
+      "Ingest excludes frame generation,analytics,serialization,network and browser",
+      "Snapshot tier includes retained analytics and JSON encoding,but no transport",
+      "Shared-host short runs,no tail-latency,FPS or production throughput qualification"
+    ]
+  },
+  "continuation": {
+    "date": "2026-10-26 America/New_York",
+    "baseline": "6f7e33cbe272417d95c0c2838c7eefe863ba422b",
+    "implementation_commit": "a8f9d7e791cd9c5aed952ac1dc8e5c608134f975",
+    "verified_remote_source_checkpoint": "a8f9d7e791cd9c5aed952ac1dc8e5c608134f975",
+    "unchanged_main": "12f3a53943dc245e36f2cbbc35b9910fb21c0718",
+    "classification": "OFFLINE_AUTHORED_AND_GATED_BROWSER_NOT_OBSERVED_MARKET_QUALIFICATION",
+    "final_cohorts": [
+      {
+        "name": "terminal-debug",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/terminal-debug-final.log"
+      },
+      {
+        "name": "terminal-release",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/terminal-release-final.log"
+      },
+      {
+        "name": "terminal-sanitizer",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/terminal-sanitizer-final.log"
+      },
+      {
+        "name": "stocks-debug",
+        "passed": 134,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/stocks-debug-134.log"
+      },
+      {
+        "name": "stocks-release",
+        "passed": 134,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/stocks-release-134.log"
+      },
+      {
+        "name": "stocks-sanitizer",
+        "passed": 134,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/continuation/stocks-sanitizer-134.log"
+      },
+      {
+        "name": "security-final",
+        "passed": 46,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "tls-final",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "frontend-final",
+        "passed": 24,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "stable-browser",
+        "passed": 91,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "live-browser-stable",
+        "passed": 21,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "discovery-browser-final",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "canonical-final",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "wheel-interface-final",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "wheel-export-final",
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "packaging-final",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "final_passed": 1442,
+    "final_failed": 0,
+    "final_skipped": 0,
+    "canonical_expected_and_observed": {
+      "itch.validation_demo_reference": "4ebdd734b5f11e368be1525f95a93070893ec14e9caafb161583807c88d23520",
+      "itch.independent_reference": "142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e",
+      "itch.context_reference": "58d6a2f6fd574bc8041676964307ac606422dcebba780bc10166b3019b99476e",
+      "itch.streaming_reference": "be5d6f5a15fa1dc77560e0a815b8397a605eab369fa66f44df12e5ed9b04a4d5",
+      "itch.l3_reference": "bb16d4ba9e400ee8f2bc40707de5aa89d0b0955819b4f1f45ca2cdf82cac7991",
+      "itch.auction_reference": "76ad62693c22631e4be0842f44029d779211451a395e8538d70450ae7015ebc6",
+      "itch.admin_reference": "87556148fdc43cb7d3c073aa5a5fa9a0b9a6368c15a5182edb72bced17957d03",
+      "itch.hy_reference": "ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af"
+    },
+    "native_sources_changed": false,
+    "native_binaries_recompiled": false,
+    "six_native_matrix": "Inherited prior evidence;this continuation reran eight frozen reference cases and three binding-consumer cohorts",
+    "source_built_wheel": "Not rebuilt;unchanged installed0.1.1 native wheel rechecked14 tests;sdist rebuilt and inspected separately",
+    "new_head_arm64_qualified": false,
+    "hosted_ci_claimed": false,
+    "symbol_resolution": {
+      "results": [
+        {
+          "symbol": "AAPL",
+          "passed": true,
+          "sec_available": false,
+          "live_entitlement_granted": false
+        },
+        {
+          "symbol": "APLD",
+          "passed": true,
+          "sec_available": false,
+          "live_entitlement_granted": false
+        },
+        {
+          "symbol": "CRWV",
+          "passed": true,
+          "sec_available": false,
+          "live_entitlement_granted": false
+        }
+      ],
+      "origin": "GATED_NO_PROVIDER_REQUESTS",
+      "passed": 3,
+      "failed": 0
+    },
+    "projection": {
+      "classification": "AUTHORED_FOUR_SYMBOL_NOT_PROVIDER_BENCHMARK",
+      "cross_language_comparisons": 40,
+      "steady_and_resync_full_bytes": 13400005,
+      "projection_bytes": 1167822,
+      "reduction_fraction": 0.9128491369965906,
+      "fixture_and_comparison_seconds": 0.7544195749796927,
+      "retained_rows": 256,
+      "source_observed": false
+    },
+    "ledger": {
+      "classification": "SINGLE_AUTHORED_X86_64_LOCAL_SQLITE_NOT_PROVIDER_BENCHMARK",
+      "events": 1000,
+      "append_seconds": 0.03467467305017635,
+      "events_per_second": 28839.49326798091,
+      "verified_recovery_seconds": 0.058467229013331234,
+      "recovered": 1000,
+      "database_bytes": 2121728,
+      "peak_process_rss_kib": 49152,
+      "rss_scope": "includes interpreter,native module,fixture construction and retained reference;not isolated ledger allocation",
+      "summary": {
+        "enabled": true,
+        "records": 1000,
+        "logical_payload_bytes": 1491280,
+        "last_digest": "2f06a9363f01c73bda11323a8aeadb842a6bfddb81ed5da035dc7b23a72e0bbd",
+        "retention_seconds": 3600,
+        "classification": "RETAINED_HISTORICAL_NOT_CURRENT",
+        "limits": "10000 records,16MiB payload,32MiB database;rollback journal may add32MiB",
+        "hot_live_recovery": false,
+        "integrity": "Hash-chain consistency,not authenticated exchange completeness"
+      }
+    },
+    "browser": {
+      "classification": "SINGLE_AUTHORED_CHROMIUM_SWIFTSHADER_RUN_NOT_GPU_BENCHMARK",
+      "metrics": [
+        {
+          "name": "Nodes",
+          "value": 1732
+        },
+        {
+          "name": "LayoutCount",
+          "value": 123
+        },
+        {
+          "name": "ScriptDuration",
+          "value": 1.127684
+        },
+        {
+          "name": "JSHeapUsedSize",
+          "value": 8916444
+        },
+        {
+          "name": "JSHeapTotalSize",
+          "value": 28385280
+        }
+      ]
+    },
+    "renderers": {
+      "classification": "CHROMIUM_SWIFTSHADER_FIXTURE_SNAPSHOT_NOT_PHYSICAL_GPU",
+      "renderer": [
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.30000001192092896",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.19999998807907104",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.09999996423721313",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.19999998807907104",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        }
+      ]
+    },
+    "public_document_metadata": [
+      {
+        "kind": "calendar",
+        "url": "https://www.nasdaqtrader.com/Trader.aspx?id=Calendar",
+        "status": 200,
+        "bytes_inspected": 54629,
+        "sha256": "e207428df6b3be89c3fe8581b881c854a7c0502056281815e34d26d529910760",
+        "redirects_followed": false,
+        "tls_verification": true,
+        "rights": "Public document inspection only;no redistribution or storage license inferred"
+      },
+      {
+        "kind": "directory_definitions",
+        "url": "https://www.nasdaqtrader.com/Trader.aspx?id=SymbolDirDefs",
+        "status": 200,
+        "bytes_inspected": 114996,
+        "sha256": "a7c1b8611e4597bdbecf081b4a3324a2d2f42ed4b4ccd3bd3a1478d55a2ea7e1",
+        "redirects_followed": false,
+        "tls_verification": true,
+        "rights": "Public document inspection only;no redistribution or storage license inferred"
+      }
+    ],
+    "provider_market_or_SEC_data_requests": 0,
+    "live_observed_storage_enabled": false,
+    "blocked": [
+      "Observed provider credentials/permissions/acceptance",
+      "Fresh official symbol and SEC CIK reconciliation",
+      "Complete PIT/XBRL history",
+      "Current calendar/halts authority",
+      "Observed retention rights and host backup/physical deletion policy",
+      "Physical GPU/Android/full accessibility qualification",
+      "Exact-candidate owner-authorized ARM64/hosted run"
+    ],
+    "failure_history": [
+      {
+        "test": "clock rollback expired suffix pruning",
+        "before": "1 failed assertion:2 retained instead of0",
+        "after": "Passed in final134-test cohorts;contiguous pruning repair",
+        "log": "build/continuation/prune-failing-before.log"
+      },
+      {
+        "test": "early archive inspection",
+        "before": "empty archive because writer still running",
+        "after": "Sequential completed archive inspection passed;no source defect",
+        "log": "build/continuation/sdist-inventory.log"
+      }
+    ],
+    "artifact_inventory": {
+      "build/atlas2/resume/atlas-validation.log": {
+        "bytes": 3291,
+        "sha256": "3b20c0261b7784e0ebf14cdcfa5e7e4ea2003dddc2f4c4093e54d59ae60cf0a2"
+      },
+      "build/atlas2/resume/atlas2-validation.log": {
+        "bytes": 2542,
+        "sha256": "ec3109518f3e2b63e6b821f0ed4eaea12f0f9bba10f00e8d601c9adcc9d60f8a"
+      },
+      "build/atlas2/resume/browser-validation.log": {
+        "bytes": 6213,
+        "sha256": "37e08d0953996be10743450cd8a77d74f84a6171b8405b61c879a68644ae8947"
+      },
+      "build/atlas2/resume/build.log": {
+        "bytes": 1529,
+        "sha256": "6fb96b61db216ffaf9a4964aa549ad8149edc404ad1dbbdfa142302268c96760"
+      },
+      "build/atlas2/resume/live-controls-validation.log": {
+        "bytes": 496,
+        "sha256": "101c82417ef8a4013cccad93261808740b1034c9c4f2c248cc834fb07e584659"
+      },
+      "build/atlas2/resume/recorded-playback-validation.log": {
+        "bytes": 396,
+        "sha256": "497f4eba8c71ac01715786607856d793fa5041f55016594be48cd5d13bfdd425"
+      },
+      "build/atlas2/resume/stable-assets.json": {
+        "bytes": 1370,
+        "sha256": "6c7fd701ccc1282bca9bec6c27a3e54f0f4b72b6c38934ab60db4856da84758b"
+      },
+      "build/atlas2/resume/stock-intelligence-validation.log": {
+        "bytes": 908,
+        "sha256": "9b17312da08f2299e93b4fb0c6b9ce2c95b6ff4da13d6472d8828f16480eecd2"
+      },
+      "build/atlas2/resume/stock-loading-validation.log": {
+        "bytes": 983,
+        "sha256": "05f428c266d2474d12a7aebb5779925a4929ce55c08b053c5f4aab800932a926"
+      },
+      "build/continuation/atlas2_fixture_server.log": {
+        "bytes": 12379,
+        "sha256": "0504136d0ce86db552abaad885c53d524c3e82a54ffc201873241c19125c2ba2"
+      },
+      "build/continuation/atlas_fixture_server.log": {
+        "bytes": 12130,
+        "sha256": "d62434a9c46b6e6a2465b610e384ef42ca14b46e7887b075a7abb0531b95dabf"
+      },
+      "build/continuation/browser-suite-final.log": {
+        "bytes": 78,
+        "sha256": "74358e67ac4cb93012eb0ded29561041b679787b8856a2973aeae91c8282eb2a"
+      },
+      "build/continuation/build-final.log": {
+        "bytes": 1529,
+        "sha256": "d88d73ab1c768675809e6cc9c2b35928014862f2b1a26c36bbd252b20c676ee1"
+      },
+      "build/continuation/build.log": {
+        "bytes": 1529,
+        "sha256": "0b315d158445aba3d54023d6982c00bd14ddb5864b0f1f7bf73952014781c18c"
+      },
+      "build/continuation/canonical-final.log": {
+        "bytes": 1124,
+        "sha256": "67603c120fb9d513cb5146cd2c07bcf9c16f273357cef31b75c9430368dd8cb2"
+      },
+      "build/continuation/catalog-projection.log": {
+        "bytes": 641,
+        "sha256": "6f199fdbcced209aff03f073984fb64d90a4ca57e893cee8aa06640e64db532b"
+      },
+      "build/continuation/discovery-browser-final.log": {
+        "bytes": 42,
+        "sha256": "1107ac7d8822740fd45c4a8092b755e6d22961f6a4972226e09eedc329e85a6f"
+      },
+      "build/continuation/discovery-browser.log": {
+        "bytes": 42,
+        "sha256": "1107ac7d8822740fd45c4a8092b755e6d22961f6a4972226e09eedc329e85a6f"
+      },
+      "build/continuation/discovery-crwv-gated.png": {
+        "bytes": 329653,
+        "sha256": "3ad7b4126302aa46f8543f1b6e03aee3ac80989e4ac0f8c96ee964156e6828ae"
+      },
+      "build/continuation/focused.log": {
+        "bytes": 341,
+        "sha256": "61a5fa85fad16113433e29dc909320cea9e70fdeb13b94acfdc032909511d2e1"
+      },
+      "build/continuation/frontend-final.log": {
+        "bytes": 2919,
+        "sha256": "4e18903921b905fe29670d4e1373ea11cdb746f8f14a2070a3d6aad4d96fa762"
+      },
+      "build/continuation/frontend.log": {
+        "bytes": 2918,
+        "sha256": "f579e1347bf8de2f4ae956f4015abf3a0f8305fc01f58d1e3ace2e0e063908e7"
+      },
+      "build/continuation/live-browser-final.log": {
+        "bytes": 255,
+        "sha256": "ae6ed61d6156b01d8c615c7f048113c20af3201e4e3a713304b61940632c1738"
+      },
+      "build/continuation/live-browser-stable.log": {
+        "bytes": 255,
+        "sha256": "ffe0a81dd6dac8c32832017cae064b41a0ced6b535bfcdca4e3bc319565c8a5f"
+      },
+      "build/continuation/live-market-desktop-synthetic.png": {
+        "bytes": 543981,
+        "sha256": "106fbd69af2f914cedcd54c71517163fdd982dffaa82aa23dc73f68a66f3bbb5"
+      },
+      "build/continuation/live-market-mobile-synthetic.png": {
+        "bytes": 626314,
+        "sha256": "48dc698027ca78e2f8ddb45bbdefa6771e6bf6c3582e3ebb18e83b589ca4abbe"
+      },
+      "build/continuation/live-server.log": {
+        "bytes": 10206,
+        "sha256": "bda7a68184d856961a426f581a3f442e13f23e91e51b605051bedce4b1416e48"
+      },
+      "build/continuation/native-server.log": {
+        "bytes": 24243,
+        "sha256": "e7ddbece73cfb8d83e275398f7d41de66a7348a0967fac05db927b03c8399e62"
+      },
+      "build/continuation/new-components.log": {
+        "bytes": 346,
+        "sha256": "81e7f4c222c65cc9ffa4de23a968f0f852a52ca3ce4ee319ecd617b53560fca3"
+      },
+      "build/continuation/packaging-final.log": {
+        "bytes": 101,
+        "sha256": "372ee57a30b8a8b17bb056a0814266786a922da7dcf4139f4f9a2457745d6424"
+      },
+      "build/continuation/projection-cross-language-final.log": {
+        "bytes": 593,
+        "sha256": "8703eb19231f3039e63c9b03a7543f135c931f7e6a3e447e2708b0f775e1bf38"
+      },
+      "build/continuation/projection-cross-language.log": {
+        "bytes": 593,
+        "sha256": "f6dec9e5ecdd10e99c25ae7d3ee57ac5f44b08c7169f7748994361257836e6c3"
+      },
+      "build/continuation/projection.log": {
+        "bytes": 101,
+        "sha256": "e1b88634c719b535b485a913ff048c0d6fc77002529e77d1693f317c44915d51"
+      },
+      "build/continuation/prune-failing-before.log": {
+        "bytes": 1422,
+        "sha256": "b557be34c00887abaedb99c40c20d8f41bc60acb153ff84b39244055dc8358f3"
+      },
+      "build/continuation/resolution.log": {
+        "bytes": 1405,
+        "sha256": "116dab215bf430aba28d7284a13485079ba728b4637ff30dad1a3ec5502ea4c6"
+      },
+      "build/continuation/resume-stocks.log": {
+        "bytes": 21404,
+        "sha256": "40356ec4a50897e8976aa736d6f417c692f78dca2ccf9c2d669920524232ff6f"
+      },
+      "build/continuation/sdist-final.log": {
+        "bytes": 150,
+        "sha256": "5187c09463dca38e30567373d25514e363c411eceb6d27603b7fd4a3a892d2dc"
+      },
+      "build/continuation/sdist-inventory-final.log": {
+        "bytes": 81,
+        "sha256": "18bd8a624ecb9c086c64f8ba99fa6657fc29cf83471abd2ee45209d3eb33040b"
+      },
+      "build/continuation/sdist-inventory.log": {
+        "bytes": 835,
+        "sha256": "a9ff4601eaee0ed9e26c1d46002b4bb2305d00a0eaaef23d7da55fbaaaa9553a"
+      },
+      "build/continuation/security-final.log": {
+        "bytes": 376,
+        "sha256": "3cd535da73f8e4e4a1a723f1026c7737b5293dfb5355661956bd368368e61b0f"
+      },
+      "build/continuation/stock_fixture_server.log": {
+        "bytes": 12347,
+        "sha256": "aa03d139f9706f2c06cdbf18c782e0de80451b19e7b3b45a851a27cbc87eb0bd"
+      },
+      "build/continuation/stocks-debug-134.log": {
+        "bytes": 22172,
+        "sha256": "e44e96569d76ce7c0aee105b2862f38ed8d5864f9777e4d0cf56af31712bbd1c"
+      },
+      "build/continuation/stocks-debug-final.log": {
+        "bytes": 21966,
+        "sha256": "e060e31ae734b6c4e03290cbbad950a06118af8288261ab7b5f36af099a04a66"
+      },
+      "build/continuation/stocks-release-134.log": {
+        "bytes": 22172,
+        "sha256": "6c5df1cc2c6bdd2b502f3df2d4c704dba49b7a98cf041ee82a3e761fdc2a84e5"
+      },
+      "build/continuation/stocks-release-final.log": {
+        "bytes": 21966,
+        "sha256": "90f1cd500511e12a8f8730c550b75b0b96db6af0c58ea2eb9e801ad389af7732"
+      },
+      "build/continuation/stocks-release.log": {
+        "bytes": 21404,
+        "sha256": "f6a7c658847a06ce21f7afb41abd09152d6cb111531983abe5aca8f0fd7cb973"
+      },
+      "build/continuation/stocks-sanitizer-134.log": {
+        "bytes": 22190,
+        "sha256": "67dca6bf6018053324c1df71b48bb9222ee19a30a217fe9439d0c11dbc2f2541"
+      },
+      "build/continuation/stocks-sanitizer-final.log": {
+        "bytes": 21984,
+        "sha256": "344aad9050d678d9fe410445bd1ae47a33ce12e51d5119186ec8e97e91391dd2"
+      },
+      "build/continuation/store-acceptance.log": {
+        "bytes": 337,
+        "sha256": "4ffbd649eb9c1785c5d36cf89ebf47ce446b6eccd31facbc91b4a3c92104b8a2"
+      },
+      "build/continuation/store-final.log": {
+        "bytes": 337,
+        "sha256": "49231fb830145e8f966eb9f6ef84b13391badd894729c5401680330dcf039076"
+      },
+      "build/continuation/store-measurements.log": {
+        "bytes": 1098,
+        "sha256": "d3af91a4d983d8a18a63b26f35efcce2628f7a271228e42bfb60bf1ce9e721ae"
+      },
+      "build/continuation/store.log": {
+        "bytes": 332,
+        "sha256": "d954df89e02a37d4cd283a73996e6c3980a4e296ac5719f61104c4cd08f3b2b8"
+      },
+      "build/continuation/terminal-debug-final.log": {
+        "bytes": 40306,
+        "sha256": "3dc4fb11a9c3812208f5bb6e7c89c571d364d07d844abc676df62a8fa4d7147b"
+      },
+      "build/continuation/terminal-release-final.log": {
+        "bytes": 40306,
+        "sha256": "1336d48f0307ba5d015adaa39e290d90b114100153fcfe1cf24d7ef90cc935f1"
+      },
+      "build/continuation/terminal-sanitizer-final.log": {
+        "bytes": 41063,
+        "sha256": "7325d905ca2304a7e9d1e2e674c494062ec092d96319c7dcdf384117b74b56dc"
+      },
+      "build/continuation/tls-final.log": {
+        "bytes": 4364,
+        "sha256": "bae4019d097fcc0956c2fde2fc197092f2d94f8609ed96f7ae8347cbf83b520f"
+      },
+      "build/continuation/wheel-export-final.log": {
+        "bytes": 959,
+        "sha256": "36d70557ed45d073d230921dcd7f8068dae5e0b4b7890dae24a4e261f70f2da6"
+      },
+      "build/continuation/wheel-interface-final.log": {
+        "bytes": 964,
+        "sha256": "f06acac492b8833fd2ed0d70259a1f01fd6ba864055e9614045876944196c15f"
+      }
+    },
+    "changed_implementation_files": [
+      ".gitignore",
+      "docs/completion/CONTINUATION_CONTRACTS.md",
+      "terminal/server/app.py",
+      "terminal/server/market_delta.py",
+      "terminal/server/market_events.py",
+      "terminal/stocks/live.py",
+      "terminal/stocks/market_catalog.py",
+      "terminal/stocks/observation_store.py",
+      "terminal/stocks/service.py",
+      "terminal/stocks/test_acceptance.py",
+      "terminal/stocks/test_catalog.py",
+      "terminal/stocks/test_observation_store.py",
+      "terminal/stocks/test_projection.py",
+      "terminal/stocks/vintages.py",
+      "terminal/tests/check_market_projection.py",
+      "terminal/tests/discovery-validation.mjs",
+      "terminal/tests/live-market-validation.mjs",
+      "terminal/tests/measure_observation_store.py",
+      "terminal/tests/run_live_market_suite.py",
+      "terminal/web/package.json",
+      "terminal/web/src/AcceptanceView.tsx",
+      "terminal/web/src/App.tsx",
+      "terminal/web/src/LiveMarket.tsx",
+      "terminal/web/src/QuoteCloud.tsx",
+      "terminal/web/src/StockIntelligence.tsx",
+      "terminal/web/src/api.ts",
+      "terminal/web/src/marketContract.ts",
+      "terminal/web/src/marketDelta.test.ts",
+      "terminal/web/src/marketDelta.ts",
+      "terminal/web/src/marketStream.ts"
+    ],
+    "privacy": "No raw observations,ZIPs,credentials,databases or restricted datasets in committed evidence;synthetic artifacts remain ignored",
+    "self_manifest": "Final documentation commit cannot include its own SHA or archive-manifest hash;report-only closure follows verified implementation",
+    "source_archive": {
+      "path": "build/continuation/dist/gig_microstructure-0.1.1.tar.gz",
+      "sha256": "f46012b7a405ddeeea989028f507ae9de855815d0dcc6de3a35083b9d3eba24b",
+      "bytes": 2401320,
+      "verified_members": 753,
+      "inventory_sha256": "8481a8c2f01fdd65f1deb22e6743d5517c278bd9dfea7575a0b472945e233066",
+      "verification": "753 safe,intended,byte-identical members;required source trees complete",
+      "snapshot_scope": "Implementation and documentation immediately before adding this archive receipt;final evidence metadata and report receipt necessarily postdate archive",
+      "evidence_snapshot_sha256": "09492fcae3bb4011abbcd2a6b770f824b56bb3201df1f818d87f2088199fb577"
+    }
+  },
+  "sec_history_development": {
+    "date": "2026-10-27 America/New_York",
+    "baseline": "8cd87af51585023af875679affe136a91d816a81",
+    "verified_source_commit": "a640826a72bfeb3974cf8ea428a8d0149604476d",
+    "commits": [
+      "4ec38a210b77a7ba347ba0530bd7b5034f937bb8",
+      "d4d5f150ee50933529e5414c56fb8947de554701",
+      "7d2eb217914267b2cf2c39635e18603cbd4b2b67",
+      "a640826a72bfeb3974cf8ea428a8d0149604476d"
+    ],
+    "main_unchanged": "12f3a53943dc245e36f2cbbc35b9910fb21c0718",
+    "classification": "OFFLINE_AUTHORSHIP_AND_GATED_BROWSER_NOT_OFFICIAL_SEC_OR_LIVE_PROVIDER_ACCEPTANCE",
+    "cohorts": [
+      {
+        "name": "terminal-debug",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/terminal-debug.log"
+      },
+      {
+        "name": "terminal-release",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/terminal-release.log"
+      },
+      {
+        "name": "terminal-sanitizer",
+        "passed": 274,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/terminal-sanitizer.log"
+      },
+      {
+        "name": "stocks-debug",
+        "passed": 149,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/stocks-debug-149.log"
+      },
+      {
+        "name": "stocks-release",
+        "passed": 149,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/stocks-release-149.log"
+      },
+      {
+        "name": "stocks-sanitizer",
+        "passed": 149,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/stocks-sanitizer-149.log"
+      },
+      {
+        "name": "security-and-arm-policy",
+        "passed": 48,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "https-wss",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "frontend",
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "stable-browser",
+        "passed": 91,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "live-browser",
+        "passed": 21,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "discovery-browser",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "sec-browser",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "native-canonical",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "installed-wheel",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "packaging",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "final-filing-receipt-debug",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/filing-receipt-debug.log"
+      },
+      {
+        "name": "final-filing-receipt-release",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/filing-receipt-release.log"
+      },
+      {
+        "name": "final-filing-receipt-sanitizer",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/development-next/filing-receipt-sanitizer.log"
+      }
+    ],
+    "passed": 1535,
+    "failed": 0,
+    "skipped": 0,
+    "canonical_hashes": {
+      "itch.validation_demo_reference": "4ebdd734b5f11e368be1525f95a93070893ec14e9caafb161583807c88d23520",
+      "itch.independent_reference": "142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e",
+      "itch.context_reference": "58d6a2f6fd574bc8041676964307ac606422dcebba780bc10166b3019b99476e",
+      "itch.streaming_reference": "be5d6f5a15fa1dc77560e0a815b8397a605eab369fa66f44df12e5ed9b04a4d5",
+      "itch.l3_reference": "bb16d4ba9e400ee8f2bc40707de5aa89d0b0955819b4f1f45ca2cdf82cac7991",
+      "itch.auction_reference": "76ad62693c22631e4be0842f44029d779211451a395e8538d70450ae7015ebc6",
+      "itch.admin_reference": "87556148fdc43cb7d3c073aa5a5fa9a0b9a6368c15a5182edb72bced17957d03",
+      "itch.hy_reference": "ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af"
+    },
+    "additional_projection_comparisons": 40,
+    "native_code_changed": false,
+    "native_binaries_recompiled": false,
+    "six_native_matrix": "Prior evidence retained;not rerun wholesale because native sources are unchanged",
+    "installed_wheel": "Existing0.1.1 wheel,14 checks;no new native wheel build claimed",
+    "sec_readiness": {
+      "enabled": false,
+      "policy_reviewed": false,
+      "user_agent_present": false,
+      "user_agent_valid": false,
+      "request_attempts": 0
+    },
+    "actual_issuer_resolution": {
+      "AAPL": "curated routing remains",
+      "APLD": null,
+      "CRWV": null,
+      "official_source_reconciled": false,
+      "fixture_ids": "42/43 are authored test IDs only,not asserted real company mappings"
+    },
+    "arm64": {
+      "local_machine": "x86_64",
+      "cross_compiler_available": false,
+      "qemu_available": false,
+      "candidate_workflow": ".github/workflows/atlas-native-arm64.yml",
+      "manual_only": true,
+      "free_usage_owner_gate": true,
+      "feature_branch_only": true,
+      "policy_tests_passed": 2,
+      "workflow_dispatched": false,
+      "default_branch_registered_by_task": false,
+      "actual_new_candidate_pass": false
+    },
+    "directory_measurements": {
+      "classification": "AUTHORED_50000_ROWS_NOT_OFFICIAL_QUALIFICATION",
+      "parse_seconds": 0.16186998697230592,
+      "queries": 100,
+      "search_total_seconds": 0.5732829950284213,
+      "mean_search_milliseconds": 5.732829950284213,
+      "peak_process_rss_kib": 57644
+    },
+    "browser_measurements": {
+      "classification": "SINGLE_AUTHORED_CHROMIUM_SWIFTSHADER_RUN_NOT_GPU_BENCHMARK",
+      "metrics": [
+        {
+          "name": "Nodes",
+          "value": 1736
+        },
+        {
+          "name": "LayoutCount",
+          "value": 127
+        },
+        {
+          "name": "ScriptDuration",
+          "value": 0.968664
+        },
+        {
+          "name": "JSHeapUsedSize",
+          "value": 8032640
+        },
+        {
+          "name": "JSHeapTotalSize",
+          "value": 28909568
+        }
+      ]
+    },
+    "renderers": {
+      "classification": "CHROMIUM_SWIFTSHADER_FIXTURE_SNAPSHOT_NOT_PHYSICAL_GPU",
+      "renderer": [
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.30000001192092896",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "9"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.20000004768371582",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "9"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "1.300000011920929",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "9"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.19999998807907104",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "9"
+        }
+      ]
+    },
+    "sec_browser": {
+      "passed": 3,
+      "failed": 0,
+      "classification": "AUTHORED_PRIVATE_LOOPBACK_NOT_SEC_OBSERVATIONS"
+    },
+    "provider_or_observed_storage_activated": false,
+    "default_market_discovery_tests": {
+      "AAPL": "PASS",
+      "APLD": "PASS",
+      "CRWV": "PASS"
+    },
+    "confirmed_defects": [
+      {
+        "issue": "normalizer accepted timestamp grammar rejected by PIT filter",
+        "failing_before": "build/development-next/acceptance-failing-before.log",
+        "repair": "shared exact timezone/nanosecond parser"
+      },
+      {
+        "issue": "date-only vintage invented same-day ordering from accession strings",
+        "failing_before": "build/development-next/date-tie-failing-before.log",
+        "repair": "exclude ambiguous latest-day candidates with explicit count"
+      }
+    ],
+    "fixture_failures": [
+      "Initial rate-limit tests used a frozen clock while mocking sleep;advancing authored clock fixed the fixture",
+      "Initial permission assertion forgot pre-existing authorized fixture options;production gates not changed",
+      "Initial browser assertion checked action before source-load busy state completed;wait for readiness now explicit"
+    ],
+    "artifact_inventory": [
+      {
+        "path": "build/atlas2/resume/stable-assets.json",
+        "bytes": 1370,
+        "sha256": "d73e15b53677a097081e21df07687dd6b0898078a867aa6dcda0d0aa599ad5ac"
+      },
+      {
+        "path": "build/development-next/acceptance-failing-before.log",
+        "bytes": 1090,
+        "sha256": "ede6c6f8af5f925c5de6c06e7bcb3011f66ac752146ca7c2cb9a3abffeacd9b9"
+      },
+      {
+        "path": "build/development-next/arm-policy-final.log",
+        "bytes": 100,
+        "sha256": "fe008aab760eb03ccac7578e2b84665b1b50b0d7f855b17a0c7a8d039435b658"
+      },
+      {
+        "path": "build/development-next/arm-policy.log",
+        "bytes": 10588,
+        "sha256": "8c13d96bf68620748f386666670bfaa3f12fb73ab283deed4ac5b567bf24089a"
+      },
+      {
+        "path": "build/development-next/atlas2_fixture_server.log",
+        "bytes": 24157,
+        "sha256": "4eb95086e70a169e6fbe81b09567b15e74d0ba646652d5a06cb835d8af68e561"
+      },
+      {
+        "path": "build/development-next/atlas_fixture_server.log",
+        "bytes": 31334,
+        "sha256": "88bb68bf01d617ecab17653a627d450b25063cdcfd24c502f0fd81876aae9b02"
+      },
+      {
+        "path": "build/development-next/browser-suite-final.log",
+        "bytes": 78,
+        "sha256": "74358e67ac4cb93012eb0ded29561041b679787b8856a2973aeae91c8282eb2a"
+      },
+      {
+        "path": "build/development-next/browser-suite-frozen.log",
+        "bytes": 78,
+        "sha256": "74358e67ac4cb93012eb0ded29561041b679787b8856a2973aeae91c8282eb2a"
+      },
+      {
+        "path": "build/development-next/build-final.log",
+        "bytes": 1529,
+        "sha256": "96d8b60ac398fa457488c6312759b9c27017893c87c3b212c4d6f3038ddbfff1"
+      },
+      {
+        "path": "build/development-next/build.log",
+        "bytes": 1529,
+        "sha256": "b8b4ed2eec6b510aefd79cd8522f9c5bf478eb9316bb93ab686e3c691c77e0cc"
+      },
+      {
+        "path": "build/development-next/canonical.log",
+        "bytes": 1124,
+        "sha256": "b10f19f00f8711de245c2a8c6a8399b6246338c189e38744a4f2875cae355efb"
+      },
+      {
+        "path": "build/development-next/date-tie-failing-before.log",
+        "bytes": 2161,
+        "sha256": "f9a41c1e06ba04835c0c3a92ea3dd307ac84bc3f4b0630d86a554d999469a398"
+      },
+      {
+        "path": "build/development-next/directory-measurements.log",
+        "bytes": 245,
+        "sha256": "09f8598be8488e64e5db3b6feb86d76c2f3fa4bea9d85300c9cfed4df22ccd19"
+      },
+      {
+        "path": "build/development-next/discovery-browser-frozen.log",
+        "bytes": 42,
+        "sha256": "1107ac7d8822740fd45c4a8092b755e6d22961f6a4972226e09eedc329e85a6f"
+      },
+      {
+        "path": "build/development-next/discovery-browser.log",
+        "bytes": 42,
+        "sha256": "1107ac7d8822740fd45c4a8092b755e6d22961f6a4972226e09eedc329e85a6f"
+      },
+      {
+        "path": "build/development-next/filing-receipt-debug.log",
+        "bytes": 347,
+        "sha256": "a47af459344944248ef7275ee7a03da583ca4c312e2216a048a08d71682779c3"
+      },
+      {
+        "path": "build/development-next/filing-receipt-release.log",
+        "bytes": 347,
+        "sha256": "399ea425328b4f801ff57ffbb727547b65e939c1418c6a4fac41547b816a661b"
+      },
+      {
+        "path": "build/development-next/filing-receipt-sanitizer-invocation-error.log",
+        "bytes": 124,
+        "sha256": "f728a2d7978ad19f6d41d65375d1c493e09203dec41c424c97ac47d4ca88ad3c"
+      },
+      {
+        "path": "build/development-next/filing-receipt-sanitizer.log",
+        "bytes": 2897,
+        "sha256": "9eafd4c51804e0f2e08852dbd1b5dc5cade2e40050257322318f798cdbb85936"
+      },
+      {
+        "path": "build/development-next/frontend-final.log",
+        "bytes": 3021,
+        "sha256": "a42b4572df02f5e92a3f2573761495c06f2204ca8163940d979331e51302990c"
+      },
+      {
+        "path": "build/development-next/frontend.log",
+        "bytes": 2917,
+        "sha256": "405a792f01f3702dce803d7136127298e93248f4166d82fa7e3b3a9bef9b1d26"
+      },
+      {
+        "path": "build/development-next/live-browser-frozen.log",
+        "bytes": 255,
+        "sha256": "ffe0a81dd6dac8c32832017cae064b41a0ced6b535bfcdca4e3bc319565c8a5f"
+      },
+      {
+        "path": "build/development-next/live-browser.log",
+        "bytes": 255,
+        "sha256": "ffe0a81dd6dac8c32832017cae064b41a0ced6b535bfcdca4e3bc319565c8a5f"
+      },
+      {
+        "path": "build/development-next/live-market-desktop-synthetic.png",
+        "bytes": 549540,
+        "sha256": "5888ee0fce3ea4bd512c15cce8f5f7c586dc769669723667e1f9fde56780fb32"
+      },
+      {
+        "path": "build/development-next/live-market-mobile-synthetic.png",
+        "bytes": 610858,
+        "sha256": "9acc2051d77d021122847a55a79bea759fc2c56998ecb95f41a7482bb222bb22"
+      },
+      {
+        "path": "build/development-next/live_market_fixture_server.log",
+        "bytes": 10291,
+        "sha256": "bf4250c0627113d3e4ce57eaa16aa693ef03db003ac3709842026ce9e7d0fa80"
+      },
+      {
+        "path": "build/development-next/native-server.log",
+        "bytes": 44373,
+        "sha256": "e06ed28ae0435430247c594d27acc980c743082e2323c1abb7487e437eba7485"
+      },
+      {
+        "path": "build/development-next/operations-retention-synthetic.png",
+        "bytes": 267206,
+        "sha256": "9265236db97da2bda45a69675908b7f7dfbcfa2f1cb11161e43f9520f6436d09"
+      },
+      {
+        "path": "build/development-next/packaging.log",
+        "bytes": 101,
+        "sha256": "5279d1fc9a1ced44f9c96da1414ef59e4676f963fbad52e7a1a2903538819b0d"
+      },
+      {
+        "path": "build/development-next/policy-sec.log",
+        "bytes": 2531,
+        "sha256": "53c4b1a6f52fa2d28361e2cbe1d56bf550ce0f186dd02083bf9dec499c224d02"
+      },
+      {
+        "path": "build/development-next/projection.log",
+        "bytes": 593,
+        "sha256": "75ae68177e2a3fd43972be167b795d27d0e92ca224089ac8e3ca674d71ada00b"
+      },
+      {
+        "path": "build/development-next/sdist-build.log",
+        "bytes": 150,
+        "sha256": "5187c09463dca38e30567373d25514e363c411eceb6d27603b7fd4a3a892d2dc"
+      },
+      {
+        "path": "build/development-next/sdist-check.log",
+        "bytes": 81,
+        "sha256": "5be2db3ef1ccf29a74b8dc1378325cf1a525543d311aa2d0ae1d6ec3adb82ca1"
+      },
+      {
+        "path": "build/development-next/sec-browser-final.log",
+        "bytes": 24,
+        "sha256": "ccb06d20aac24b71110125f3744ef1431b92afdab93aed37b1722ba108b9cc37"
+      },
+      {
+        "path": "build/development-next/sec-browser-frozen.log",
+        "bytes": 24,
+        "sha256": "ccb06d20aac24b71110125f3744ef1431b92afdab93aed37b1722ba108b9cc37"
+      },
+      {
+        "path": "build/development-next/sec-browser-initial-failure.log",
+        "bytes": 415,
+        "sha256": "e55438dea1ede7b05f298c1d3bd1a0207fc9cfc1b77f302a68f334d9ce646852"
+      },
+      {
+        "path": "build/development-next/sec-browser.log",
+        "bytes": 415,
+        "sha256": "e55438dea1ede7b05f298c1d3bd1a0207fc9cfc1b77f302a68f334d9ce646852"
+      },
+      {
+        "path": "build/development-next/sec-expanded-final.log",
+        "bytes": 2493,
+        "sha256": "c269b70e47d35b64db37dbf2cb30f1cf429237935897bd69140bd450451290d2"
+      },
+      {
+        "path": "build/development-next/sec-focused-final.log",
+        "bytes": 2135,
+        "sha256": "88249d942e0b43cfd4ee710708830d1229539fc42b1a8a6ea016484e4122e1ba"
+      },
+      {
+        "path": "build/development-next/sec-focused.log",
+        "bytes": 6229,
+        "sha256": "afb094555804e25d0d8be02e3529cc3cf345a13f694701d3a2d2a045c80686f8"
+      },
+      {
+        "path": "build/development-next/sec-policy-final.log",
+        "bytes": 349,
+        "sha256": "9f1c7b87c0c52070eb79406ed4e0e3534d1c07e3e0ca4e7ac9fe229c4c1374b0"
+      },
+      {
+        "path": "build/development-next/security-policy-final.log",
+        "bytes": 378,
+        "sha256": "d6cf1bb80d9b529cce9a2510f62d2796a0e65ac51ec2e17e7c3d8bdd4ceec0db"
+      },
+      {
+        "path": "build/development-next/security-policy.log",
+        "bytes": 378,
+        "sha256": "9e8be5c6f0f6593d1c7d56a5ab8251dfdbb6f4032980b3c536d2b1d5aa04fc4d"
+      },
+      {
+        "path": "build/development-next/stock_fixture_server.log",
+        "bytes": 24603,
+        "sha256": "22c65e3429733e36068f72897ca7eae5a16cf4ecbf44f9c18129de872b4ff764"
+      },
+      {
+        "path": "build/development-next/stocks-debug-149.log",
+        "bytes": 24908,
+        "sha256": "c2be2ac33db3f8c303950dc24b1c7c58f91fb6ceec194e4563de1ef74e802add"
+      },
+      {
+        "path": "build/development-next/stocks-debug-final.log",
+        "bytes": 24718,
+        "sha256": "739ceb1fb8b5dd56f6789524cedebe894aa0256e096cd8dd37d618b3c1be3898"
+      },
+      {
+        "path": "build/development-next/stocks-debug.log",
+        "bytes": 23974,
+        "sha256": "82cf7a85466d1beecbebd9bbc44bb0cd034f03846d11a26b75e1045d18e4a7e9"
+      },
+      {
+        "path": "build/development-next/stocks-release-149.log",
+        "bytes": 24908,
+        "sha256": "54f013f1c325596fdac1dbc9d29405983b5d61c936061bff97f9f44e06db04ac"
+      },
+      {
+        "path": "build/development-next/stocks-release-final.log",
+        "bytes": 24718,
+        "sha256": "b5bf5429d94ce60edfe2339b802750fda9451fa32f26f2c5fbedef328b4ccd5d"
+      },
+      {
+        "path": "build/development-next/stocks-release.log",
+        "bytes": 23974,
+        "sha256": "5a911d5b6dc1cfa0576eba8cd839739f3bd320e869fdddf13b59bc30fea37ff1"
+      },
+      {
+        "path": "build/development-next/stocks-sanitizer-149.log",
+        "bytes": 24926,
+        "sha256": "43dce26ce8a15edc66a7610b2c3e9878619024b3cb796ef711ad50d623c60ecf"
+      },
+      {
+        "path": "build/development-next/stocks-sanitizer-final.log",
+        "bytes": 24736,
+        "sha256": "e201d0284d6671e4b939aefd6b75d1af17219b9399df835f694216a49086ed62"
+      },
+      {
+        "path": "build/development-next/stocks-sanitizer.log",
+        "bytes": 23992,
+        "sha256": "0c56442bd6e022952add6cefae954d3aafa4c54686fd0c3d979a3ba75f280fd5"
+      },
+      {
+        "path": "build/development-next/terminal-debug.log",
+        "bytes": 40306,
+        "sha256": "57a46dfbd8a9c943f7f15ad320876ac6f413de46e9322be09bebe05d0fa5fe21"
+      },
+      {
+        "path": "build/development-next/terminal-release.log",
+        "bytes": 40306,
+        "sha256": "f99cbd285da2407d4a1211e9a3f8269933a18d9842408e870d29c7756cdabe67"
+      },
+      {
+        "path": "build/development-next/terminal-sanitizer.log",
+        "bytes": 41063,
+        "sha256": "f83302838c3af1548352fe224acfd34de85405670bf1240902d8a5cc30dc84ed"
+      },
+      {
+        "path": "build/development-next/tls-final.log",
+        "bytes": 4364,
+        "sha256": "bae4019d097fcc0956c2fde2fc197092f2d94f8609ed96f7ae8347cbf83b520f"
+      },
+      {
+        "path": "build/development-next/wheel-exports.log",
+        "bytes": 959,
+        "sha256": "517f9fef5b7ebdd1ebcaf5eef9517aa0718b249b62c84076a551448eb0c3c84e"
+      },
+      {
+        "path": "build/development-next/wheel-interface.log",
+        "bytes": 964,
+        "sha256": "6631db17bed12acb3a38308847806cedd7a9a05f07bdb6ef8bf0d555c075ee8d"
+      }
+    ],
+    "changed_files": [
+      ".github/workflows/atlas-native-arm64.yml",
+      "docs/completion/SEC_HISTORY_AND_IDENTITY.md",
+      "terminal/server/app.py",
+      "terminal/server/request_proofs.py",
+      "terminal/stocks/sec.py",
+      "terminal/stocks/sec_history.py",
+      "terminal/stocks/sec_identity.py",
+      "terminal/stocks/service.py",
+      "terminal/stocks/test_acceptance.py",
+      "terminal/stocks/test_sec_expansion.py",
+      "terminal/stocks/vintages.py",
+      "terminal/test_atlas_arm64_policy.py",
+      "terminal/tests/measure_sec_directory.py",
+      "terminal/tests/run_live_market_suite.py",
+      "terminal/tests/sec-completion-validation.mjs",
+      "terminal/web/src/MarketHealth.tsx",
+      "terminal/web/src/StockIntelligence.tsx",
+      "terminal/web/src/api.ts",
+      "terminal/web/src/financial.test.ts",
+      "terminal/web/src/financial.ts"
+    ],
+    "remaining_implementation": [
+      "Complete XBRL context/presentation and authenticated historical fact vintages",
+      "Corrected trade-tape reconciliation",
+      "Authoritative current calendar/halts",
+      "Hardware context-loss/accessibility qualification"
+    ],
+    "external_blockers": [
+      "Valid identifying SEC configuration and observed directory/shard reconciliation",
+      "Actual entitled provider observations and retention rights",
+      "Owner-authorized exact-candidate native ARM64/hosted evidence"
+    ],
+    "scope": "No current SEC/Alpaca requests,no private historical data,no new native ARM64 qualification,no production-readiness claim",
+    "source_archive": {
+      "members": 761,
+      "sha256": "3448ac88f175d0f0ec89272faff25b2e3af70d79ea958e17f74d978076f561b7",
+      "bytes": 2419522,
+      "inventory_sha256": "c20d9da3c44bc6fc10b0d021e429551b6a0896d967f242c140a09b7ee03619db",
+      "verified": "Safe intended byte-identical members;required source trees complete",
+      "scope": "Source and reports immediately before archive receipt;receipt/evidence-final-metadata necessarily postdate archive",
+      "evidence_snapshot_sha256": "48d71c28b0321684640401918adb3a813b1966bc8b95b460b8fad7047a8f0032"
+    }
+  },
+  "bounded_engineering_closure": {
+    "date": "2026-10-27 America/New_York",
+    "baseline": "ff41c97abbd79012ea9232eb56dfb5481e5f94c2",
+    "verified_source_checkpoint": "1336c2e1bbc5837130b845825b06b38f0038caf8",
+    "commits": [
+      "8c16f2034699c50b8ba2745fce1c0f784f3002bc",
+      "3fac8761a3d3f65a79cc10c357eda2aa6c6b5490",
+      "1336c2e1bbc5837130b845825b06b38f0038caf8"
+    ],
+    "branch": "feat/atlas-final-release",
+    "main_unchanged": "12f3a53943dc245e36f2cbbc35b9910fb21c0718",
+    "classification": "OFFLINE_AUTHORED_GATED_BROWSER_AND_SOFTWARE_WEBGL_NOT_LIVE_OR_PHYSICAL_DEVICE_ACCEPTANCE",
+    "cohorts": [
+      {
+        "name": "stock-debug",
+        "passed": 151,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/readiness/stocks-debug.log"
+      },
+      {
+        "name": "stock-release",
+        "passed": 151,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/readiness/stocks-release.log"
+      },
+      {
+        "name": "stock-sanitizer",
+        "passed": 151,
+        "failed": 0,
+        "skipped": 0,
+        "log": "build/readiness/stocks-sanitizer.log"
+      },
+      {
+        "name": "security-policy",
+        "passed": 48,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "tls-wss",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "frontend",
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "stable-browser",
+        "passed": 91,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "sec-browser",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "discovery-browser",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "live-browser",
+        "passed": 21,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "gpu-context-loss-keyboard",
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "canonical",
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "installed-wheel",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "name": "packaging",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "selected_passed_outcomes": 688,
+    "failed": 0,
+    "skipped": 0,
+    "canonical_expected_and_observed": {
+      "itch.validation_demo_reference": "4ebdd734b5f11e368be1525f95a93070893ec14e9caafb161583807c88d23520",
+      "itch.independent_reference": "142217bb7c7a51dbcbc7d54108247d7bec62575cf036293425b40cd205061b3e",
+      "itch.context_reference": "58d6a2f6fd574bc8041676964307ac606422dcebba780bc10166b3019b99476e",
+      "itch.streaming_reference": "be5d6f5a15fa1dc77560e0a815b8397a605eab369fa66f44df12e5ed9b04a4d5",
+      "itch.l3_reference": "bb16d4ba9e400ee8f2bc40707de5aa89d0b0955819b4f1f45ca2cdf82cac7991",
+      "itch.auction_reference": "76ad62693c22631e4be0842f44029d779211451a395e8538d70450ae7015ebc6",
+      "itch.admin_reference": "87556148fdc43cb7d3c073aa5a5fa9a0b9a6368c15a5182edb72bced17957d03",
+      "itch.hy_reference": "ad982777da3595d8fb608755a4986e68a19c3ab2721ec1e1e084f1945f0412af"
+    },
+    "native_sources_changed": false,
+    "native_binaries_recompiled": false,
+    "prior_full_native_consumer_matrix": "Historical evidence retained;not repeated wholesale for unrelated unchanged contracts",
+    "new_arm64_qualified": false,
+    "hosted_run_claimed": false,
+    "external_provider_attempts": 0,
+    "observed_storage_enabled": false,
+    "default_ciks": {
+      "APLD": null,
+      "CRWV": null
+    },
+    "projection_comparisons": {
+      "classification": "AUTHORED_FOUR_SYMBOL_NOT_PROVIDER_BENCHMARK",
+      "cross_language_comparisons": 40,
+      "steady_and_resync_full_bytes": 13400005,
+      "projection_bytes": 1167822,
+      "reduction_fraction": 0.9128491369965906,
+      "fixture_and_comparison_seconds": 0.9714487320161425,
+      "retained_rows": 256,
+      "source_observed": false
+    },
+    "store_measurements": {
+      "classification": "SINGLE_AUTHORED_X86_64_LOCAL_SQLITE_NOT_PROVIDER_BENCHMARK",
+      "events": 1000,
+      "append_seconds": 0.06188081199070439,
+      "events_per_second": 16160.09822479734,
+      "verified_recovery_seconds": 0.05129695398500189,
+      "recovered": 1000,
+      "database_bytes": 2121728,
+      "peak_process_rss_kib": 49264,
+      "rss_scope": "includes interpreter,native module,fixture construction and retained reference;not isolated ledger allocation",
+      "summary": {
+        "enabled": true,
+        "records": 1000,
+        "logical_payload_bytes": 1491298,
+        "last_digest": "727e32dea1d830171e1a186ecfe55926df5643bcf7c99511175a39818c5d27f8",
+        "retention_seconds": 3600,
+        "classification": "RETAINED_HISTORICAL_NOT_CURRENT",
+        "limits": "10000 records,16MiB payload,32MiB database;rollback journal may add32MiB",
+        "hot_live_recovery": false,
+        "integrity": "Hash-chain consistency,not authenticated exchange completeness"
+      }
+    },
+    "store_comparison_initial": {
+      "classification": "INTERLEAVED_LOCAL_AUTHORED_SQLITE_NOT_PROVIDER_OR_STATISTICAL_PERFORMANCE_GATE",
+      "baseline_sha": "ff41c97abbd79012ea9232eb56dfb5481e5f94c2",
+      "architecture": "x86_64",
+      "python": "3.12.14",
+      "events": 1000,
+      "batch_limit": 128,
+      "warmups_per_variant": 1,
+      "measured_repetitions_per_variant": 5,
+      "samples_seconds": {
+        "baseline": [
+          0.03266304300632328,
+          0.02959263598313555,
+          0.03001859301002696,
+          0.030516754020936787,
+          0.030679761024657637
+        ],
+        "repaired": [
+          0.029388875991571695,
+          0.031924523995257914,
+          0.030366152001079172,
+          0.03071951400488615,
+          0.03056361200287938
+        ]
+      },
+      "median_seconds": {
+        "baseline": 0.030516754020936787,
+        "repaired": 0.03056361200287938
+      },
+      "canonical_ledger_digests_equal": true,
+      "conclusion": "Short shared-host filesystem trials;no production throughput or statistically significant regression/improvement claim"
+    },
+    "store_comparison_reproduction": {
+      "classification": "INTERLEAVED_LOCAL_AUTHORED_SQLITE_NOT_PROVIDER_OR_STATISTICAL_PERFORMANCE_GATE",
+      "baseline_sha": "ff41c97abbd79012ea9232eb56dfb5481e5f94c2",
+      "architecture": "x86_64",
+      "python": "3.12.14",
+      "events": 1000,
+      "batch_limit": 128,
+      "warmups_per_variant": 1,
+      "measured_repetitions_per_variant": 5,
+      "samples_seconds": {
+        "baseline": [
+          0.030706757970619947,
+          0.029930962016806006,
+          0.02971751696895808,
+          0.03127907100133598,
+          0.03152458497788757
+        ],
+        "repaired": [
+          0.02932322397828102,
+          0.03195831895573065,
+          0.028320362034719437,
+          0.029037953994702548,
+          0.03056504303822294
+        ]
+      },
+      "median_seconds": {
+        "baseline": 0.030706757970619947,
+        "repaired": 0.02932322397828102
+      },
+      "canonical_ledger_digests_equal": true,
+      "conclusion": "Short shared-host filesystem trials;no production throughput or statistically significant regression/improvement claim"
+    },
+    "gpu_native": {
+      "passed": 5,
+      "failed": 0,
+      "classification": "ACTUAL_WEBGL_EXTENSION_IN_HEADLESS_SWIFTSHADER_NOT_PHYSICAL_GPU"
+    },
+    "gpu_quote": {
+      "passed": 4,
+      "failed": 0,
+      "classification": "ACTUAL_WEBGL_EXTENSION_IN_HEADLESS_SWIFTSHADER_NOT_PHYSICAL_GPU"
+    },
+    "browser_metrics": {
+      "classification": "SINGLE_AUTHORED_CHROMIUM_SWIFTSHADER_RUN_NOT_GPU_BENCHMARK",
+      "metrics": [
+        {
+          "name": "Nodes",
+          "value": 4766
+        },
+        {
+          "name": "LayoutCount",
+          "value": 126
+        },
+        {
+          "name": "ScriptDuration",
+          "value": 0.984286
+        },
+        {
+          "name": "JSHeapUsedSize",
+          "value": 17280816
+        },
+        {
+          "name": "JSHeapTotalSize",
+          "value": 34152448
+        }
+      ]
+    },
+    "renderer_metrics": {
+      "classification": "CHROMIUM_SWIFTSHADER_FIXTURE_SNAPSHOT_NOT_PHYSICAL_GPU",
+      "renderer": [
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.30000001192092896",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.3999999761581421",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.19999998807907104",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        },
+        {
+          "engine": "three.js r180",
+          "camera": "12.999999999999993,10.999999999999998,17.999999999999993",
+          "renderMilliseconds": "0.10000002384185791",
+          "geometries": "2",
+          "drawCalls": "2",
+          "geometryUpdates": "8"
+        }
+      ]
+    },
+    "confirmed_repairs": [
+      {
+        "severity": "Medium",
+        "issue": "projection accepted inconsistent full receipt/profile/channel/status metadata",
+        "failure": "build/readiness/projection-failing-before.log"
+      },
+      {
+        "severity": "Medium",
+        "issue": "cached ledger summary published after releasing writer lock",
+        "failure": "build/readiness/storage-failing-before.log",
+        "validation": "portable lock-publication invariant plus actual200-append100-prune concurrent test"
+      },
+      {
+        "severity": "Medium",
+        "issue": "lost WebGL context did not activate explicit2D fallback",
+        "failures": [
+          "build/readiness/gpu-landscape-failing-before.log",
+          "build/readiness/gpu-quote-failing-before.log"
+        ]
+      }
+    ],
+    "fixture_timing_failure": "Native GPU fixture initially looked for enable before initial render;now waits/clicks actual enable action;original log retained",
+    "remaining_matrix_items_dispositioned": [
+      "Actual authoritative APLD/CRWV reconciliation",
+      "Actual live provider/recovery/retention qualification",
+      "Actual provider directory acquisition/qualification",
+      "Authoritative current calendar/halts",
+      "Authorized directory search",
+      "Backend transport queue depth/exchange drops",
+      "Complete authenticated SEC PIT/XBRL database",
+      "Complete exchange sequence/exactly-once tape",
+      "Crash-safe hot live/L3 recovery",
+      "Empirical forecasting/OOS validity",
+      "Exact-candidate ARM64/hosted CI",
+      "Exchange/network latency estimate",
+      "Full accounting/XBRL presentation/vintage completeness",
+      "Full authenticated XBRL/PIT source history",
+      "In-place subscription handover",
+      "Licensed live equity L2/L3",
+      "Minimal per-symbol delta optimization",
+      "Mobile/accessibility",
+      "New-candidate actual ARM64 qualification",
+      "Observed complete equity L3 validation",
+      "Observed provider/storage acceptance",
+      "Owner's external Codespaces authentication",
+      "Quotes/trades/basic OHLCV bars",
+      "Reconciled corrected trade tape",
+      "SEC/live provider reconciliation here",
+      "Source reconnect/recovery",
+      "Sustained GPU/context-loss qualification",
+      "Updated/daily bars/status/LULD source profiles"
+    ],
+    "engineering_assessment": "Implemented bounded scope ready for controlled final acceptance when external prerequisites are met;broader roadmap remains partial",
+    "production_assessment": "NOT_READY",
+    "next_phase_requirements": "docs/completion/FINAL_ACCEPTANCE_AND_READINESS.md",
+    "artifact_inventory": [
+      {
+        "path": "build/atlas2/resume/stable-assets.json",
+        "bytes": 1370,
+        "sha256": "03c578e04fd2d6fd34a59c4afa9fa8034eae09ecabded6a8feedc4e23a5bf160"
+      },
+      {
+        "path": "build/readiness/atlas2_fixture_server.log",
+        "bytes": 12379,
+        "sha256": "3d1b94d50e0f091eb3fc8c6c3c5a04878f72d8f457676adb2fa1dc0d91a2677a"
+      },
+      {
+        "path": "build/readiness/atlas_fixture_server.log",
+        "bytes": 15049,
+        "sha256": "14d557b4d62b5d19c9f5eb5e684a1b866844cd2949eb61316265e37b9b0d030c"
+      },
+      {
+        "path": "build/readiness/browser-suite.log",
+        "bytes": 78,
+        "sha256": "74358e67ac4cb93012eb0ded29561041b679787b8856a2973aeae91c8282eb2a"
+      },
+      {
+        "path": "build/readiness/build-final.log",
+        "bytes": 1529,
+        "sha256": "989b1aaefd8475d1c445836880aa64d62b7619b80c6cedf481a4bb0967c6bd63"
+      },
+      {
+        "path": "build/readiness/build.log",
+        "bytes": 1529,
+        "sha256": "fc41d86a482b6aeebdd493059497bf5cf172252e59a1c64545bb229c6f783173"
+      },
+      {
+        "path": "build/readiness/canonical.log",
+        "bytes": 1124,
+        "sha256": "a58141cdcddd4d3f52c6d987de46bf13f3bdc2faf4fd3e0dd0d0f4e848908a1c"
+      },
+      {
+        "path": "build/readiness/discovery-browser.log",
+        "bytes": 42,
+        "sha256": "1107ac7d8822740fd45c4a8092b755e6d22961f6a4972226e09eedc329e85a6f"
+      },
+      {
+        "path": "build/readiness/frontend-final.log",
+        "bytes": 3211,
+        "sha256": "dd40d14862ce1d097fdbb44e3a485702b8e1b53b61940e1b49793f9d10b8ffdb"
+      },
+      {
+        "path": "build/readiness/frontend.log",
+        "bytes": 3214,
+        "sha256": "6ebef98a75e3365f8c1875c099d187fae2d7993f0fb04d8437a9a6c28a28a923"
+      },
+      {
+        "path": "build/readiness/gpu-landscape-failing-before.log",
+        "bytes": 390,
+        "sha256": "dd134f5d0dce3ebe934591ff461fc9a8bcdb05aa2608c9a3002296acd674464e"
+      },
+      {
+        "path": "build/readiness/gpu-landscape-final.log",
+        "bytes": 24,
+        "sha256": "cf06d9b2dd1814bcc37244fef8003ba058aa0ae99426589372545143dabc5eed"
+      },
+      {
+        "path": "build/readiness/gpu-landscape-initial-timing-failure.log",
+        "bytes": 375,
+        "sha256": "391e73f96fca1f0975aa00b07052d65f09b6319c30d226e6d8248f1a290346df"
+      },
+      {
+        "path": "build/readiness/gpu-quote-failing-before.log",
+        "bytes": 474,
+        "sha256": "ba06c8e1856b7be51f5262471dcf39f1e561133aafe88e30879df8081f4dc00f"
+      },
+      {
+        "path": "build/readiness/gpu-quote-final.log",
+        "bytes": 20,
+        "sha256": "69f4f03bd0980cc5f51ed1f104f291d3f12667eef763b764ba272f6b2bafeeca"
+      },
+      {
+        "path": "build/readiness/live-browser.log",
+        "bytes": 255,
+        "sha256": "ffe0a81dd6dac8c32832017cae064b41a0ced6b535bfcdca4e3bc319565c8a5f"
+      },
+      {
+        "path": "build/readiness/live-market-desktop-synthetic.png",
+        "bytes": 549903,
+        "sha256": "d7cb7722d006b8ee22f67239e2cf6eadd495c00bf981e381f6bac85b11ee182b"
+      },
+      {
+        "path": "build/readiness/live-market-mobile-synthetic.png",
+        "bytes": 614453,
+        "sha256": "37c7a2b55b1a0a6f9945ccde3a7d67062a0a3ea2881f8eb94e3e07df615a9340"
+      },
+      {
+        "path": "build/readiness/live-server.log",
+        "bytes": 12779,
+        "sha256": "01ed8290aa17e20ca6080f85977c849b276790fbc26c00c19cfaf9bf8b643cfc"
+      },
+      {
+        "path": "build/readiness/native-server.log",
+        "bytes": 26541,
+        "sha256": "db0c0ebd470e72d9e64e04b63f5fa8b852daddf134ab6f402984ecdce23f04e2"
+      },
+      {
+        "path": "build/readiness/packaging.log",
+        "bytes": 101,
+        "sha256": "27c4a39d34ece4cbc66cc59cb0870c7abe4cc0a5f009205bdd0ea06a93f8b3ac"
+      },
+      {
+        "path": "build/readiness/projection-failing-before.log",
+        "bytes": 4971,
+        "sha256": "f602d622277b751d1400815bdf676bd9cdafe5d096b879084ba9d380670ba37a"
+      },
+      {
+        "path": "build/readiness/projection-oracle-final.log",
+        "bytes": 593,
+        "sha256": "cbff62f21c9de54bfdd6d720329b5e77fe6c6e02a582416569282ebbc21df7c9"
+      },
+      {
+        "path": "build/readiness/projection-oracle.log",
+        "bytes": 593,
+        "sha256": "ee1bc533fa603d66d6fa83797b8f658d80c5f823f1dccdf26001b6e7daf63883"
+      },
+      {
+        "path": "build/readiness/sec-browser.log",
+        "bytes": 24,
+        "sha256": "ccb06d20aac24b71110125f3744ef1431b92afdab93aed37b1722ba108b9cc37"
+      },
+      {
+        "path": "build/readiness/security.log",
+        "bytes": 378,
+        "sha256": "0ee1eedcb79d8944f7a93a0327c4c0e1aee605305133d6eb3c8e147f17228150"
+      },
+      {
+        "path": "build/readiness/stock_fixture_server.log",
+        "bytes": 12687,
+        "sha256": "3a098b9451347a7e1cbbc74a566b1366c191aca089e4b991767a6c0b46074d01"
+      },
+      {
+        "path": "build/readiness/stocks-debug.log",
+        "bytes": 25250,
+        "sha256": "839a0be46db97be4d169df7df03175b46d144f2e30cba3748f94ef8fbfa4aced"
+      },
+      {
+        "path": "build/readiness/stocks-release.log",
+        "bytes": 25250,
+        "sha256": "79e871c68edc232576bf45dd0a8a9693e93abf826558058c9196d406841058ca"
+      },
+      {
+        "path": "build/readiness/stocks-sanitizer.log",
+        "bytes": 25268,
+        "sha256": "1bb474189237e903c7cfdca2a9383df9bf472ca0d2aa80b04e5db12bf66a41c9"
+      },
+      {
+        "path": "build/readiness/storage-failing-before.log",
+        "bytes": 2889,
+        "sha256": "851a84f91c72dd9e130f38a4c55e92188ff1879aa246152bb3aa93921332c30e"
+      },
+      {
+        "path": "build/readiness/storage-focused.log",
+        "bytes": 340,
+        "sha256": "e91424c827ab8622d63584774daaa68b811e92c7780ec33ac75e7f6a693ffeaf"
+      },
+      {
+        "path": "build/readiness/store-comparison-reproduction.log",
+        "bytes": 1066,
+        "sha256": "6648d15357a73bc67a52d2a8289db6fbfc171dd66f403adec9fecc8ddbf4546b"
+      },
+      {
+        "path": "build/readiness/store-comparison.log",
+        "bytes": 1067,
+        "sha256": "a1b478d6067927c9f5f00d064af3ccdcb5877ec8b1505102019d62990e09ef42"
+      },
+      {
+        "path": "build/readiness/store-measurement-final.log",
+        "bytes": 1097,
+        "sha256": "e9f135ed7272474f8a63921281c003572f755d952f64dc4fdbe23e4c85fc26c9"
+      },
+      {
+        "path": "build/readiness/store-measurement.log",
+        "bytes": 1099,
+        "sha256": "35a65d4aef93e88e589bf4423f9b734fb0bc7e7c1492665a271dbcfd51f75831"
+      },
+      {
+        "path": "build/readiness/tls.log",
+        "bytes": 4364,
+        "sha256": "bae4019d097fcc0956c2fde2fc197092f2d94f8609ed96f7ae8347cbf83b520f"
+      },
+      {
+        "path": "build/readiness/wheel-exports.log",
+        "bytes": 959,
+        "sha256": "6f69c9269b05bee1497aa380768712d38fd9b58be23a6014f0d6b65fb4ad055c"
+      },
+      {
+        "path": "build/readiness/wheel-interface.log",
+        "bytes": 964,
+        "sha256": "5f39e589ff3ade3352c25b164875d814f4e4ac8a2454251839ed65d7b806ed42"
+      }
+    ],
+    "changed_files": [
+      "terminal/stocks/observation_store.py",
+      "terminal/stocks/test_observation_store.py",
+      "terminal/tests/check_market_projection.py",
+      "terminal/tests/compare_observation_store.py",
+      "terminal/tests/gpu-recovery-validation.mjs",
+      "terminal/tests/measure_observation_store.py",
+      "terminal/tests/run_live_market_suite.py",
+      "terminal/web/src/Landscape3D.tsx",
+      "terminal/web/src/LiveMarket.tsx",
+      "terminal/web/src/QuoteCloud.tsx",
+      "terminal/web/src/marketDelta.test.ts",
+      "terminal/web/src/marketDelta.ts"
+    ],
+    "privacy": "No restricted data,credentials,private configuration or database/binary committed;fixtures explicitly authored",
+    "source_archive": {
+      "safe_intended_byte_identical_members": 764,
+      "sha256": "ef8baac3489eb6313282cc5a786450cac3b53c62ebda3f5dc762e17e7e43f89f",
+      "bytes": 2432647,
+      "inventory_sha256": "e18a9f0be7741e70c08bc124ce190dbafdb96ab5049014d2aa24cf612b5fa732",
+      "evidence_snapshot_sha256": "b450b4aacfd34c81f4fd2875370ae6eb442eb2e29c0c1eef7cad679cce93fdf5",
+      "scope": "Archive verified before adding its receipt;receipt/final report metadata necessarily postdate archive"
+    }
+  },
+  "full_development_scope_audit": {
+    "baseline": "90bebeb61ba16330eb17edd9771eb600d436e363",
+    "verified_source_checkpoint": "8a598ce2eb13c53f7f0bc47c25a87b1b9561fab3",
+    "manifest": "docs/completion/DEVELOPMENT_SCOPE_EVIDENCE.json",
+    "traceability": "docs/completion/DEVELOPMENT_SCOPE_TRACEABILITY.json",
+    "report": "docs/completion/DEVELOPMENT_SCOPE_AUDIT.md",
+    "answer": "YES_DECLARED_RESEARCH_ENGINEERING_SCOPE_ONLY_NOT_EXTERNAL_ACCEPTANCE",
+    "selected_outcomes": {
+      "passed": 1567,
+      "failed": 0,
+      "skipped": 0
+    },
+    "new_candidate_arm64_qualified": false
+  },
+  "final_acceptance_campaign": {
+    "frozen_candidate": "f314b36cb1d088fe6dad83c705ef371bc387834e",
+    "repair_candidate": "6e76d405f53679ef8dade4f342dc111bcbf7ff12",
+    "matrix": "docs/completion/FINAL_ACCEPTANCE_MATRIX.json",
+    "receipt_manifest": "docs/completion/FINAL_ACCEPTANCE_EVIDENCE.json",
+    "report": "docs/completion/INDEPENDENT_ENGINEERING_VERIFICATION.md",
+    "engineering_acceptance": "CONDITIONAL",
+    "controlled_research_use": "CONDITIONAL_GO",
+    "authorized_live_qualification": "BLOCKED",
+    "production_readiness": "NO_GO",
+    "test_outcomes": 2945,
+    "new_arm64_qualified": false
+  }
+}
