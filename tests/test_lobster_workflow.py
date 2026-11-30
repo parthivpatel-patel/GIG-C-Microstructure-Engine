@@ -17,6 +17,17 @@ from unittest.mock import patch
 DRIVER=sys.argv.pop(1) if len(sys.argv)>1 else str(ROOT/'build/phase9-clean-debug/gig_lobster_validate')
 
 class Workflow(unittest.TestCase):
+    def test_local_contract_runs_native_validator_on_pinned_authored_inputs(self):
+        m,mp,bp=write(self.root/'local',self.messages,self.books)
+        m.update(schema=runner.LOCAL_SCHEMA,origin='observed')
+        m['permission'].update(local_processing_approved=True,cloud_processing_approved=False,
+                               derivative_reporting_approved=False)
+        with patch.dict('os.environ',{},clear=True):
+            receipt=runner.run(m,mp,bp,str(Path(DRIVER).resolve()),local_only=True)
+        self.assertEqual(receipt['statistics']['rows'],10)
+        self.assertEqual(receipt['statistics']['depth_matches'],8)
+        self.assertTrue(receipt['input_hashes_verified_by_native_reader'])
+        self.assertFalse(receipt['full_l3_complete'])
     def test_local_permission_is_separate_and_refuses_managed_execution(self):
         m=manifest(b'authored-message',b'authored-reference')
         m.update(schema=runner.LOCAL_SCHEMA,origin='observed')
