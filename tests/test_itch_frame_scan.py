@@ -26,6 +26,8 @@ class FrameScan(unittest.TestCase):
             self.assertEqual(receipt['decoded_bytes'], len(raw))
             self.assertEqual(receipt['record_count'], 2)
             self.assertEqual(receipt['type_byte_counts'], {'83': 2})
+            self.assertEqual(receipt['retained_layout_unknown_count'], 0)
+            self.assertEqual(receipt['retained_layout_length_mismatch_count'], 0)
             self.assertEqual(receipt['binaryfile_terminator'], bool(terminal))
             self.assertFalse(receipt['l3_reconstructed'])
 
@@ -43,6 +45,7 @@ class FrameScan(unittest.TestCase):
         result = self.scan(raw)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['type_byte_counts'], {'65': 17, '83': 2})
+        self.assertEqual(json.loads(result.stdout)['retained_layout_length_mismatch_count'],17)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 // Bounded BinaryFILE structural scan. No orders, symbols or individual events are exported.
 #include "gig/itch/binary_file.hpp"
+#include "gig/itch/decoder.hpp"
 #include "gig/itch/sha256.hpp"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ int main(int argc, char** argv) {
     };
     std::array<char,1024*1024> block{};
     std::array<std::uint64_t,256> counts{};
+    std::uint64_t unknown_layouts=0,length_mismatches=0;
     Sha256 identity;
     bool ended=false;
     for(;;){
@@ -40,7 +42,11 @@ int main(int argc, char** argv) {
             if(!frame.frame)continue;
             if(ended)return reject();
             const auto payload=frame.frame->payload;
-            ++counts[std::to_integer<unsigned char>(payload.front())];
+            const auto type=std::to_integer<std::uint8_t>(payload.front());
+            ++counts[type];
+            const auto length=expected_length(type);
+            if(!length)++unknown_layouts;
+            else if(*length!=payload.size())++length_mismatches;
             ended=payload.size()==12&&payload.front()==std::byte{'S'}&&payload.back()==std::byte{'C'};
         }
         if(std::cin.bad())return reject();
@@ -58,6 +64,8 @@ int main(int argc, char** argv) {
              <<"\",\"decoded_bytes\":"<<framer.data->position().value()
              <<",\"record_count\":"<<framer.data->records()
              <<",\"binaryfile_terminator\":"<<(terminator?"true":"false")
+             <<",\"retained_layout_unknown_count\":"<<unknown_layouts
+             <<",\"retained_layout_length_mismatch_count\":"<<length_mismatches
              <<",\"exchange_completeness\":false,\"l3_reconstructed\":false,\"type_byte_counts\":{";
     bool comma=false;
     for(std::size_t i=0;i<counts.size();++i){
