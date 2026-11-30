@@ -237,7 +237,7 @@ def company_export(collection,as_of,symbol,role,form,profile='legacy-v1'):
 
 def main(argv=None):
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--batch',required=True);parser.add_argument('--as-of',required=True);parser.add_argument('--output');parser.add_argument('--allow-observed',action='store_true',help='Only for a separately authorized private supplied copy;does not fetch or grant rights')
- parser.add_argument('--xbrl-json',action='store_true',help='Convert one original numeric XML instance or Inline target and its supplied DTS to private xBRL-JSON')
+ parser.add_argument('--xbrl-json',action='store_true',help='Convert bounded original XML facts or a numeric Inline target and its supplied DTS to private xBRL-JSON')
  parser.add_argument('--dimensional-profile',choices=DIMENSIONAL_PROFILES)
  parser.add_argument('--inline-target',help='Explicit target name for private Inline xBRL-JSON conversion')
  parser.add_argument('--inline-transformation-profile',choices=TRANSFORMATION_PROFILES)
