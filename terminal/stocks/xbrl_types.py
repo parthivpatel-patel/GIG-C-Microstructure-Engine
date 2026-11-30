@@ -33,6 +33,61 @@ def _built_in_numeric(name):
   return name.split('}',1)[1] in INTEGER_BOUNDS.keys()|{'decimal'}
  return name.startswith('{'+X+'}') and name.split('}',1)[1] in NUMERIC_ITEMS
 
+FRACTION_RESTRICTION = 'FRACTION_COMPLEX_CONTENT_RESTRICTION'
+FRACTION_TYPE = tag(X, 'fractionItemType')
+
+def _fraction_restriction(content):
+ # XBRL 2.1 Appendix schemas fixes the base's sequence and attribute group.
+ # Admit their exact restatement. Other particles or attributes need their own
+ # restriction semantics before they can be validated against Inline output.
+ def children(node):
+  return [child for child in node.children if child.name != tag(XS, 'annotation')]
+ if set(content.attrs)-{'id','mixed'} or content.attrs.get('mixed','false') not in ('false','0') or content.text().strip():
+  return None
+ restrictions = children(content)
+ if len(restrictions)!=1 or restrictions[0].name!=tag(XS,'restriction'):
+  return None
+ restriction = restrictions[0]
+ if set(restriction.attrs)-{'id','base'} or 'base' not in restriction.attrs or restriction.text().strip():
+  return None
+ parts = children(restriction)
+ if [part.name for part in parts]!=[tag(XS,'sequence'),tag(XS,'attributeGroup')]:
+  return None
+ sequence, group = parts
+ if set(sequence.attrs)-{'id'} or sequence.text().strip():
+  return None
+ items = children(sequence)
+ if len(items)!=2:
+  return None
+ for item,name in zip(items,('numerator','denominator')):
+  if (item.name!=tag(XS,'element') or set(item.attrs)-{'id','ref'} or 'ref' not in item.attrs or
+      qname(item.attrs['ref'],item)!=tag(X,name) or item.text().strip() or children(item)):
+   return None
+ if (set(group.attrs)-{'id','ref'} or 'ref' not in group.attrs or
+     qname(group.attrs['ref'],group)!=tag(X,'essentialNumericItemAttrs') or group.text().strip() or children(group)):
+  return None
+ return {'base':qname(restriction.attrs['base'],restriction),'facets':[],'unsupported':[],
+         'derivation':FRACTION_RESTRICTION}
+
+def fraction_type_path(name, definitions):
+ path = []
+ seen = set()
+ while name != FRACTION_TYPE:
+  if name in seen or len(path)>=8:
+   raise XBRLError('dts_binding_fraction_derivation_cycle_or_depth')
+  seen.add(name)
+  entry = definitions.get(name)
+  declaration = entry and entry['declaration']
+  if (not declaration or declaration.get('derivation')!=FRACTION_RESTRICTION or
+      declaration['facets'] or declaration['unsupported']):
+   raise XBRLError('dts_binding_fraction_declaration_unsupported')
+  path.append({'type':name,'source_documents':entry['source_documents']})
+  base = declaration['base']
+  if base != FRACTION_TYPE and base.rpartition('}')[0]!=name.rpartition('}')[0]:
+   raise XBRLError('dts_binding_fraction_declaration_unsupported')
+  name = base
+ return path
+
 def declaration(node):
  """Retain a named restriction or an explicit reason it cannot be validated."""
  result={'base':None,'facets':[],'unsupported':[]}
@@ -40,6 +95,9 @@ def declaration(node):
   result['unsupported']=['TYPE_ATTRIBUTES_OR_TEXT_UNSUPPORTED'];return result
  body=[n for n in node.children if n.name!=tag(XS,'annotation')]
  if node.name==tag(XS,'complexType'):
+  if len(body)==1 and body[0].name==tag(XS,'complexContent'):
+   restricted=_fraction_restriction(body[0])
+   if restricted is not None:return restricted
   if len(body)!=1 or body[0].name!=tag(XS,'simpleContent')or body[0].text().strip()or set(body[0].attrs)-{'id'}:result['unsupported']=['COMPLEX_CONTENT_UNSUPPORTED'];return result
   content=[n for n in body[0].children if n.name!=tag(XS,'annotation')]
   if len(content)!=1 or content[0].name not in(tag(XS,'extension'),tag(XS,'restriction')):result['unsupported']=['SIMPLE_CONTENT_STRUCTURE_UNSUPPORTED'];return result
@@ -116,6 +174,8 @@ def _resolve(name,definitions,profile):
    return current,path
   entry=definitions.get(current)
   if entry is None or entry['declaration']['unsupported']or entry['declaration']['base']is None:raise XBRLError('dts_selected_type_unsupported')
+  if entry['declaration'].get('derivation')==FRACTION_RESTRICTION:
+   raise XBRLError('dts_selected_type_unsupported')
   if 'derivation'in entry['declaration']and profile not in(COMPLEX_PROFILE,WHITESPACE_PROFILE,ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_type_profile_unsupported')
   if any(f['kind']=='whiteSpace'for f in entry['declaration']['facets'])and profile not in(WHITESPACE_PROFILE,ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_whitespace_profile_unsupported')
   if any(f['kind']=='enumeration'for f in entry['declaration']['facets'])and profile not in(ENUMERATION_PROFILE,RESTRICTION_PROFILE,BOUNDS_PROFILE):raise XBRLError('dts_selected_enumeration_profile_unsupported')
