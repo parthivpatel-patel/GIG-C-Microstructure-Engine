@@ -11,6 +11,9 @@ from .trade_tape import ALPACA_CANCEL_PROFILE,AUTHORED_CANCEL_PROFILE,reconcile
 from terminal.providers.kraken import timestamp_ns
 
 ENDPOINT='wss://stream.data.alpaca.markets/v2/iex'
+AUTHENTICATION_SECONDS=10
+SUBSCRIPTION_ACK_SECONDS=15
+IDLE_RECEIVE_SECONDS=30
 class ProtocolError(ValueError):
     def __init__(self,code,*,provider_code=None):
         self.provider_code=provider_code
@@ -111,6 +114,7 @@ class LiveIEX:
         self._observation_grant=None
         self._durable_source_scope=None
         self._socket_permission=None
+        self._receive_timeout=None
         if self.store and workspace.environment.get('GIG_ALPACA_RECOVER_CONTROL')=='1':self.restore_control()
     def control(self,*,symbols=None,channels=None,generation=None,receipt=None,phase=None,pending=None):
         pending=self.pending if pending is None else pending
@@ -243,7 +247,7 @@ class LiveIEX:
         if current!=keys or self.permission_reference()!=reference:
             raise ProtocolError('provider_permission_changed')
 
-    async def _send_control(self,socket,message,keys,reference,generation):
+    async def _send_control(self,socket,message,keys,reference,generation,*,auth_deadline=None):
         import msgpack
         def admit():
             self._require_current_transport(keys,reference)
@@ -252,8 +256,12 @@ class LiveIEX:
             if self.connector is None and not self._socket_scope_current(keys):
                 raise ProtocolError('provider_permission_changed')
         admit()
-        async with asyncio.timeout(3):
+        send_timeout=min(3,self._handover_time_left()) if self.pending else 3
+        if auth_deadline is not None:
+            send_timeout=min(send_timeout,self._authentication_time_left(auth_deadline))
+        async with asyncio.timeout(send_timeout):
             await socket.send(msgpack.packb(message))
+        if auth_deadline is not None:self._authentication_time_left(auth_deadline)
         admit()
 
     def process(self,raw,*,socket_owner=None):
@@ -506,6 +514,12 @@ class LiveIEX:
         if self.task and not self.task.done() and self.phase=='SUBSCRIBED' and self.socket:
             if self.pending:raise ValueError('subscription_update_pending')
             self.pending={'symbols':selected,'channels':chosen,'step':'UNSUBSCRIBE_SENT','started':self.clock()};self.state='UPDATING'
+            # The socket worker may already be inside its longer idle read.
+            # Shorten that receive in place so a silent handover cannot inherit
+            # the steady-state deadline or leave a second receive in flight.
+            timeout=self._receive_timeout
+            if timeout is not None and not timeout.expired():
+                timeout.reschedule(asyncio.get_running_loop().time()+SUBSCRIPTION_ACK_SECONDS)
             try:
                 self.persist_control()
                 await self._send_control(self.socket,{'action':'unsubscribe',**{c:list(self.symbols) for c in self.channels}},
@@ -536,6 +550,29 @@ class LiveIEX:
         self.task=None;self.socket=None;self.pending=None;self.phase='DISCONNECTED';self.state='STOPPED';self.reason='owner_stop'
         try:self.persist_control()
         except (ValueError,OSError):self.state='FAILED';self.reason='recovery_checkpoint_rejected';raise ValueError('recovery_checkpoint_rejected') from None
+    def _handover_time_left(self):
+        interval=SUBSCRIPTION_ACK_SECONDS-(self.clock()-self.pending['started'])
+        if interval<=0:raise TimeoutError('subscription_ack_timeout')
+        return interval
+
+    @staticmethod
+    def _authentication_time_left(deadline):
+        interval=deadline-asyncio.get_running_loop().time()
+        if interval<=0:raise TimeoutError('authentication_deadline')
+        return interval
+
+    async def _receive(self, ws, *, auth_deadline=None):
+        interval=IDLE_RECEIVE_SECONDS if self.phase=='SUBSCRIBED' else SUBSCRIPTION_ACK_SECONDS
+        if self.pending:interval=self._handover_time_left()
+        if auth_deadline is not None:
+            interval=min(interval,self._authentication_time_left(auth_deadline))
+        async with asyncio.timeout(interval) as timeout:
+            self._receive_timeout=timeout
+            try:raw=await ws.recv()
+            finally:self._receive_timeout=None
+        if auth_deadline is not None:self._authentication_time_left(auth_deadline)
+        return raw
+
     async def run(self):
         from websockets.asyncio.client import connect
         class FixedEndpoint(connect):
@@ -559,12 +596,15 @@ class LiveIEX:
                     self.persist_control()
                     self._require_current_transport(keys,reference)
                     async with connector(ENDPOINT,additional_headers={'Content-Type':'application/msgpack'},open_timeout=10,close_timeout=3,ping_interval=20,ping_timeout=10,max_size=32768,max_queue=4) as ws:
+                        # Alpaca's message authentication window starts when the socket opens.
+                        auth_deadline=asyncio.get_running_loop().time()+AUTHENTICATION_SECONDS
                         self._require_current_transport(keys,reference)
                         if self.stop_event.is_set() or generation!=self.generation:raise ProtocolError('stale_transport_control')
                         self.socket=ws;self._socket_permission=(reference,dict(keys));self.connection_count+=1
                         subscribed_at=None
                         while not self.stop_event.is_set():
-                            try:raw=await asyncio.wait_for(ws.recv(),15 if self.phase!='SUBSCRIBED' or self.pending else 30)
+                            awaiting_welcome=self.phase=='CONNECTED_PENDING'
+                            try:raw=await self._receive(ws,auth_deadline=auth_deadline if awaiting_welcome else None)
                             except asyncio.TimeoutError:
                                 self._require_current_transport(keys,reference)
                                 if self.phase=='SUBSCRIBED' and not self.pending:
@@ -575,7 +615,7 @@ class LiveIEX:
                                     continue
                                 raise
                             self._require_current_transport(keys,reference)
-                            if self.pending and self.clock()-self.pending['started']>15:raise TimeoutError('subscription_ack_timeout')
+                            if self.pending and self.clock()-self.pending['started']>=SUBSCRIPTION_ACK_SECONDS:raise TimeoutError('subscription_ack_timeout')
                             accepted=self.process(raw,socket_owner=ws)
                             # A successful in-place handover advances the subscription
                             # generation while the authenticated socket remains open.
@@ -589,7 +629,7 @@ class LiveIEX:
                                 self.pending['step']='SUBSCRIBE_SENT';self.state='UPDATING'
                             elif self.phase=='AUTH_PENDING':
                                 message={'action':'auth','key':keys['APCA-API-KEY-ID'],'secret':keys['APCA-API-SECRET-KEY']}
-                                await self._send_control(ws,message,keys,reference,generation)
+                                await self._send_control(ws,message,keys,reference,generation,auth_deadline=auth_deadline)
                                 self.phase='AUTH_SENT'
                             elif self.phase=='SUBSCRIBE_PENDING':
                                 message={'action':'subscribe',**{c:list(self.symbols) for c in self.channels}}
