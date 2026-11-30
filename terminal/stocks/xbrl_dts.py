@@ -215,7 +215,7 @@ def _discover_roots(schema_roots,supplied,metadata,*,embedded_profile=None,names
      from .xbrl_types import declaration
      name=element.attrs.get('name')
      if type(name)is not str or not re.fullmatch('[A-Za-z_][A-Za-z0-9_.-]{0,127}',name):raise XBRLError('dts_type_identity')
-     expanded=tag(target,name);value=declaration(element)
+     expanded=tag(target,name);value=declaration(element,attribute_form_default=node.attrs.get('attributeFormDefault','unqualified'))
      if expanded in types and types[expanded]['declaration']!=value:raise XBRLError('dts_type_conflict')
      entry=types.setdefault(expanded,{'declaration':value,'source_documents':[]})
      if key in entry['source_documents']:raise XBRLError('dts_duplicate_type_declaration')

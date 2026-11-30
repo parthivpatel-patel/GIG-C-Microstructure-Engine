@@ -129,7 +129,7 @@ def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_prof
   from terminal.stocks import sec
   from terminal.stocks.xbrl_instance import digest
   from terminal.stocks.xbrl_oim_json import convert_inline
-  if len(entries)!=1 or batch['numeric_profile'] is not None or dimensional_profile is not None or entries[0]['taxonomy_documents'] is None:
+  if len(entries)!=1 or batch['numeric_profile'] is not None or entries[0]['taxonomy_documents'] is None:
    raise XBRLError('oim_single_original_inline_filing_required')
   for document in entries[0]['documents']:
    source=document['manifest']
@@ -137,12 +137,16 @@ def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_prof
        or source['accepted_at'] is None or sec.acceptance_ns(source['accepted_at'])>sec.acceptance_ns(as_of)):
     raise XBRLError('oim_filing_outside_selection')
   report,lineage=convert_inline(**entries[0],allow_observed=allow_observed,
-                                transformation_profile=inline_transformation_profile,target_name=inline_target)
-  return {'schema':'gig.sec.xbrl.oim_conversion_summary.v1','status':'OFFLINE_PROFILE_VALIDATED',
+                                transformation_profile=inline_transformation_profile,target_name=inline_target,
+                                dimensional_profile=dimensional_profile)
+  summary={'schema':'gig.sec.xbrl.oim_conversion_summary.v1','status':'OFFLINE_PROFILE_VALIDATED',
           'fact_count':len(report['facts']),'accession':source['accession'],
           'report_sha256':digest(report),'lineage_sha256':digest(lineage),'source_sha256':lineage['source_sha256'],
           'dts_sha256':lineage['dts_sha256'],'inline_target':inline_target,'provider_requested':False,
-          'raw_source_retained':False},report
+          'raw_source_retained':False}
+  if dimensional_profile is not None:
+   summary.update(dimensional_profile=dimensional_profile,dimensional_proof_sha256=lineage['dimensional_proof_sha256'])
+  return summary,report
  collection.ingest_inline_set_batch(entries,numeric_profile=batch['numeric_profile'],dimensional_profile=dimensional_profile,embedded_profile=embedded_profile,transformation_profile=inline_transformation_profile)
  if calculation_profile is not None:
   return calculation_export(collection,entries,as_of,company_symbol,statement_form,calculation_profile,

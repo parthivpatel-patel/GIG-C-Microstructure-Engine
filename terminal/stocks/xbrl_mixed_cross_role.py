@@ -73,7 +73,7 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
   if cross_primary:
    if not 1<=len(roots)<=16:raise XBRLError('drs_primary_dimension_domain_root_budget')
   elif len(roots)!=1:raise XBRLError('drs_mixed_cross_single_domain_required')
-  members=set();completed=set();count=0;usability={}
+  members=set();completed={};member_bits={};count=0;usability={}
   def visit(current,member,path,depth,usable):
    nonlocal count,domain_states
    if member in path:raise XBRLError('drs_mixed_cross_domain_cycle')
@@ -85,14 +85,25 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
     # Dimensions 1.0 §2.5.3.3 excludes a member when effective paths
     # disagree, but the exclusion does not carry to its descendants.
     usability[member]=False
-   if state in completed:return
+   if state in completed:
+    descendants,height=completed[state]
+    if depth+height>=32:raise XBRLError('drs_mixed_cross_domain_depth')
+    return descendants,height
    count+=1;domain_states+=1
    if domain_states>MAX_DOMAIN_STATES:raise XBRLError('drs_mixed_cross_total_domain_state_budget')
    if count>2048:raise XBRLError('drs_mixed_cross_member_budget')
    members.add(member)
+   bit=member_bits.setdefault(member,1<<len(member_bits))
+   descendants=bit;height=0
    for child in by.get((current,'domain-member',member),[]):
-    visit(next_role(child),child['to'],path|{member},depth+1,child.get('usable',True))
-   completed.add(state)
+    child_members,child_height=visit(next_role(child),child['to'],path|{member},depth+1,child.get('usable',True))
+    # A previously visited suffix may contain this ancestor through another
+    # role. The compact concept mask preserves that check without replaying
+    # shared paths or consuming extra relationship-state budget.
+    if child_members&bit:raise XBRLError('drs_mixed_cross_domain_cycle')
+    descendants|=child_members;height=max(height,child_height+1)
+   completed[state]=(descendants,height)
+   return completed[state]
   for root in roots:visit(next_role(root),root['to'],set(),0,root.get('usable',True))
   default=defaults.get(axis)
   usable_members={member for member in members if usability[member]}

@@ -142,6 +142,109 @@ class OimJson(unittest.TestCase):
                                  stdout.getvalue())
             self.assertEqual(json.loads(target.read_text()), report)
 
+    def test_named_inline_target_exports_only_its_linked_plain_notes(self):
+        from .test_inline_set import batch, doc, html, numeric
+
+        facts = numeric('17', attrs=' id="main"') + numeric('29', attrs=' id="supplement" target="Supplement"')
+        notes = ('<ix:footnote id="shared" xml:lang="en" continuedAt="end">&lt;note&gt; &amp;&#13; </ix:footnote>'
+                 '<ix:footnote id="other" xml:lang="fr">Autre note</ix:footnote>')
+        raw = html(facts + notes, resources=True).replace(b'</ix:references>',
+            b'</ix:references><ix:references target="Supplement"><l:schemaRef xl:type="simple" '
+            b'xl:href="authored.xsd"/></ix:references>')
+        raw = raw.replace(b'</ix:resources>',
+            b'<ix:relationship fromRefs="main supplement" toRefs="shared"/>'
+            b'<ix:relationship fromRefs="supplement" toRefs="other"/></ix:resources>')
+        tail = doc('z.xhtml', html('<ix:continuation id="end">text</ix:continuation>'))
+        item = batch([tail, doc('a.xhtml', raw)])
+        first, proof = convert_inline(**item, target_name='')
+        self.assertEqual(set(first['facts']), {'main', 'shared'})
+        self.assertEqual(first['facts']['main']['links'], {'footnote': {'_': ['shared']}})
+        self.assertEqual(first['facts']['shared'], {
+            'value': '&lt;note&gt; &amp;&#13; text',
+            'dimensions': {'concept': 'xbrl:note', 'language': 'en', 'noteId': 'shared'},
+        })
+        self.assertEqual(set(proof['fact_source_ids']), {'main'})
+        self.assertEqual(len(proof['inline_footnote_scope_sha256']), 64)
+        second, _ = convert_inline(**item, target_name='Supplement')
+        self.assertEqual(second['facts']['supplement']['links'], {'footnote': {'_': ['shared', 'other']}})
+        self.assertEqual(second['facts']['other']['dimensions']['language'], 'fr')
+        self.assertEqual(second['documentInfo']['linkTypes']['footnote'],
+                         'http://www.xbrl.org/2003/arcrole/fact-footnote')
+        self.assertEqual(second['documentInfo']['linkGroups']['_'],
+                         'http://www.xbrl.org/2003/role/link')
+        marked = doc('z.xhtml', html('<ix:continuation id="end"><b>text</b></ix:continuation>'))
+        with self.assertRaisesRegex(XBRLError, 'oim_inline_footnote_markup_outside_profile'):
+            convert_inline(**batch([marked, doc('a.xhtml', raw)]), target_name='')
+
+    def test_inline_dimensions_require_original_effective_proof(self):
+        from .test_inline_set import doc, html
+
+        entry = overlapping_domains()
+        source = entry['raw'].decode()
+        resources = source[source.index('<x:context'):source.index('<g:Assets')]
+        page = html('', resources=True).decode()
+        page = page[:page.index('<x:context')] + resources + page[page.index('</ix:resources>'):]
+        page = page.replace('<html ', '<html xmlns:d="http://xbrl.org/2006/xbrldi" ', 1)
+        facts = html('<ix:nonFraction name="g:Assets" id="asset" contextRef="I" '
+                     'unitRef="USD" decimals="0">1000</ix:nonFraction>')
+        inputs = dict(documents=[doc('resources.xhtml', page.encode()), doc('facts.xhtml', facts)],
+                      concepts=entry['concepts'], taxonomy_documents=entry['documents'])
+        with self.assertRaisesRegex(XBRLError, 'oim_dimension_outside_profile'):
+            convert_inline(**inputs)
+        report, proof = convert_inline(**inputs, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        self.assertEqual(report['facts']['asset']['value'], '1000')
+        self.assertEqual(report['facts']['asset']['dimensions']['ns4:RegionAxis'], 'ns4:Leaf')
+        self.assertEqual(len(proof['dimensional_proof_sha256']), 64)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = {
+                'schema': 'gig.sec.xbrl.input_inline_set_batch.v1',
+                'issuer_cik': '0000320193', 'origin': 'HISTORICAL_SYNTHETIC', 'numeric_profile': None,
+                'entries': [{'gaap_namespace': NS}],
+            }
+            for field in ('documents', 'taxonomy_documents'):
+                records = []
+                for index, original in enumerate(inputs[field]):
+                    name = f'{field}-{index}'
+                    (root / name).write_bytes(original['raw'])
+                    records.append(dict(path=name, **{k: v for k, v in original.items() if k != 'raw'}))
+                payload['entries'][0][field] = records
+            (root / 'batch.json').write_text(json.dumps(payload))
+            with redirect_stdout(StringIO()) as stdout:
+                status = main(['--batch', str(root / 'batch.json'), '--as-of', CUTOFF, '--xbrl-json',
+                               '--dimensional-profile', EFFECTIVE_DOMAIN_PROFILE,
+                               '--output', str(root / 'result.json')])
+            self.assertEqual(status, 0, stdout.getvalue())
+            self.assertEqual(json.loads((root / 'result.json').read_text()), report)
+            self.assertEqual(json.loads(stdout.getvalue())['dimensional_proof_sha256'],
+                             proof['dimensional_proof_sha256'])
+        changed = page.replace('g:Leaf', 'g:North').encode()
+        inputs['documents'][0] = doc('resources.xhtml', changed)
+        with self.assertRaisesRegex(XBRLError, 'member_without_supplied_domain'):
+            convert_inline(**inputs, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+
+    def test_inline_source_gate_preserves_ordered_permission_receipts(self):
+        from .test_inline_set import batch, html, numeric
+        from .test_sec_filing_ingest import PREFIX
+
+        resources = html('', resources=True)
+        numeric_page = html(numeric('42', attrs=' id="fact"'))
+        docs = []
+        for name, raw, reference in (('z.xhtml', numeric_page, 'authored-private-z'),
+                                     ('a.xhtml', resources, 'authored-private-a')):
+            uri = PREFIX + name
+            docs.append({'uri': uri, 'raw': raw, 'manifest': manifest(
+                raw, origin='OBSERVED_OFFICIAL_RESPONSE', source_url=uri, permission_reference=reference)})
+        inputs = batch(docs)
+        inputs['taxonomy_documents'][0]['uri'] = PREFIX + 'authored.xsd'
+        with self.assertRaisesRegex(XBRLError, 'not_approved'):
+            convert_inline(**inputs)
+        report, proof = convert_inline(**inputs, allow_observed=True)
+        self.assertEqual(report['facts']['fact']['value'], '42')
+        self.assertNotIn('authored-private-', str(proof))
+        docs.reverse()
+        self.assertEqual(convert_inline(**inputs, allow_observed=True), (report, proof))
+
     def test_instant_precision_and_id_collision(self):
         raw = xml('<g:Assets contextRef="I" unitRef="USD" precision="3">1234</g:Assets>')
         # The fact is the fifth root child in this source. Reserve its positional ID.
