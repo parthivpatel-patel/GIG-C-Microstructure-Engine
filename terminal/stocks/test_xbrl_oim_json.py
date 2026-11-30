@@ -35,6 +35,17 @@ def string_filing():
     return entry(raw, document)
 
 
+
+def xml_footnote_filing():
+    return entry(xml('<g:Assets id="e.1.6.2" contextRef="I" unitRef="USD" decimals="0">42</g:Assets>'
+                  '<l:footnoteLink xl:type="extended" xml:lang="EN-gb">'
+                  '<l:loc xl:type="locator" xl:label="fact" xl:href="#e.1.6.2"/>'
+                  '<l:footnote xl:type="resource" xl:label="note">A &lt; B &amp; C&#13;</l:footnote>'
+                  '<l:footnote xl:type="resource" xl:label="note" id="plain" xml:lang="fr">Blank scope</l:footnote>'
+                  '<l:footnoteArc xl:type="arc" xl:arcrole="http://www.xbrl.org/2003/arcrole/fact-footnote"'
+                  ' xl:from="fact" xl:to="note" use="optional" priority="+0"/></l:footnoteLink>'))
+
+
 class OimJson(unittest.TestCase):
     def test_simple_typed_scalars_preserve_exact_xml_lexical_values(self):
         from .test_xbrl_typed_hypercubes import fixture
@@ -382,6 +393,42 @@ class OimJson(unittest.TestCase):
         with self.assertRaisesRegex(XBRLError, 'oim_text_language_outside_profile'):
             convert_inline(**items)
 
+    def test_original_xml_footnotes_keep_position_identity_language_and_links(self):
+        candidate = xml_footnote_filing()
+        report, receipt = convert(**candidate)
+        self.assertEqual(set(report['facts']), {'e.1.6.2', 'e.1.6.2_1', 'plain'})
+        self.assertEqual(report['facts']['e.1.6.2']['links'], {'footnote': {'_': ['e.1.6.2_1', 'plain']}})
+        self.assertEqual(report['facts']['e.1.6.2_1'], {
+            'value': 'A &lt; B &amp; C&#13;',
+            'dimensions': {'concept': 'xbrl:note', 'noteId': 'e.1.6.2_1', 'language': 'en-gb'},
+        })
+        self.assertEqual(report['facts']['plain']['dimensions']['language'], 'fr')
+        self.assertEqual(report['documentInfo']['linkGroups'], {'_': 'http://www.xbrl.org/2003/role/link'})
+        self.assertEqual(set(receipt['fact_source_ids']), {'e.1.6.2'})
+        self.assertEqual(len(receipt['xml_footnote_scope_sha256']), 64)
+        self.assertEqual((report, receipt), convert(**candidate))
+
+    def test_original_xml_footnotes_reject_unsupported_content_and_relationships(self):
+        raw = xml('<g:Assets id="asset" contextRef="I" unitRef="USD" decimals="0">42</g:Assets>'
+                  '<l:footnoteLink xl:type="extended" xml:lang="en">'
+                  '<l:loc xl:type="locator" xl:label="fact" xl:href="#asset"/>'
+                  '<l:footnote xl:type="resource" xl:label="note" id="detail">Plain note</l:footnote>'
+                  '<l:footnoteArc xl:type="arc" xl:arcrole="http://www.xbrl.org/2003/arcrole/fact-footnote"'
+                  ' xl:from="fact" xl:to="note"/></l:footnoteLink>')
+        for old, new, diagnostic in (
+            (b'id="detail"', b'id="detail" xml:lang=""', 'missingLanguageForNoteFact'),
+            (b'#asset', b'#I', 'footnote_locator_outside_profile'),
+            (b'#asset', b'remote.xml#asset', 'footnote_locator_outside_profile'),
+            (b'xl:to="note"', b'xl:to="unknown"', 'footnote_relationship_outside_profile'),
+            (b'Plain note', b'<b>Plain note</b>', 'footnote_markup_outside_profile'),
+            (b'id="detail"', b'id="detail" xl:role="urn:authored:custom"', 'footnote_resource_outside_profile'),
+            (b'</l:footnoteLink>', b'<l:footnote xl:type="resource" xl:label="orphan"/>'
+             b'</l:footnoteLink>', 'unlinkedFootnoteResource'),
+            (b'xl:to="note"', b'xl:to="note" use="prohibited"', 'footnote_arc_outside_profile'),
+        ):
+            with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(XBRLError, diagnostic):
+                convert(**entry(raw.replace(old, new)))
+
     def test_no_silent_omission_missing_precision_or_incompatible_reference(self):
         for raw, error in (
                 (xml('<ext:OpaqueMetric contextRef="I">text</ext:OpaqueMetric>'), 'numeric_declaration'),
@@ -440,6 +487,7 @@ class OimJson(unittest.TestCase):
             (entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>')), None),
             (self.dimensional_source(overlapping_domains()), EFFECTIVE_DOMAIN_PROFILE),
             (string_filing(), None),
+            (xml_footnote_filing(), None),
         )
         for candidate, profile in fixtures:
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:

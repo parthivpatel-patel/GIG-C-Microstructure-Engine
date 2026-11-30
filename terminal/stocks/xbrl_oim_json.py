@@ -2,7 +2,7 @@
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
 Original XML and Inline support bounded numeric and standard string facts.
-Inline conversion also admits separately proven plain-text footnotes.
+Original XML and Inline also admit standard plain-text footnotes.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -12,7 +12,7 @@ import re
 from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
-from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
+from .xbrl_instance import I, ISO, L, X, XL, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
 from .xbrl_typed_dimensions import TEMPORAL_TYPES
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
@@ -23,6 +23,10 @@ XML = 'http://www.w3.org/XML/1998/namespace'
 XML_LANG = tag(XML, 'lang')
 LANGUAGE = re.compile(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,15}\Z')
 STRING_ITEM = tag(X, 'stringItemType')
+FOOTNOTE_LINK = tag(L, 'footnoteLink')
+FOOTNOTE_ROLE = 'http://www.xbrl.org/2003/role/footnote'
+FOOTNOTE_GROUP = 'http://www.xbrl.org/2003/role/link'
+FOOTNOTE_ARCROLE = 'http://www.xbrl.org/2003/arcrole/fact-footnote'
 RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbrl',
             'http://www.w3.org/2001/XMLSchema': 'xs'}
 NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
@@ -161,7 +165,8 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         raise XBRLError('oim_instance_uri_mismatch')
     root = parse_xml(raw)
     parsed = _interpret_instance(root, source, concepts)
-    if parsed['unsupported_nodes'] or parsed.get('linkbase_references'):
+    if (any(node['name'] != FOOTNOTE_LINK for node in parsed['unsupported_nodes'])
+            or parsed.get('linkbase_references')):
         raise XBRLError('oim_instance_nodes_outside_profile')
     ids = _xml_ids(root, dimensional_conversion=dimensional_conversion)
     dts = discover(raw, instance_uri, source['source_sha256'], documents,
@@ -172,8 +177,13 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     proof_hash, dimensional_records = (None, {})
     if dimensional_conversion:
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
-    return _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
-                   xml_language=root.attrs.get(XML_LANG, ''))
+    footprint = _xml_footnotes(root, parsed['facts'], ids)
+    report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
+                              xml_language=root.attrs.get(XML_LANG, ''))
+    if footprint is not None:
+        _append_footnotes(report, receipt['fact_source_ids'], footprint)
+        receipt['xml_footnote_scope_sha256'] = digest(footprint)
+    return report, receipt
 
 
 def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=False,
@@ -209,7 +219,7 @@ def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=Fa
                               xml_language='')
     if 'footnotes' in document_set:
         footprint = document_set['footnotes']
-        _inline_footnotes(report, receipt['fact_source_ids'], footprint)
+        _append_footnotes(report, receipt['fact_source_ids'], footprint)
         receipt['inline_footnote_scope_sha256'] = footprint['sha256']
     receipt['inline_target'] = target_name
     receipt['inline_source_set_sha256'] = document_set['sha256']
@@ -217,7 +227,99 @@ def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=Fa
     return report, receipt
 
 
-def _inline_footnotes(report, lineage, footprint):
+def _position_id(position, ids):
+    base = 'e.' + '.'.join(map(str, position))
+    candidate = base
+    suffix = 1
+    while candidate in ids:
+        candidate = f'{base}_{suffix}'
+        suffix += 1
+    ids.add(candidate)
+    return candidate
+
+
+def _xml_footnotes(root, facts, ids):
+    """Read the standard XLink base directly from an already pinned XML tree."""
+    fact_ids = {fact['attributes']['id']: fact['source_fact_id'] for fact in facts if 'id' in fact['attributes']}
+    notes, relationships = [], []
+    pairs = set()
+    role = tag(XL, 'role')
+    kind = tag(XL, 'type')
+    label = tag(XL, 'label')
+    for link_pos, link in enumerate(root.children, 1):
+        if link.name != FOOTNOTE_LINK:
+            continue
+        if (link.attrs.get(kind) != 'extended' or link.attrs.get(role, FOOTNOTE_GROUP) != FOOTNOTE_GROUP
+                or set(link.attrs) - {kind, role, XML_LANG} or link.text().strip() or not link.children
+                or len(link.children) > 256):
+            raise XBRLError('oim_xml_footnote_link_outside_profile')
+        locators, resources, arcs = {}, {}, []
+        for pos, node in enumerate(link.children, 1):
+            attrs = node.attrs
+            position = (1, link_pos, pos)
+            if node.children:
+                raise XBRLError('oim_xml_footnote_markup_outside_profile')
+            if node.name == tag(L, 'loc'):
+                href = attrs.get(tag(XL, 'href'), '')
+                locator = attrs.get(label, '')
+                if (set(attrs) != {kind, tag(XL, 'href'), label} or attrs[kind] != 'locator'
+                        or not NCNAME.fullmatch(locator) or href[:1] != '#' or href[1:] not in fact_ids
+                        or node.text().strip()):
+                    raise XBRLError('oim_xml_footnote_locator_outside_profile')
+                locators.setdefault(locator, []).append(fact_ids[href[1:]])
+            elif node.name == tag(L, 'footnote'):
+                resource = attrs.get(label, '')
+                if (set(attrs) - {kind, role, label, 'id', XML_LANG} or attrs.get(kind) != 'resource'
+                        or attrs.get(role, FOOTNOTE_ROLE) != FOOTNOTE_ROLE or not NCNAME.fullmatch(resource)
+                        or len(notes) >= 64):
+                    raise XBRLError('oim_xml_footnote_resource_outside_profile')
+                language = attrs.get(XML_LANG, link.attrs.get(XML_LANG, root.attrs.get(XML_LANG, '')))
+                if not language:
+                    raise XBRLError('oime:missingLanguageForNoteFact')
+                if not LANGUAGE.fullmatch(language):
+                    raise XBRLError('oim_text_language_outside_profile')
+                key = attrs.get('id')
+                if key is None:
+                    key = _position_id(position, ids)
+                resources.setdefault(resource, []).append(key)
+                notes.append({'id': key, 'language': language, 'text': node.text(), 'position': position})
+            elif node.name == tag(L, 'footnoteArc'):
+                source = attrs.get(tag(XL, 'from'), '')
+                target = attrs.get(tag(XL, 'to'), '')
+                if (set(attrs) - {kind, tag(XL, 'arcrole'), tag(XL, 'from'), tag(XL, 'to'), 'order', 'use', 'priority'}
+                        or attrs.get(kind) != 'arc' or attrs.get(tag(XL, 'arcrole')) != FOOTNOTE_ARCROLE
+                        or attrs.get('use', 'optional') != 'optional'
+                        or not re.fullmatch(r'[+-]?0{1,9}', attrs.get('priority', '0').strip(' \t\r\n'))
+                        or not NCNAME.fullmatch(source) or not NCNAME.fullmatch(target)
+                        or node.text().strip() or not re.fullmatch(
+                            r'[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})',
+                            attrs.get('order', '1').strip(' \t\r\n'))):
+                    raise XBRLError('oim_xml_footnote_arc_outside_profile')
+                arcs.append((source, target, position))
+            else:
+                raise XBRLError('oim_xml_footnote_node_outside_profile')
+        if not arcs or locators.keys() & resources.keys():
+            raise XBRLError('oim_xml_footnote_relationship_outside_profile')
+        linked = set()
+        for source, target, position in arcs:
+            if source not in locators or target not in resources:
+                raise XBRLError('oim_xml_footnote_relationship_outside_profile')
+            linked.update(resources[target])
+            for fact in locators[source]:
+                for note in resources[target]:
+                    if (fact, note) in pairs or len(pairs) >= 256:
+                        raise XBRLError('oim_xml_footnote_duplicate_or_relationship_budget')
+                    pairs.add((fact, note))
+                    relationships.append({'source_fact_id': fact, 'footnote_id': note, 'position': position})
+        if any(key not in linked for group in resources.values() for key in group):
+            raise XBRLError('xbrlxe:unlinkedFootnoteResource')
+    if not notes:
+        return None
+    return {'schema': 'gig.sec.xml_plain_footnotes.v1', 'notes': notes, 'relationships': relationships,
+            'arcrole': FOOTNOTE_ARCROLE, 'link_role': FOOTNOTE_GROUP}
+
+
+def _append_footnotes(report, lineage, footprint):
     # xBRL-JSON §5.3 maps standard footnotes to xbrl:note facts. Even
     # plain source text must be escaped because the note value is XHTML.
     info = report['documentInfo']
@@ -230,8 +332,9 @@ def _inline_footnotes(report, lineage, footprint):
         key = note['id']
         if key in facts:
             raise XBRLError('oim_inline_footnote_id_collision')
+        dimensions = {'concept': 'xbrl:note', 'noteId': key, 'language': note['language'].lower()}
         facts[key] = {'value': escape(note['text'], quote=False).replace('\r', '&#13;'),
-                      'dimensions': {'concept': 'xbrl:note', 'noteId': key, 'language': note['language']}}
+                      'dimensions': dimensions}
     for relationship in footprint['relationships']:
         fact = facts[fact_ids[relationship['source_fact_id']]]
         fact.setdefault('links', {'footnote': {'_': []}})['footnote']['_'].append(relationship['footnote_id'])
@@ -309,13 +412,7 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
             record['decimals'] = accuracy
         fact_id = fact['attributes'].get('id')
         if fact_id is None:
-            base_id = f"e.1.{fact['ordinal'] + 1}"
-            fact_id = base_id
-            suffix = 1
-            while fact_id in ids:
-                fact_id = f'{base_id}_{suffix}'
-                suffix += 1
-            ids.add(fact_id)
+            fact_id = _position_id((1, fact['ordinal'] + 1), ids)
         facts[fact_id] = record
         lineage[fact_id] = fact['source_fact_id']
     report = {'documentInfo': {'documentType': DOCUMENT_TYPE, 'taxonomy': dts['schema_roots'],

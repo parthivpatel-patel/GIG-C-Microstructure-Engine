@@ -64,11 +64,55 @@ const statementKinds=[['balance_sheet','Balance sheet'],['income_statement','Inc
 type RoleBinding={presentation_role:string;accounting_role:string;calculation_role?:string;calculation_fact_scope?:string;period_start?:string;period_end?:string};
 type KindKey=typeof statementKinds[number][0];
 type RetainedKind=Kind|'comparison'|'calculation';
+type RoleBindings=Partial<Record<KindKey,RoleBinding>>;
+type UpdateRole=(kind:KindKey,field:keyof RoleBinding,value:string)=>void;
+
+function roleRequest(roles:RoleBindings,undimensioned:boolean,labelLanguage:string){
+ if(Object.values(roles).some(row=>row?.period_start&&(!row.period_end||row.period_start>row.period_end))){
+  throw Error('A valid period end date is required for a duration');
+ }
+ return Object.fromEntries(statementKinds.map(([kind])=>[kind,{
+  presentation_role:roles[kind]?.presentation_role||null,accounting_role:roles[kind]?.accounting_role||null,
+  ...(undimensioned?{context_scope:'UNDIMENSIONED_REPORT_ENTITY'}:{}),
+  ...(labelLanguage?{label_language:labelLanguage}:{}),
+  ...(roles[kind]?.calculation_role?{calculation_role:roles[kind]?.calculation_role}:{}),
+  ...(roles[kind]?.calculation_role&&roles[kind]?.calculation_fact_scope
+   ?{calculation_fact_scope:ORIGINAL_CALCULATION_FACTS}:{}),
+  ...(roles[kind]?.period_end?{period_selection:{start:roles[kind]?.period_start||null,end:roles[kind]?.period_end}}:{}),
+ }]));
+}
+
+function StatementRoleFields({roles,update,disabled,presentationRoles}:{
+ roles:RoleBindings;update:UpdateRole;disabled:boolean;presentationRoles?:string[];
+}){
+ return <>{statementKinds.map(([key,label])=><fieldset key={key} disabled={disabled}>
+  <legend>{label}</legend>
+  <label>Presentation role{presentationRoles?<select value={roles[key]?.presentation_role??''}
+   onChange={e=>update(key,'presentation_role',e.target.value)}>
+   <option value="">Unassigned</option>{presentationRoles.map(role=><option key={role} value={role}>{role}</option>)}
+  </select>:<input value={roles[key]?.presentation_role??''} maxLength={512}
+   onChange={e=>update(key,'presentation_role',e.target.value)}/>}</label>
+  <label>Exact accounting relationship role (optional)<input value={roles[key]?.accounting_role??''} maxLength={512}
+   onChange={e=>update(key,'accounting_role',e.target.value)}/></label>
+  <label>Exact calculation role (optional)<input value={roles[key]?.calculation_role??''} maxLength={512}
+   onChange={e=>update(key,'calculation_role',e.target.value)}/></label>
+  <label><input type="checkbox" disabled={!roles[key]?.calculation_role}
+   checked={Boolean(roles[key]?.calculation_role&&roles[key]?.calculation_fact_scope)}
+   onChange={e=>update(key,'calculation_fact_scope',e.target.checked?ORIGINAL_CALCULATION_FACTS:'')}/>
+   Include reported calculation participants outside the presentation role</label>
+  <label>Period end (optional)<input type="date" value={roles[key]?.period_end??''}
+   onChange={e=>update(key,'period_end',e.target.value)}/></label>
+  <label>Period start (leave blank for an instant)<input type="date" value={roles[key]?.period_start??''}
+   onChange={e=>update(key,'period_start',e.target.value)}/></label>
+ </fieldset>)}</>;
+}
+
 
 export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presentationRoles}:{
  symbol:string;cik:string;asOf:string;form:string;collection:string;presentationRoles:string[];
 }){
- const [roles,setRoles]=useState<Partial<Record<KindKey,RoleBinding>>>({});
+ const [roles,setRoles]=useState<RoleBindings>({}),[earlierRoles,setEarlierRoles]=useState<RoleBindings>({});
+ const [separateEarlierRoles,setSeparateEarlierRoles]=useState(false);
  const [packet,setPacket]=useState<Packet|StatementComparisonPacket|CalculationPacket|null>(null),[pending,setPending]=useState<RetainedKind|null>(null);
  const [previous,setPrevious]=useState('');
  const [undimensioned,setUndimensioned]=useState(false);
@@ -78,8 +122,8 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
  const [error,setError]=useState('');
  const active=useRef<AbortController|null>(null);
  useEffect(()=>()=>active.current?.abort(),[]);
- function update(kind:KindKey,field:keyof RoleBinding,value:string){
-  setRoles(current=>{
+ function updateRoles(setter:typeof setRoles):UpdateRole{
+  return (kind,field,value)=>setter(current=>{
    const row=current[kind]??{presentation_role:'',accounting_role:''};
    return {...current,[kind]:{...row,[field]:value}};
   });
@@ -90,25 +134,16 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
   const {signal}=controller;
   setPending(action);setPacket(null);setError('');
   try{
-   if((action==='accounting'||action==='comparison')&&
-      Object.values(roles).some(row=>row?.period_start&&(!row.period_end||row.period_start>row.period_end))){
-    throw Error('A valid period end date is required for a duration');
-   }
-   const bindings=Object.fromEntries(statementKinds.map(([kind])=>[kind,{
-    presentation_role:roles[kind]?.presentation_role||null,accounting_role:roles[kind]?.accounting_role||null,
-    ...(undimensioned?{context_scope:'UNDIMENSIONED_REPORT_ENTITY'}:{}),
-    ...(labelLanguage?{label_language:labelLanguage}:{}),
-    ...(roles[kind]?.calculation_role?{calculation_role:roles[kind]?.calculation_role}:{}),
-    ...(roles[kind]?.calculation_role&&roles[kind]?.calculation_fact_scope
-      ?{calculation_fact_scope:ORIGINAL_CALCULATION_FACTS}:{}),
-    ...(roles[kind]?.period_end?{period_selection:{start:roles[kind]?.period_start||null,end:roles[kind]?.period_end}}:{}),
-   }]));
+   const statementAction=action==='accounting'||action==='comparison';
+   const bindings=statementAction?roleRequest(roles,undimensioned,labelLanguage):{};
+   const earlier=action==='comparison'&&separateEarlierRoles?roleRequest(earlierRoles,undimensioned,labelLanguage):null;
    if(action==='comparison'&&acceptanceNanoseconds(previous)>=acceptanceNanoseconds(asOf)){
     throw Error('An earlier acceptance cutoff is required');
    }
    const raw=await requestV2('/sec-filings/analyze',{
     symbol,as_of:asOf,form,action,collection_sha256:collection,...(action==='accounting'||action==='comparison'?{roles:bindings}:{}),
     ...(action==='comparison'?{previous_as_of:previous}:{}),
+    ...(earlier?{previous_roles:earlier}:{}),
     ...(action==='calculation'?{calculation_role:calculationRole||null,calculation_profile:calculationProfile}:{}),
    },signal);
    const result=await (action==='accounting'?verifySourceAccounting(raw,symbol,cik):
@@ -118,9 +153,10 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
     if(result.collection_sha256!==collection)throw Error('Filing analysis selection changed');
     const admitted=result.schema==='gig.backend.company_source_accounting.v1'?[result]:
      result.schema==='gig.backend.statement_vintage_comparison.v1'?result.entries:[];
-    for(const entry of admitted){
+    for(const [index,entry] of admitted.entries()){
+     const expected=index===0&&earlier?earlier:bindings;
      for(const [kind,section] of Object.entries(entry.accounting.statements)){
-      const binding=bindings[kind],period=binding?.period_selection;
+      const binding=expected[kind],period=binding?.period_selection;
       if(!binding||section.presentation_role!==binding.presentation_role||section.accounting_role!==binding.accounting_role||
          section.calculation_role!==binding.calculation_role||section.calculation_fact_scope!==binding.calculation_fact_scope||
          section.context_scope!==binding.context_scope||
@@ -145,25 +181,8 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
   <summary>Analyze installed SEC originals</summary>
   <p>Accepted filing cutoff <time dateTime={asOf}>{asOf}</time>. Analysis uses the current private cache.</p>
   <form onSubmit={e=>{e.preventDefault();void run('accounting')}}>
-   {statementKinds.map(([key,label])=><fieldset key={key} disabled={pending!==null}>
-    <legend>{label}</legend>
-    <label>Presentation role<select value={roles[key]?.presentation_role??''}
-     onChange={e=>update(key,'presentation_role',e.target.value)}>
-     <option value="">Unassigned</option>{presentationRoles.map(role=><option key={role} value={role}>{role}</option>)}
-    </select></label>
-    <label>Exact accounting relationship role (optional)<input value={roles[key]?.accounting_role??''} maxLength={512}
-     onChange={e=>update(key,'accounting_role',e.target.value)}/></label>
-    <label>Exact calculation role (optional)<input value={roles[key]?.calculation_role??''} maxLength={512}
-     onChange={e=>update(key,'calculation_role',e.target.value)}/></label>
-    <label><input type="checkbox" disabled={!roles[key]?.calculation_role}
-     checked={Boolean(roles[key]?.calculation_role&&roles[key]?.calculation_fact_scope)}
-     onChange={e=>update(key,'calculation_fact_scope',e.target.checked?ORIGINAL_CALCULATION_FACTS:'')}/>
-     Include reported calculation participants outside the presentation role</label>
-    <label>Period end (optional)<input type="date" value={roles[key]?.period_end??''}
-     onChange={e=>update(key,'period_end',e.target.value)}/></label>
-    <label>Period start (leave blank for an instant)<input type="date" value={roles[key]?.period_start??''}
-     onChange={e=>update(key,'period_start',e.target.value)}/></label>
-   </fieldset>)}
+   <StatementRoleFields roles={roles} update={updateRoles(setRoles)} disabled={pending!==null}
+    presentationRoles={presentationRoles}/>
    <label>Original label language (optional)<input disabled={pending!==null} value={labelLanguage}
     placeholder="en-US" maxLength={44} pattern="[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}"
     onChange={event=>setLabelLanguage(event.target.value)}/></label>
@@ -174,8 +193,14 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
   <button disabled={pending!==null} onClick={()=>void run('inline')}>Analyze original inline source</button>
   <label>Earlier acceptance cutoff<input disabled={pending!==null} maxLength={40} value={previous}
    onChange={e=>setPrevious(e.target.value)} placeholder="2024-02-10T12:00:00Z"/></label>
-  <button disabled={pending!==null||!previous||!Object.values(roles).some(row=>row?.presentation_role)}
-   onClick={()=>void run('comparison')}>Compare cutoffs using these exact roles</button>
+  <label><input type="checkbox" checked={separateEarlierRoles} disabled={pending!==null}
+   onChange={e=>setSeparateEarlierRoles(e.target.checked)}/>Designate different roles for the earlier filing</label>
+  {separateEarlierRoles&&<section aria-label="Earlier filing roles">
+   <StatementRoleFields roles={earlierRoles} update={updateRoles(setEarlierRoles)} disabled={pending!==null}/>
+  </section>}
+  <button disabled={pending!==null||!previous||!Object.values(roles).some(row=>row?.presentation_role)||
+    separateEarlierRoles&&!Object.values(earlierRoles).some(row=>row?.presentation_role)}
+   onClick={()=>void run('comparison')}>Compare filing cutoffs</button>
   <form onSubmit={e=>{e.preventDefault();void run('calculation')}}>
    <label>Exact calculation role (optional)<input disabled={pending!==null} value={calculationRole}
     onChange={e=>setCalculationRole(e.target.value)} maxLength={512}/></label>

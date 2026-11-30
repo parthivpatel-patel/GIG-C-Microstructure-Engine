@@ -2,6 +2,14 @@ import {validateTradeTape} from './tradeTape.ts';
 import type {Feed, Observation, TradeInputReceipt} from './LiveMarket';
 function object(v:unknown){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function count(v:unknown){return typeof v==='number'&&Number.isSafeInteger(v)&&v>=0}
+function validBarVwap(value:unknown){
+ if(typeof value!=='string'||value.length>32)return false;
+ const parts=/^(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(value);
+ if(!parts||!(Number(value)>0))return false;
+ const fraction=parts[2]||'',significant=(parts[1]+fraction).replace(/^0+/,'');
+ const integerDigits=significant.length+Number(parts[3]||0)-fraction.length;
+ return integerDigits<16||integerDigits===16&&/^10*$/.test(significant);
+}
 /** Validate both push and mutation replies before charts receive their required fields. */
 export function validateMarketState(raw:unknown,admitDerivations=true):Feed{
  const v=raw as Feed;
@@ -19,6 +27,12 @@ export function validateMarketState(raw:unknown,admitDerivations=true):Feed{
 
   const fields:{[key:string]:string[]}={quote:['bid','ask','bid_size','ask_size'],trade:['price','size'],bar:['open','high','low','close','volume'],correction:['original_price','corrected_price','original_size','corrected_size'],cancel:['price','size']};
   if(!fields[r.kind]||fields[r.kind].some(k=>typeof r.data[k]!=='string'||!r.data[k].trim()||!Number.isFinite(Number(r.data[k]))||Number(r.data[k])<0))throw Error('Invalid stock numeric observation');
+  if(r.kind==='bar'){
+   const {vwap,trade_count}=r.data;
+   if(vwap!==undefined&&!validBarVwap(vwap))throw Error('Invalid stock bar VWAP');
+   if(trade_count!==undefined&&(typeof trade_count!=='string'||!/^(?:0|[1-9][0-9]{0,19})$/.test(trade_count)||
+      BigInt(trade_count)>18446744073709551615n))throw Error('Invalid stock bar trade count');
+  }
  }
  if(!admitDerivations)return v;
  if(v.native_quote_analytics!==undefined){
