@@ -393,6 +393,34 @@ class OimJson(unittest.TestCase):
         with self.assertRaisesRegex(XBRLError, 'oim_text_language_outside_profile'):
             convert_inline(**items)
 
+    def test_standard_boolean_and_qname_items_preserve_value_space(self):
+        raw = xml('<g:Flag contextRef="I" id="flag"> 1 </g:Flag>'
+                  '<g:Code contextRef="I" id="code" xmlns:d="urn:authored:code">d:North</g:Code>'
+                  '<g:Flag contextRef="I" id="nil" xsi:nil="true"/>')
+        schema = declaration().replace(b'</s:schema>',
+            b'<s:element name="Flag" type="x:booleanItemType" x:periodType="instant" '
+            b'substitutionGroup="x:item" nillable="true"/>'
+            b'<s:element name="Code" type="x:QNameItemType" x:periodType="instant" '
+            b'substitutionGroup="x:item"/></s:schema>')
+        report, receipt = convert(**entry(raw, schema))
+        self.assertEqual(report['facts']['flag']['value'], '1')
+        self.assertIsNone(report['facts']['nil']['value'])
+        prefix, local = report['facts']['code']['value'].split(':')
+        self.assertEqual(local, 'North')
+        self.assertEqual(report['documentInfo']['namespaces'][prefix], 'urn:authored:code')
+        for fact in report['facts'].values():
+            self.assertNotIn('unit', fact['dimensions'])
+            self.assertNotIn('language', fact['dimensions'])
+            self.assertNotIn('decimals', fact)
+        self.assertEqual(set(receipt['fact_source_ids']), {'flag', 'code', 'nil'})
+        for text, replacement, error in (
+                (b' 1 </g:Flag>', b' yes </g:Flag>', 'oim_boolean_lexical'),
+                (b'd:North', b'other:North', 'typed_qname_unbound_prefix'),
+                (b'd:North', b'North', 'oim_fact_qname_namespace_required'),
+                (b'id="flag"', b'id="flag" unitRef="USD"', 'scalar_fact_attributes')):
+            with self.subTest(error=error), self.assertRaisesRegex(XBRLError, error):
+                convert(**entry(raw.replace(text, replacement), schema))
+
     def test_original_xml_footnotes_keep_position_identity_language_and_links(self):
         candidate = xml_footnote_filing()
         report, receipt = convert(**candidate)
