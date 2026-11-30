@@ -41,3 +41,16 @@ class NasdaqSampleFingerprint(unittest.TestCase):
     def test_integrity_mode_requires_a_pin_before_access(self):
         with self.assertRaisesRegex(ValueError, 'requires_compressed_pin'):
             sample.fingerprint('/unused', 'authored-fixture', verify_gzip=True)
+
+    def test_rejects_nonprivate_parent_and_symlink_components(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / 'public'
+            public.mkdir()
+            public.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, 'private_sample_parent_required'):
+                sample.fingerprint(public / sample.NAME, 'authored-fixture')
+            link = root / 'alias'
+            link.symlink_to(public, target_is_directory=True)
+            with self.assertRaises(OSError):
+                sample.fingerprint(link / sample.NAME, 'authored-fixture')
