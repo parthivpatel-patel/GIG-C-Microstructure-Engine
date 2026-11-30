@@ -228,20 +228,19 @@ acceptance mapping;unknowns resolved explicitly rather than counted as passes.�
 A19's recovered original phrase is only “Liquidity concentration”; H02 §16:542–553
 and §26C are cited, but full original text is not retained here.
 
-Implemented: explicit proposed supplied-depth quantity HHI and normalized HHI with
-exact tests/backend/UI disclosure. The proposal is not historical estimator approval.
+The owner recovered H08 and approved the supplied-depth quantity HHI for
+prospective research. The [H08 trace](H08_REQUIREMENT_TRACE.md) maps that
+recovered authority, and the [authored candidate receipt](H08_AUTHORED_CANDIDATE_EVIDENCE.json)
+binds native and benchmark checks to their tested source. The [prospective A19
+definition](A19_PROSPECTIVE_ESTIMATOR.md) records the approved calculation and
+scope.
 
-- [ ] Recover the exact original H08 master and applicable full source directives, or
-  obtain an explicit prospective owner baseline/exclusion decision without rewriting
-  what was historically verified.
-- [ ] Resolve formula/population/depth, side aggregation, normalization, units,
-  truncated-data scope and independent acceptance oracle.
-- [ ] Match actual implementation, versioned backend/UI and independent concentrated,
-  equal-volume, empty/one-sided/overflow examples to the approved original contract.
-
-Missing: original requirement authority and estimator decision. No source was found
-that specifies HHI as the original estimator. It is unsafe to choose HHI, entropy or
-Gini merely to close the row. Remains PARTIAL.
+A18 still requires the uncaptured directives and contemporaneous acceptance
+needed for claims beyond the recovered evidence. Historical A19 still requires
+the original estimator, population, normalization and acceptance oracle.
+See the [remaining evidence register](REMAINING_REQUIREMENT_EVIDENCE.md) for the
+current engineering, qualification and authority boundaries. SCOPE02 remains
+PARTIAL.
 
 ## CORE05 — complete observed historical L3 validation (BLOCKED)
 

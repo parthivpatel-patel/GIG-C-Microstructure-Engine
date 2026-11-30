@@ -128,6 +128,24 @@ class EffectiveDomain(unittest.TestCase):
         with self.assertRaisesRegex(XBRLError, 'no_applicable_base'):
             derive(entry)
 
+        # Opposite concept edges occur on distinct paths, never consecutively.
+        # The alternate Peer state must not borrow the assignment-role edge.
+        opposite = arc('domain-member', 'parent0', 'peer', f'xd:targetRole="{ROLES[4]}"').encode()
+        unrelated = switched.replace(to_parent, to_parent + opposite)
+        full = unrelated.replace(b'</l:linkbase>',
+                                 prefix + locators + to_assets + b'</l:definitionLink></l:linkbase>')
+        edited(entry, 1, full)
+        alternative, = proof(derive(entry))['facts'][0]['alternatives']
+        self.assertEqual(alternative['primary_ancestors'],
+                         sorted('{' + NS + '}' + name for name in ('Assets', 'Parent0', 'Parent1', 'Peer')))
+
+        # A return to Peer is still invalid when the role really is consecutive.
+        recurring = arc('domain-member', 'parent0', 'peer', f'xd:targetRole="{ROLES[4]}"').encode()
+        peer_locator = b'<l:loc xl:type="locator" xl:label="peer" xl:href="authored.xsd#peer"/>'
+        edited(entry, 1, full.replace(prefix + locators, prefix + locators + peer_locator + recurring))
+        with self.assertRaisesRegex(XBRLError, 'primary_cycle'):
+            derive(entry)
+
     def test_collection_admission_and_retained_proof_validation(self):
         entry = overlapping_domains()
         collection = FilingCollection('0000320193')
