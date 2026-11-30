@@ -18,9 +18,10 @@ test('minute bar provenance retains exact VWAP and uint64 trade count',()=>{
   observations:[{...quote,kind:'bar',data:fields}]});
  const valid=view(data);
  assert.equal(validateMarketState(valid).observations[0].data.trade_count,data.trade_count);
+ assert.equal(validateMarketState(view({...data,vwap:'1.000E+15'})).observations[0].data.vwap,'1.000E+15');
  const {vwap,trade_count,...legacy}=data;
  assert.equal(validateMarketState(view(legacy)).observations[0].data.vwap,undefined);
- for(const patch of [{vwap:'0x10'},{vwap:'0'},{vwap:'NaN'},{vwap:'1e20'},{vwap:100},
+ for(const patch of [{vwap:'0x10'},{vwap:'0'},{vwap:'NaN'},{vwap:'1e20'},{vwap:'1000000000000000.01'},{vwap:100},
   {trade_count:'18446744073709551616'},{trade_count:'01'},{trade_count:'1.5'},{trade_count:1}]){
   assert.throws(()=>validateMarketState(view({...data,...patch})),/bar (VWAP|trade count)/);
  }
