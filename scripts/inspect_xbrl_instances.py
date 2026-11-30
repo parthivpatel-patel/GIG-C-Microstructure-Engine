@@ -12,7 +12,7 @@ from terminal.stocks.xbrl_types import BOUNDS_PROFILE
 from terminal.stocks.xbrl_calculation_report import WEIGHTED_PROFILE
 from terminal.stocks.inline_set import TRANSFORMATION_PROFILES
 
-def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,company_symbol=None,statement_role=None,statement_form='10-K',statement_profile='legacy-v1',embedded_profile=None,inline_transformation_profile=None,calculation_profile=None,calculation_role=None,accounting_roles=None,compare_at=(),oim_json=False):
+def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,company_symbol=None,statement_role=None,statement_form='10-K',statement_profile='legacy-v1',embedded_profile=None,inline_transformation_profile=None,calculation_profile=None,calculation_role=None,accounting_roles=None,compare_at=(),oim_json=False,inline_target=None):
  from terminal.stocks.xbrl_dts import EMBEDDED_PROFILE
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  if statement_profile not in('legacy-v1','accuracy-extension-v2'):raise XBRLError('statement_profile_unsupported')
@@ -29,12 +29,14 @@ def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,com
  if compare_at and (accounting_roles is None or type(compare_at) not in (list,tuple) or len(compare_at)>7):
   raise XBRLError('xbrl_vintage_comparison_cutoff_contract')
  path=Path(batch_path).absolute();batch=decode(read_bytes(path,128*1024),numeric_policy='exact-integer')
- if oim_json and (batch.get('schema')!='gig.sec.xbrl.input_dts_batch.v1' or company_symbol is not None
+ if oim_json and (batch.get('schema') not in ('gig.sec.xbrl.input_dts_batch.v1','gig.sec.xbrl.input_inline_set_batch.v1') or company_symbol is not None
                   or statement_role is not None or dimensional_profile not in (None,EFFECTIVE_DOMAIN_PROFILE)
                   or embedded_profile is not None
                   or calculation_profile is not None or accounting_roles is not None):
   raise XBRLError('oim_original_xml_export_required')
- if batch.get('schema')=='gig.sec.xbrl.input_inline_set_batch.v1':return inspect_inline_sets(path,batch,as_of,allow_observed=allow_observed,dimensional_profile=dimensional_profile,company_symbol=company_symbol,statement_role=statement_role,statement_form=statement_form,statement_profile=statement_profile,embedded_profile=embedded_profile,inline_transformation_profile=inline_transformation_profile,calculation_profile=calculation_profile,calculation_role=calculation_role,accounting_roles=accounting_roles,compare_at=compare_at)
+ if inline_target is not None and (not oim_json or batch.get('schema')!='gig.sec.xbrl.input_inline_set_batch.v1'):
+  raise XBRLError('oim_inline_target_requires_inline_export')
+ if batch.get('schema')=='gig.sec.xbrl.input_inline_set_batch.v1':return inspect_inline_sets(path,batch,as_of,allow_observed=allow_observed,dimensional_profile=dimensional_profile,company_symbol=company_symbol,statement_role=statement_role,statement_form=statement_form,statement_profile=statement_profile,embedded_profile=embedded_profile,inline_transformation_profile=inline_transformation_profile,calculation_profile=calculation_profile,calculation_role=calculation_role,accounting_roles=accounting_roles,compare_at=compare_at,oim_json=oim_json,inline_target=inline_target)
  if inline_transformation_profile is not None:raise XBRLError('xbrl_inline_transformation_requires_document_set')
  dts=batch.get('schema')=='gig.sec.xbrl.input_dts_batch.v1'
  if (dimensional_profile is not None or embedded_profile is not None or calculation_profile is not None or accounting_roles is not None)and not dts:raise XBRLError('xbrl_dimensional_profile_requires_dts')
@@ -94,7 +96,7 @@ def inspect(batch_path,as_of,*,allow_observed=False,dimensional_profile=None,com
  summary={'schema':'gig.sec.xbrl.offline_summary.v1','status':'OFFLINE_PROFILE_VALIDATED','origin':collection.origin,'supplied_filings':len(entries),'source_bytes':total,'collection_sha256':result['collection_sha256'],'selection_sha256':result['selection_sha256'],'selected_facts':sum(map(len,result['history'].values())),'exclusions':result['exclusions'],'unresolved_amendment_count':len(result['unresolved_amendment_filings']),'complete_statements_or_history':False,'provider_requested':False,'raw_source_retained':False}
  return company_export(collection,as_of,company_symbol,statement_role,statement_form,statement_profile)if company_symbol is not None else(summary,result)
 
-def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_profile=None,company_symbol=None,statement_role=None,statement_form='10-K',statement_profile='legacy-v1',embedded_profile=None,inline_transformation_profile=None,calculation_profile=None,calculation_role=None,accounting_roles=None,compare_at=()):
+def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_profile=None,company_symbol=None,statement_role=None,statement_form='10-K',statement_profile='legacy-v1',embedded_profile=None,inline_transformation_profile=None,calculation_profile=None,calculation_role=None,accounting_roles=None,compare_at=(),oim_json=False,inline_target=None):
  from terminal.stocks.xbrl_dts import EMBEDDED_PROFILE
  if embedded_profile not in(None,EMBEDDED_PROFILE):raise XBRLError('dts_embedded_profile_unsupported')
  if statement_profile not in('legacy-v1','accuracy-extension-v2'):raise XBRLError('statement_profile_unsupported')
@@ -123,6 +125,24 @@ def inspect_inline_sets(path,batch,as_of,*,allow_observed=False,dimensional_prof
     if type(document)is not dict or set(document)!={'path','uri','sha256'}:raise XBRLError('xbrl_input_document_contract')
     taxonomy.append({'uri':document['uri'],'sha256':document['sha256'],'raw':local(document['path'])})
   entries.append({'documents':documents,'taxonomy_documents':taxonomy,'concepts':selected_concepts(entry['gaap_namespace'])})
+ if oim_json:
+  from terminal.stocks import sec
+  from terminal.stocks.xbrl_instance import digest
+  from terminal.stocks.xbrl_oim_json import convert_inline
+  if len(entries)!=1 or batch['numeric_profile'] is not None or dimensional_profile is not None or entries[0]['taxonomy_documents'] is None:
+   raise XBRLError('oim_single_original_inline_filing_required')
+  for document in entries[0]['documents']:
+   source=document['manifest']
+   if (source['issuer_cik']!=collection.cik or source['origin']!=collection.origin or source['amends_accession'] is not None
+       or source['accepted_at'] is None or sec.acceptance_ns(source['accepted_at'])>sec.acceptance_ns(as_of)):
+    raise XBRLError('oim_filing_outside_selection')
+  report,lineage=convert_inline(**entries[0],allow_observed=allow_observed,
+                                transformation_profile=inline_transformation_profile,target_name=inline_target)
+  return {'schema':'gig.sec.xbrl.oim_conversion_summary.v1','status':'OFFLINE_PROFILE_VALIDATED',
+          'fact_count':len(report['facts']),'accession':source['accession'],
+          'report_sha256':digest(report),'lineage_sha256':digest(lineage),'source_sha256':lineage['source_sha256'],
+          'dts_sha256':lineage['dts_sha256'],'inline_target':inline_target,'provider_requested':False,
+          'raw_source_retained':False},report
  collection.ingest_inline_set_batch(entries,numeric_profile=batch['numeric_profile'],dimensional_profile=dimensional_profile,embedded_profile=embedded_profile,transformation_profile=inline_transformation_profile)
  if calculation_profile is not None:
   return calculation_export(collection,entries,as_of,company_symbol,statement_form,calculation_profile,
@@ -213,8 +233,9 @@ def company_export(collection,as_of,symbol,role,form,profile='legacy-v1'):
 
 def main(argv=None):
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--batch',required=True);parser.add_argument('--as-of',required=True);parser.add_argument('--output');parser.add_argument('--allow-observed',action='store_true',help='Only for a separately authorized private supplied copy;does not fetch or grant rights')
- parser.add_argument('--xbrl-json',action='store_true',help='Convert an explicit original numeric XML instance and supplied DTS to private xBRL-JSON')
+ parser.add_argument('--xbrl-json',action='store_true',help='Convert one original numeric XML instance or Inline target and its supplied DTS to private xBRL-JSON')
  parser.add_argument('--dimensional-profile',choices=DIMENSIONAL_PROFILES)
+ parser.add_argument('--inline-target',help='Explicit target name for private Inline xBRL-JSON conversion')
  parser.add_argument('--inline-transformation-profile',choices=TRANSFORMATION_PROFILES)
  parser.add_argument('--calculation-profile',choices=[DIMENSIONAL_CALCULATIONS,BOUND_NUMERIC_PROFILE,WEIGHTED_PROFILE,WEIGHTED_DIMENSIONAL_PROFILE,EFFECTIVE_ROLE_CALCULATIONS,EFFECTIVE_DEFAULT_CALCULATIONS,EFFECTIVE_PARTICIPANT_CALCULATIONS])
  parser.add_argument('--calculation-role')
@@ -232,7 +253,7 @@ def main(argv=None):
   if args.accounting_roles is not None:
    accounting_roles=decode(read_bytes(args.accounting_roles,128*1024),numeric_policy='exact-integer')
    if type(accounting_roles)is not dict:raise XBRLError('xbrl_accounting_roles_mapping')
-  summary,result=inspect(args.batch,args.as_of,allow_observed=args.allow_observed,dimensional_profile=args.dimensional_profile,company_symbol=args.company_symbol,statement_role=args.statement_role,statement_form=args.statement_form,statement_profile=args.statement_profile,embedded_profile=args.embedded_linkbase_profile,inline_transformation_profile=args.inline_transformation_profile,calculation_profile=args.calculation_profile,calculation_role=args.calculation_role,accounting_roles=accounting_roles,compare_at=args.compare_at,oim_json=args.xbrl_json)
+  summary,result=inspect(args.batch,args.as_of,allow_observed=args.allow_observed,dimensional_profile=args.dimensional_profile,company_symbol=args.company_symbol,statement_role=args.statement_role,statement_form=args.statement_form,statement_profile=args.statement_profile,embedded_profile=args.embedded_linkbase_profile,inline_transformation_profile=args.inline_transformation_profile,calculation_profile=args.calculation_profile,calculation_role=args.calculation_role,accounting_roles=accounting_roles,compare_at=args.compare_at,oim_json=args.xbrl_json,inline_target=args.inline_target)
   if args.output:
    if args.compare_at:
     from terminal.stocks.xbrl_statement_comparison import MAX_OUTPUT

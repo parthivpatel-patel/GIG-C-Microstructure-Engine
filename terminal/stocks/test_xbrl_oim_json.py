@@ -14,7 +14,7 @@ from .test_xbrl_effective_domain import overlapping_domains
 from .test_xbrl_instance import NS, manifest, xml
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE
 from .xbrl_instance import XBRLError
-from .xbrl_oim_json import convert
+from .xbrl_oim_json import convert, convert_inline
 
 CUTOFF = '2024-02-02T00:00:00Z'
 
@@ -60,6 +60,55 @@ class OimJson(unittest.TestCase):
         report, _ = convert(**nil, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
         fact, = report['facts'].values()
         self.assertEqual([v for k, v in fact['dimensions'].items() if k.endswith(':DeskAxis')], [None])
+
+    def test_private_named_inline_target_uses_transformed_numeric_value(self):
+        from .test_inline_set import batch, doc, html, numeric
+
+        markup = html(numeric('17', attrs=' id="base"') +
+                      numeric('1,000.50', attrs=' target="Supplement" id="detail" scale="-1"'),
+                      resources=True)
+        markup = markup.replace(b'</ix:references>',
+            b'</ix:references><ix:references target="Supplement"><l:schemaRef xl:type="simple" '
+            b'xl:href="supplement.xsd"/></ix:references>')
+        item = batch([doc('mixed.xhtml', markup)])
+        item['taxonomy_documents'][0]['uri'] = BASE + 'supplement.xsd'
+        report, receipt = convert_inline(**item, target_name='Supplement')
+        self.assertEqual(list(report['facts']), ['detail'])
+        self.assertEqual(report['facts']['detail']['value'], '100.050')
+        self.assertEqual(receipt['inline_target'], 'Supplement')
+        self.assertEqual(len(receipt['fact_source_ids']['detail']), 64)
+        missing_id = batch([doc('mixed.xhtml', markup.replace(b' id="detail"', b''))])
+        missing_id['taxonomy_documents'][0]['uri'] = BASE + 'supplement.xsd'
+        with self.assertRaisesRegex(XBRLError, 'oim_inline_explicit_fact_ids_required'):
+            convert_inline(**missing_id, target_name='Supplement')
+        fraction = html('<ix:fraction name="g:Revenues" contextRef="D" unitRef="USD" id="ratio">'
+                        '<ix:numerator>1</ix:numerator><ix:denominator>3</ix:denominator>'
+                        '</ix:fraction>', resources=True)
+        with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedFraction'):
+            convert_inline(**batch([doc('fraction.xhtml', fraction)]))
+
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = item['documents'][0]
+            taxonomy = item['taxonomy_documents'][0]
+            (root / 'input.xhtml').write_bytes(source['raw'])
+            (root / 'schema.xsd').write_bytes(taxonomy['raw'])
+            (root / 'batch.json').write_text(json.dumps({
+                'schema': 'gig.sec.xbrl.input_inline_set_batch.v1',
+                'issuer_cik': source['manifest']['issuer_cik'],
+                'origin': source['manifest']['origin'], 'numeric_profile': None,
+                'entries': [{'documents': [{'path': 'input.xhtml', 'uri': source['uri'],
+                             'manifest': source['manifest']}], 'gaap_namespace': NS,
+                             'taxonomy_documents': [{'path': 'schema.xsd', 'uri': taxonomy['uri'],
+                                                     'sha256': taxonomy['sha256']}]}],
+            }))
+            target = root / 'report.json'
+            with redirect_stdout(StringIO()) as stdout:
+                self.assertEqual(main(['--batch', str(root / 'batch.json'), '--as-of', CUTOFF, '--xbrl-json',
+                                      '--inline-target', 'Supplement', '--output', str(target)]), 0,
+                                 stdout.getvalue())
+            self.assertEqual(json.loads(target.read_text()), report)
 
     def test_instant_precision_and_id_collision(self):
         raw = xml('<g:Assets contextRef="I" unitRef="USD" precision="3">1234</g:Assets>')
