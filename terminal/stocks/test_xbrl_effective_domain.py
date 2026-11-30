@@ -46,6 +46,37 @@ class EffectiveDomain(unittest.TestCase):
                 with self.assertRaisesRegex(XBRLError, 'member_without_supplied_domain'):
                     derive(overlapping_domains('North', root_first=root_first))
 
+    def test_converging_inheritance_respects_consecutive_role_states(self):
+        from .test_xbrl_inherited_cross_role import fixture as inherited_fixture
+        from .test_xbrl_instance import NS
+
+        entry = inherited_fixture(cubes=1, diamond=True)
+        raw = entry['documents'][1]['raw']
+        peer_to_assets = arc('domain-member', 'peer', 'assets').encode()
+        to_parent = arc('domain-member', 'peer', 'parent0', f'xd:targetRole="{ROLES[5]}"').encode()
+        to_assets = arc('domain-member', 'parent0', 'assets').encode()
+        prefix = f'<l:definitionLink xl:type="extended" xl:role="{ROLES[5]}">'.encode()
+        locators = b''.join(
+            f'<l:loc xl:type="locator" xl:label="{name}" xl:href="authored.xsd#{name}"/>'.encode()
+            for name in ('parent0', 'assets'))
+        switched = raw.replace(peer_to_assets, to_parent).replace(to_assets, b'')
+        edited(entry, 1, switched.replace(b'</l:linkbase>',
+                                         prefix + locators + to_assets + b'</l:definitionLink></l:linkbase>'))
+        result = derive(entry)
+        alternative, = proof(result)['facts'][0]['alternatives']
+        self.assertEqual(alternative['primary_ancestors'],
+                         sorted('{' + NS + '}' + name for name in ('Assets', 'Parent0', 'Parent1', 'Peer')))
+        assignment, = alternative['assignments']
+        self.assertTrue(assignment['inherited'])
+        with self.assertRaisesRegex(XBRLError, 'ambiguous_target_roles'):
+            derive(entry, EMPTY_CUBE_PROFILE)
+
+        disconnected = switched.replace(to_parent, b'')
+        edited(entry, 1, disconnected.replace(b'</l:linkbase>',
+                                             prefix + locators + to_assets + b'</l:definitionLink></l:linkbase>'))
+        with self.assertRaisesRegex(XBRLError, 'no_applicable_base'):
+            derive(entry)
+
     def test_collection_admission_and_retained_proof_validation(self):
         entry = overlapping_domains()
         collection = FilingCollection('0000320193')
