@@ -10,7 +10,7 @@ import re
 
 from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
-from .xbrl_dts import discover
+from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
@@ -151,6 +151,41 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     proof_hash, dimensional_records = (None, {})
     if dimensional_conversion:
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
+    return _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records)
+
+
+def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=False,
+                   transformation_profile=None, target_name=None):
+    """Convert one bounded, undimensioned numeric Inline target using its receipts."""
+    from .inline_set import parse_document_set
+
+    parsed = parse_document_set(documents, concepts, allow_observed=allow_observed,
+                                transformation_profile=transformation_profile, target_name=target_name)
+    document_set = parsed['document_set']
+    if 'fraction_scope' in document_set:
+        raise XBRLError('xbrlxe:unsupportedFraction')
+    if (parsed['unsupported_nodes'] or not parsed['facts'] or 'footnotes' in document_set
+            or 'linkbase_references' in document_set):
+        raise XBRLError('oim_inline_nodes_outside_profile')
+    for context in parsed['contexts'].values():
+        if context['dimensions'] or context['opaque_segment']:
+            raise XBRLError('oim_dimension_outside_profile')
+    ids = {fact['attributes'].get('id') for fact in parsed['facts']}
+    if (len(ids) != len(parsed['facts']) or
+            any(not isinstance(fact_id, str) or not NCNAME.fullmatch(fact_id) for fact_id in ids)):
+        raise XBRLError('oim_inline_explicit_fact_ids_required')
+    dts = discover_inline_set(parsed, taxonomy_documents, allow_observed=allow_observed)
+    if not dts['structural_closure']:
+        raise XBRLError('oim_taxonomy_or_fact_scope')
+    bind_declarations(parsed, dts)
+    report, receipt = _report(parsed, dts, ids, None, None, {})
+    receipt['inline_target'] = target_name
+    receipt['inline_source_set_sha256'] = document_set['sha256']
+    receipt['inline_source_report_sha256'] = parsed['canonical_sha256']
+    return report, receipt
+
+
+def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records):
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
@@ -158,7 +193,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         if set(fact['attributes']) - FACT_ATTRIBUTES:
             raise XBRLError('oim_fact_attributes_outside_profile')
         context = parsed['contexts'][fact['context_ref']]
-        if not dimensional_conversion and (context['dimensions'] or context['opaque_segment']):
+        if dimensional_profile is None and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         entry = dts['concepts'].get(fact['concept'])
         unit = parsed['units'].get(fact['unit_ref'])
@@ -215,7 +250,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
               'facts': facts}
     if len(canonical(report)) > MAX_OUTPUT:
         raise XBRLError('oim_output_budget')
-    receipt = {'source_sha256': source['source_sha256'], 'dts_sha256': dts['canonical_sha256'],
+    receipt = {'source_sha256': parsed['source']['source_sha256'], 'dts_sha256': dts['canonical_sha256'],
                'fact_source_ids': lineage}
     if proof_hash is not None:
         receipt.update(dimensional_profile=dimensional_profile, dimensional_proof_sha256=proof_hash)
