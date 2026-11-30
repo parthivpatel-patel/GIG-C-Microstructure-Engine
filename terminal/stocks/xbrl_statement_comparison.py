@@ -114,7 +114,8 @@ def _calculation_relationships(packet,role):
  return by_concept
 
 
-def _classify(old,new,left,right,roles_equal,left_calcs,right_calcs,calculation_relationships_equal=True):
+def _classify(old,new,left,right,roles_equal,left_calcs,right_calcs,
+              calculation_relationships_equal,require_matching_calculations):
  if not roles_equal:return 'ROLE_BINDING_CHANGED',False
  if left is None:return 'ROW_NOT_IN_PREVIOUS_VIEW',False
  if right is None:return 'ROW_NOT_IN_CURRENT_VIEW',False
@@ -141,6 +142,10 @@ def _classify(old,new,left,right,roles_equal,left_calcs,right_calcs,calculation_
  if any(check.get('calculation',{}).get('status')=='DEFINITELY_INCONSISTENT'for check in left_calcs+right_calcs):
   return 'CALCULATION_INCONSISTENT',False
  if not calculation_relationships_equal:return 'CALCULATION_RELATIONSHIP_CHANGED',False
+ if require_matching_calculations and any(
+    check.get('calculation',{}).get('status')!='CALCULATION_COMPATIBLE'
+    for check in left_calcs+right_calcs):
+  return 'CALCULATION_COMPATIBILITY_NOT_ESTABLISHED',False
  # This compares reported numeric values, not rounding intervals or an unknown
  # underlying exact value. The original lexical/accuracy evidence stays intact.
  return ('REPORTED_NUMERIC_VALUE_UNCHANGED'if Fraction(left['value'])==Fraction(right['value'])
@@ -205,7 +210,9 @@ def company_statement_vintage_comparison(workspace,symbol,cutoffs,source_inputs,
      if count>MAX_ROWS:raise XBRLError('statement_comparison_row_budget')
      a=left.get(key);b=right.get(key)
      ac=left_calcs.get(key,[]);bc=right_calcs.get(key,[])
-     status,comparable=_classify(old,new,a,b,roles_equal,ac,bc,previous_relationships.get(key[2])==current_relationships.get(key[2]))
+     status,comparable=_classify(old,new,a,b,roles_equal,ac,bc,
+                                 previous_relationships.get(key[2])==current_relationships.get(key[2]),
+                                 require_matching_calculations)
      comparison={'concept':key[2],'period':{'start':key[0],'end':key[1]},
        'status':status,'reported_values_comparable':comparable,
        'underlying_value_equality_established':False,'restatement_established':False,
