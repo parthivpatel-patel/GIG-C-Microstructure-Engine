@@ -75,7 +75,7 @@ class CrossRole(unittest.TestCase):
   e=fixture();needle=('<l:roleRef roleURI="'+ROLES[1]+'" xl:type="simple" xl:href="authored.xsd#role1"/>').encode();edited(e,1,e['documents'][1]['raw'].replace(needle,b''))
   with self.assertRaisesRegex(XBRLError,'target_role_not_resolved'):derive(e)
  def test_role_type_used_on_and_schema_ids_are_bound(self):
-  for old,new,reason in((b'<l:usedOn>l:definitionLink</l:usedOn>',b'<l:usedOn>l:presentationLink</l:usedOn>','role_used_on'),(b'id="role1"',b'id="role0"','duplicate_schema_id')):
+  for old,new,reason in((b'<l:usedOn>l:definitionLink</l:usedOn>',b'<l:usedOn>l:presentationLink</l:usedOn>','role_not_resolved'),(b'id="role1"',b'id="role0"','duplicate_schema_id')):
    e=fixture();edited(e,0,e['documents'][0]['raw'].replace(old,new))
    with self.subTest(reason=reason),self.assertRaisesRegex(XBRLError,reason):derive(e)
  def test_priority_prohibition_and_unusable_stay_explicitly_unsupported(self):

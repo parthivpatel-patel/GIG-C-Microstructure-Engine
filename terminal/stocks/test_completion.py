@@ -9,7 +9,7 @@ class Completion(unittest.TestCase):
   async def run():
    c=client();ready(c);c.socket=SimpleNamespace(send=None);sent=[]
    async def send(b):sent.append(__import__('msgpack').unpackb(b))
-   c.socket.send=send;c.task=asyncio.create_task(asyncio.sleep(100));c.process(packet(quote()))
+   c.socket.send=send;c._socket_permission=(c.permission_reference(),c.require());c.task=asyncio.create_task(asyncio.sleep(100));c.process(packet(quote()))
    await c.start(['NVDA'],['quotes']);self.assertEqual(sent,[{'action':'unsubscribe','quotes':['AAPL'],'trades':['AAPL']}]);self.assertEqual(c.symbols,('AAPL',));self.assertIsNotNone(c.pending)
    with self.assertRaises(ValueError):await c.start(['MSFT'])
    c.process(packet({'T':'subscription','quotes':[],'trades':[]}));self.assertEqual(c.pending['step'],'SUBSCRIBE_READY');self.assertEqual(c.symbols,());self.assertTrue(all(r['state']=='UNAVAILABLE' for r in c.view()['observations']))

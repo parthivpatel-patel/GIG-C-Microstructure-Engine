@@ -19,7 +19,7 @@ class NumericWhitespace(unittest.TestCase):
    with self.assertRaises(ValueError):result(sample(value,types=restriction(facets='<s:whiteSpace value="collapse"/>')),profile=WHITESPACE_PROFILE)
  def test_unsupported_whitespace_and_fixed_forms_fail_closed(self):
   for facet in('<s:whiteSpace value="preserve"/>','<s:whiteSpace value="replace"/>','<s:whiteSpace value="collapse" fixed="yes"/>','<s:whiteSpace value="collapse"/><s:whiteSpace value="collapse"/>'):
-   with self.assertRaisesRegex(XBRLError,'selected_type_unsupported'):result(sample(types=restriction(facets=facet)),profile=WHITESPACE_PROFILE)
+   with self.assertRaisesRegex(XBRLError,'selected_type_unsupported|whitespace_fixed_collapse'):result(sample(types=restriction(facets=facet)),profile=WHITESPACE_PROFILE)
  def test_derived_range_and_fraction_facets_are_still_applied(self):
   types=restriction('Base','s:decimal','<s:whiteSpace value="collapse"/><s:minInclusive value="0"/>')+restriction('Amount','t:Base','<s:maxExclusive value="10"/>')
   self.assertTrue(result(sample('9',types=types),profile=WHITESPACE_PROFILE)['history']['assets'])

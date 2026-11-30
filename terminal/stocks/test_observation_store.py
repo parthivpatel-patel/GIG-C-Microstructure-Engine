@@ -61,7 +61,7 @@ with patch('sqlite3.connect',side_effect=lambda *a,**kw:connect(*a,**kw,factory=
    s=ObservationStore(d);e=self.events();e[0]['origin']='OBSERVED_OFFICIAL_RESPONSE'
    with self.assertRaises(ValueError):s.append('a'*32,e)
    s.before_commit=lambda:(_ for _ in ()).throw(OSError('authored disk fault'))
-   with self.assertRaises(OSError):s.append('a'*32,self.events())
+   with self.assertRaisesRegex(ValueError,'observation_storage_failure'):s.append('a'*32,self.events())
    self.assertEqual(ObservationStore(d).summary()['records'],0)
  def test_corruption_duplicates_and_expiry(self):
   with tempfile.TemporaryDirectory() as d:

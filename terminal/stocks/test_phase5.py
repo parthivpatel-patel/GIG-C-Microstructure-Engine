@@ -1,5 +1,6 @@
 """Independent authored Phase5 data/recovery fixtures;no external data acquisition."""
 import asyncio,copy,json,tempfile,unittest,sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from .history_store import HistoryStore
@@ -47,7 +48,7 @@ class Historical(unittest.TestCase):
     def test_restore_fault_before_publication_preserves_database(self):
         from .history_backup import backup,restore
         core=normalize('AAPL','1Min',pages([bar()]),source());revision=self.store.save(core)['revision'];backup(self.store)
-        with patch('terminal.stocks.history_backup._copy',side_effect=OSError('authored fault')):
+        with patch('terminal.stocks.history_backup._staging',side_effect=OSError('authored fault')):
             with self.assertRaises(OSError):restore(self.store)
         self.assertEqual(self.store.read(revision),core)
 
@@ -107,15 +108,22 @@ class StorageFailure(unittest.TestCase):
         from . import history_backup as module
         with tempfile.TemporaryDirectory() as root:
             s=HistoryStore(root);a=normalize('AAPL','1Min',pages([bar()]),source());old=s.save(a)['revision'];module.backup(s);s.delete(old)
-            b=normalize('AAPL','1Min',pages([bar(close='101')]),source());current=s.save(b)['revision'];original=module._copy;calls=[0]
-            def fault(src,dst):
-                calls[0]+=1
-                if calls[0]==1:return original(src,dst)
-                def progress(status,left,total):
-                    if left:raise OSError('authored partial-copy failure')
-                src.backup(dst,pages=1,progress=progress)
-            with patch('terminal.stocks.history_backup._copy',side_effect=fault):
-                with self.assertRaises(OSError):module.restore(s)
+            b=normalize('AAPL','1Min',pages([bar(close='101')]),source());current=s.save(b)['revision']
+            connect=s.connect
+            denied=[]
+            @contextmanager
+            def faulting_destination():
+                with connect() as db:
+                    def authorize(action,table,*_):
+                        if action==sqlite3.SQLITE_INSERT and table=='snapshots':
+                            denied.append(table)
+                            return sqlite3.SQLITE_DENY
+                        return sqlite3.SQLITE_OK
+                    db.set_authorizer(authorize)
+                    yield db
+            with patch.object(s,'connect',faulting_destination):
+                with self.assertRaisesRegex(ValueError,'history_storage_unavailable'):module.restore(s)
+            self.assertEqual(denied,['snapshots'])
             self.assertEqual(s.read(current),b)
             with self.assertRaises(ValueError):s.read(old)
 

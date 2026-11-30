@@ -97,7 +97,8 @@ class Acquisition(unittest.IsolatedAsyncioTestCase):
         w=self.workspace(fetch);old=await self.fast(w,lambda:acquire(w,'AAPL','bars','2026-10-20','2026-10-20'))
         self.ticks[0]+=61;pages.extend([response(token='next'),response(stamp='2026-10-19T00:00:00Z')])
         with self.assertRaises(ValueError):await self.fast(w,lambda:acquire(w,'AAPL','bars','2026-10-20','2026-10-20'))
-        self.assertIs(next(iter(w.market_history_cache.values()))[1],old)
+        cached=next(iter(w.market_history_cache.values()))[1]
+        self.assertEqual(cached,old);self.assertIsNot(cached,old)
     async def test_wrong_symbol_interval_order_bad_token_and_ohlc(self):
         malformed=[response(symbol='NVDA'),response(stamp='2026-10-21T00:00:00Z'),response(token='bad\n'),{'bars':{'AAPL':[response()['bars']['AAPL'][0]]*65}},response()]
         malformed[-1]['bars']['AAPL'][0]['h']='90'

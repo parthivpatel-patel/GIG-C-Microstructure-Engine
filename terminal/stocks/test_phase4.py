@@ -42,7 +42,8 @@ class Persistence(unittest.TestCase):
         observed=normalize('AAPL','1Min',pages([bar()]),source('OBSERVED_OFFICIAL_RESPONSE'))
         revision=HistoryStore(self.root,allow_observed=True).save(observed)['revision']
         with self.assertRaisesRegex(ValueError,'retention'):HistoryStore(self.root).read(revision)
-        self.assertEqual(len(self.store.list()),1) # no destructive silent cleanup on permission change
+        self.assertEqual(self.store.list(),[])
+        self.assertEqual(HistoryStore(self.root,allow_observed=True).read(revision),observed)
         with self.assertRaises(ValueError):HistoryStore(self.root,allow_observed='false')
 
     def test_capacity_rejection_is_atomic_and_delete_explicit(self):

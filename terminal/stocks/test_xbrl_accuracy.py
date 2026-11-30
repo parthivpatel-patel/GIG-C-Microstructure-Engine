@@ -23,11 +23,12 @@ class Accuracy(unittest.TestCase):
    i=enclosure('0',d,p)['interval'];self.assertEqual(raw(i,'lower'),0);self.assertEqual(raw(i,'upper'),0)
  def test_no_accuracy_nil_and_finite_precision_zero_do_not_invent_bounds(self):
   self.assertEqual(enclosure('1')['reason'],'ACCURACY_NOT_DECLARED');self.assertEqual(enclosure(None,nil=True)['reason'],'NIL_REPORTED');self.assertEqual(enclosure('0',None,'3')['reason'],'ZERO_WITH_FINITE_PRECISION_UNSUPPORTED')
+  self.assertEqual(enclosure('1',None,'0')['reason'],'PRECISION_ZERO_ACCURACY_UNKNOWN')
  def test_noncanonical_numeric_accuracy_and_extreme_exponents_are_explicit(self):
   self.assertEqual(enclosure('1.25','1')['reason'],'NONCANONICAL_REPORTED_ACCURACY_UNSUPPORTED');self.assertEqual(enclosure('1','999')['reason'],'ACCURACY_EXPONENT_OUTSIDE_PROFILE')
   with self.assertRaises(XBRLError):enclosure('1E-999','1')
  def test_malformed_or_ambiguous_accuracy_is_rejected(self):
-  for args in [('1','0','2'),('1','NaN',None),('1',None,'0'),('1',None,'-2'),('1',True,None),('1','1e2',None)]:
+  for args in [('1','0','2'),('1','NaN',None),('1',None,'-2'),('1',True,None),('1','1e2',None)]:
    with self.subTest(args=args),self.assertRaises(XBRLError):enclosure(*args)
  def test_nil_cannot_carry_a_value(self):
   with self.assertRaises(XBRLError):enclosure('0',nil=True)

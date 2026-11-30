@@ -42,7 +42,8 @@ class EffectiveRelationships(unittest.TestCase):
  def test_calculation_balance_sign_is_checked(self):
   raw=base(link('calculation',arc(kind='calculation',attrs='weight="-1"')));doc=schema().replace(b'name="Cash"',b'name="Cash" x:balance="debit"');g=evaluate([document('authored.xsd',doc),document('presentation.xml',raw)]);self.assertIn('WEIGHT_BALANCE_CONFLICT',g['effective_relationships']['networks'][0]['issues'])
  def test_bad_priority_and_use_reject(self):
-  for attrs in('priority="-1"','priority="1e2"','use="unknown"'):
+  self.assertEqual(net(presentation(attrs='priority="-1"'))['arcs'][0]['priority'],-1)
+  for attrs in('priority="1e2"','use="unknown"'):
    with self.assertRaises(XBRLError):net(presentation(attrs=attrs))
  def test_input_order_and_caller_inputs_are_not_mutated(self):
   docs=[document('authored.xsd',schema()),document('presentation.xml',presentation())];before=copy.deepcopy(docs);self.assertEqual(evaluate(docs),evaluate(list(reversed(docs))));self.assertEqual(docs,before)

@@ -119,8 +119,10 @@ class BoundRestrictions(unittest.TestCase):
   e=sample('5');raw=e['raw'].decode();resources=raw[raw.index('<x:context'):raw.index('<g:Assets')];page=html('',resources=True).decode();start=page.index('<x:context');end=page.index('</ix:resources>');page=page[:start]+resources+page[end:];originals=[doc('resources.xhtml',page.encode()),doc('facts.xhtml',html('<ix:nonFraction name="g:Assets" contextRef="I" unitRef="USD">5</ix:nonFraction>'))];c=FilingCollection('0000320193');c.ingest_inline_set_batch([{'documents':originals,'concepts':e['concepts'],'taxonomy_documents':e['documents']}],numeric_profile=BOUNDS_PROFILE);out=next(iter(c._filings.values()));self.assertEqual(out['schema'],'gig.sec.xbrl.inline_set.v1');self.assertEqual(out['numeric_interpretation_profile'],BOUNDS_PROFILE);self.assertEqual(selected_financials(out)['history']['assets'][0]['value'],'5')
  def test_selected_numeric_scope_does_not_claim_all_schema_or_gaap_equivalence(self):
   p=parsed();v=p['dts_corroboration']['numeric_value_validation'];self.assertIn('not complete XML Schema/OIM/accounting',v['scope']);self.assertFalse(p['dts_corroboration']['complete_statements']);self.assertEqual(p['facts'][0]['value'],'5')
- def test_fixed_bound_facets_remain_explicitly_unsupported(self):
-  with self.assertRaisesRegex(XBRLError,'selected_type_unsupported'):result(sample('5',types=restriction(facets='<s:minInclusive value="0" fixed="true"/>')),profile=BOUNDS_PROFILE)
+ def test_fixed_bound_facets_apply_the_declared_limit(self):
+  types=restriction(facets='<s:minInclusive value="0" fixed="true"/>')
+  self.assertTrue(result(sample('5',types=types),profile=BOUNDS_PROFILE)['history']['assets'])
+  with self.assertRaises(XBRLError):result(sample('-1',types=types),profile=BOUNDS_PROFILE)
  def test_cycle_and_depth_limits_remain_enforced(self):
   for t in(restriction('Amount','t:Amount',''),''.join(restriction('Amount'if i==0 else'T'+str(i),'t:T'+str(i+1)if i<8 else's:decimal','')for i in range(9))):
    with self.subTest(types=t),self.assertRaisesRegex(XBRLError,'type_cycle|type_depth'):result(sample('5',types=t),profile=BOUNDS_PROFILE)

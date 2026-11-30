@@ -44,7 +44,7 @@ class RestrictionConstraints(unittest.TestCase):
   with self.assertRaisesRegex(XBRLError,'integer_range'):result(e,profile=RESTRICTION_PROFILE)
  def test_fixed_boolean_is_strict_and_unknown_fixed_facets_stay_unsupported(self):
   with self.assertRaisesRegex(XBRLError,'fixed_boolean'):evaluate(restriction(facets='<s:totalDigits value="6" fixed="yes"/>'))
-  with self.assertRaisesRegex(XBRLError,'selected_type_unsupported'):evaluate(restriction(facets='<s:minInclusive value="0" fixed="true"/>'))
+  with self.assertRaisesRegex(XBRLError,'fixed_range_profile_unsupported'):evaluate(restriction(facets='<s:minInclusive value="0" fixed="true"/>'))
  def test_low_decimal_precision_cannot_round_bound_order(self):
   with localcontext()as ctx:
    ctx.prec=2
