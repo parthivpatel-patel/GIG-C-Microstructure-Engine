@@ -1,4 +1,4 @@
-"""Offline checks for numeric XML to xBRL-JSON conversion."""
+"""Offline checks for bounded original-source xBRL-JSON conversion."""
 from contextlib import redirect_stdout
 from io import StringIO
 import hashlib
@@ -17,6 +17,22 @@ from .xbrl_instance import XBRLError
 from .xbrl_oim_json import convert, convert_inline
 
 CUTOFF = '2024-02-02T00:00:00Z'
+
+
+def string_filing():
+    raw = xml(
+        '<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>'
+        '<g:Commentary id="retained" contextRef="I">  A &lt; B &amp; C  </g:Commentary>'
+        '<g:Commentary id="override" contextRef="I" xml:lang="FR-Ca">Rapport</g:Commentary>'
+        '<g:Commentary id="cleared" contextRef="I" xml:lang="">No in-scope language</g:Commentary>'
+        '<g:Commentary id="empty" contextRef="I"></g:Commentary>'
+        '<g:Commentary id="textnil" contextRef="I" xsi:nil="true"/>'
+    ).replace(b'<x:xbrl ', b'<x:xbrl xml:lang="EN-us" ', 1)
+    document = declaration().replace(
+        b'</s:schema>',
+        b'<s:element id="commentary" name="Commentary" type="x:stringItemType" substitutionGroup="x:item" '
+        b'x:periodType="instant" nillable="true"/></s:schema>')
+    return entry(raw, document)
 
 
 class OimJson(unittest.TestCase):
@@ -287,7 +303,7 @@ class OimJson(unittest.TestCase):
             self.assertEqual(fact['dimensions']['period'], '2023-01-01T00:00:00/2024-01-01T00:00:00')
         self.assertEqual(len(set(lineage['fact_source_ids'].values())), 2)
 
-    def test_nil_keeps_reported_unit_and_omits_accuracy(self):
+    def test_original_xml_preserves_numeric_nil_and_source_string_facts(self):
         raw = xml('<g:Assets id="nil" contextRef="I" unitRef="USD" xsi:nil="true"/>')
         doc = declaration(nillable='true')
         report, _ = convert(**entry(raw, doc))
@@ -296,6 +312,41 @@ class OimJson(unittest.TestCase):
         self.assertEqual(report['facts']['nil']['dimensions']['unit'], 'iso4217:USD')
         with self.assertRaisesRegex(XBRLError, 'monetary_unit'):
             convert(**entry(raw.replace(b'>iso:USD<', b'>x:pure<'), doc))
+
+        source = string_filing()
+        report, lineage = convert(**source)
+        facts = report['facts']
+        numeric = next(fact for fact in facts.values() if fact['dimensions']['concept'].endswith(':Assets'))
+        self.assertEqual(numeric['dimensions']['unit'], 'iso4217:USD')
+        self.assertNotIn('language', numeric['dimensions'])
+        expected = {
+            'retained': ('  A < B & C  ', 'en-us'),
+            'override': ('Rapport', 'fr-ca'),
+            'cleared': ('No in-scope language', None),
+            'empty': ('', 'en-us'),
+            'textnil': (None, 'en-us'),
+        }
+        for fact_id, (value, language) in expected.items():
+            with self.subTest(fact_id=fact_id):
+                fact = facts[fact_id]
+                self.assertEqual(fact['value'], value)
+                self.assertEqual(fact['dimensions'].get('language'), language)
+                self.assertNotIn('unit', fact['dimensions'])
+                self.assertNotIn('decimals', fact)
+                self.assertEqual(len(lineage['fact_source_ids'][fact_id]), 64)
+        raw, document = source['raw'], source['documents'][0]['raw']
+        no_lang = raw.replace(b' xml:lang="EN-us"', b'')
+        self.assertNotIn('language', convert(**entry(no_lang, document))[0]['facts']['retained']['dimensions'])
+        for specimen, taxonomy, failure in (
+            (raw.replace(b'FR-Ca', b'fr_CA'), document, 'text_language'),
+            (raw.replace(b'xml:lang="FR-Ca"', b'unitRef="USD"'), document, 'text_fact_attributes'),
+            (raw.replace(b'xml:lang="FR-Ca"', b'decimals="0"'), document, 'text_fact_attributes'),
+            (raw.replace(b'xsi:nil="true"/>', b'xsi:nil="true"> </g:Commentary>'), document, 'nil_text_fact_content'),
+            (raw, document.replace(b'x:stringItemType', b's:string'), 'numeric_declaration'),
+            (raw, document.replace(b'nillable="true"', b'nillable="false"'), 'text_declaration_mismatch'),
+        ):
+            with self.subTest(failure=failure), self.assertRaisesRegex(XBRLError, failure):
+                convert(**entry(specimen, taxonomy))
 
     def test_no_silent_omission_missing_precision_or_incompatible_reference(self):
         for raw, error in (
@@ -354,6 +405,7 @@ class OimJson(unittest.TestCase):
         fixtures = (
             (entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>')), None),
             (self.dimensional_source(overlapping_domains()), EFFECTIVE_DOMAIN_PROFILE),
+            (string_filing(), None),
         )
         for candidate, profile in fixtures:
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:

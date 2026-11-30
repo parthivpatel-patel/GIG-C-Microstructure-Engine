@@ -1,8 +1,8 @@
 """Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
-Only the bounded numeric source subset is admitted. A fact or source
-feature outside that subset rejects the report instead of disappearing from it.
+Original XML supports bounded numeric and standard string facts. Inline
+conversion admits bounded numeric facts and separately proven footnotes.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -20,11 +20,15 @@ DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
 CIK_SCHEME = 'http://www.sec.gov/CIK'
 MAX_OUTPUT = 4 * 1024 * 1024
 XML = 'http://www.w3.org/XML/1998/namespace'
+XML_LANG = tag(XML, 'lang')
+LANGUAGE = re.compile(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,15}\Z')
+STRING_ITEM = tag(X, 'stringItemType')
 RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbrl',
             'http://www.w3.org/2001/XMLSchema': 'xs'}
 NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
 NCNAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 FACT_ATTRIBUTES = {'id', 'contextRef', 'unitRef', 'decimals', 'precision', tag(I, 'nil')}
+TEXT_FACT_ATTRIBUTES = {'id', 'contextRef', XML_LANG, tag(I, 'nil')}
 OIM_STRING_TYPES = {tag(XS, name) for name in ('normalizedString', 'token', 'language', 'Name', 'NCName')}
 OIM_BINARY_TYPES = {tag(XS, name) for name in ('hexBinary', 'base64Binary')}
 OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | set(TEMPORAL_TYPES) | {
@@ -168,7 +172,8 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     proof_hash, dimensional_records = (None, {})
     if dimensional_conversion:
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
-    return _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records)
+    return _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
+                   xml_language=root.attrs.get(XML_LANG, ''))
 
 
 def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=False,
@@ -233,39 +238,58 @@ def _inline_footnotes(report, lineage, footprint):
         raise XBRLError('oim_output_budget')
 
 
-def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records):
+def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records, *, xml_language=None):
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
     for fact in parsed['facts']:
-        if set(fact['attributes']) - FACT_ATTRIBUTES:
+        entry = dts['concepts'].get(fact['concept'])
+        text = xml_language is not None and entry is not None and entry['declaration']['type'] == STRING_ITEM
+        if text:
+            if set(fact['attributes']) - TEXT_FACT_ATTRIBUTES:
+                raise XBRLError('oim_text_fact_attributes_outside_profile')
+        elif set(fact['attributes']) - FACT_ATTRIBUTES:
             raise XBRLError('oim_fact_attributes_outside_profile')
         context = parsed['contexts'][fact['context_ref']]
         if dimensional_profile is None and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
-        entry = dts['concepts'].get(fact['concept'])
         unit = parsed['units'].get(fact['unit_ref'])
-        if entry is None or unit is None:
+        if entry is None or not text and unit is None:
             raise XBRLError('oim_numeric_declaration_required')
         declaration = entry['declaration']
         kind = context['period']['kind']
         period_type = 'duration' if kind == 'forever' else kind
         if (declaration['abstract'] or declaration['substitution_group'] != tag(X, 'item')
                 or declaration['period_type'] != period_type or fact['nil'] and not declaration['nillable']):
-            raise XBRLError('oim_numeric_declaration_mismatch')
-        base, path = _resolve(declaration['type'], dts.get('type_declarations', {}), BOUNDS_PROFILE)
-        _value_check(fact, base, path, parsed['units'])
-        if fact['nil']:
-            _numeric_unit_check(base, unit)
-        value = None if fact['nil'] else fact['lexical_value'].strip(' \t\r\n')
+            raise XBRLError('oim_text_declaration_mismatch' if text else 'oim_numeric_declaration_mismatch')
         dims = {'concept': _label(fact['concept'], aliases),
                 'entity': 'cik:' + context['identifier_lexical']}
         period = _period(context['period'])
         if period is not None:
             dims['period'] = period
-        encoded_unit = _unit(unit, aliases)
-        if encoded_unit is not None:
-            dims['unit'] = encoded_unit
+        if text:
+            lexical = fact['lexical_value']
+            if fact['nil'] and lexical:
+                raise XBRLError('oim_nil_text_fact_content')
+            value = None if fact['nil'] else lexical
+            # xBRL-XML §3.2 uses the in-scope XML declaration. Supported
+            # plain instance facts are direct children of the root.
+            language = fact['attributes'].get(XML_LANG, xml_language)
+            if language:
+                if not LANGUAGE.fullmatch(language):
+                    raise XBRLError('oim_text_language_outside_profile')
+                dims['language'] = language.lower()
+            accuracy = None
+        else:
+            base, path = _resolve(declaration['type'], dts.get('type_declarations', {}), BOUNDS_PROFILE)
+            _value_check(fact, base, path, parsed['units'])
+            if fact['nil']:
+                _numeric_unit_check(base, unit)
+            value = None if fact['nil'] else fact['lexical_value'].strip(' \t\r\n')
+            accuracy = _decimals(fact, value)
+            encoded_unit = _unit(unit, aliases)
+            if encoded_unit is not None:
+                dims['unit'] = encoded_unit
         # xBRL-JSON §5.2 requires reported QNames. Defaults are implicit in
         # the taxonomy, so only source dimensions enter the JSON dimensions.
         fact_proof = dimensional_records.get(fact['source_fact_id'], {})
@@ -279,7 +303,6 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
             else:
                 dims[name] = _typed_value(dimension, typed.get(dimension['dimension']), aliases)
         record = {'value': value, 'dimensions': dims}
-        accuracy = _decimals(fact, value)
         if accuracy is not None:
             record['decimals'] = accuracy
         fact_id = fact['attributes'].get('id')
