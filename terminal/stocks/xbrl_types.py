@@ -180,15 +180,18 @@ def _restriction_constraints(base,path):
    if lo>hi:raise XBRLError('dts_restriction_reversed_bounds')
    if lo==hi and(lower['kind']=='minExclusive'or upper['kind']=='maxExclusive'):raise XBRLError('dts_restriction_empty_interval_unsupported')
 
-def _value_check(fact,base,path,units):
- _enumeration_definitions(base,path)
- if fact['nil']:return
- lexical=fact['lexical_value'].strip(' \t\r\n');value=_numeric_lexical(lexical,base);local=base.split('}',1)[1]
- unit=units[fact['unit_ref']]
+def _numeric_unit_check(base,unit):
+ local=base.split('}',1)[1]
  if base==tag(X,'monetaryItemType'):
   if unit['denominator']or len(unit['numerator'])!=1 or not re.fullmatch(re.escape('{'+ISO+'}')+'[A-Z]{3}',unit['numerator'][0]):raise XBRLError('dts_type_monetary_unit')
  elif base in(tag(X,'sharesItemType'),tag(X,'pureItemType')):
   if unit['denominator']or unit['numerator']!=[tag(X,'shares'if local=='sharesItemType'else'pure')]:raise XBRLError('dts_type_unit')
+
+def _value_check(fact,base,path,units):
+ _enumeration_definitions(base,path)
+ if fact['nil']:return
+ lexical=fact['lexical_value'].strip(' \t\r\n');value=_numeric_lexical(lexical,base)
+ _numeric_unit_check(base,units[fact['unit_ref']])
  _facet_checks(value,lexical,path)
 
 def corroborate(parsed,dts,*,profile=PROFILE):

@@ -1,0 +1,105 @@
+"""Offline checks for numeric XML to xBRL-JSON conversion."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.inspect_xbrl_instances import main
+from .test_xbrl_binding import BASE, declaration, entry
+from .test_xbrl_instance import NS, xml
+from .xbrl_instance import XBRLError
+from .xbrl_oim_json import convert
+
+CUTOFF = '2024-02-02T00:00:00Z'
+
+
+class OimJson(unittest.TestCase):
+    def test_instant_precision_and_id_collision(self):
+        raw = xml('<g:Assets contextRef="I" unitRef="USD" precision="3">1234</g:Assets>')
+        # The fact is the fifth root child in this source. Reserve its positional ID.
+        raw = raw.replace(b' id="I"', b' id="e.1.5"').replace(b'contextRef="I"', b'contextRef="e.1.5"')
+        report, lineage = convert(**entry(raw))
+        self.assertEqual(report['documentInfo']['taxonomy'], [BASE + 'authored.xsd'])
+        self.assertEqual(report['documentInfo']['documentType'], 'https://xbrl.org/2021/xbrl-json')
+        self.assertEqual(report['facts'], {'e.1.5_1': {
+            'value': '1234', 'decimals': -1,
+            'dimensions': {'concept': 'ns4:Assets', 'entity': 'cik:0000320193',
+                           'period': '2024-01-01T00:00:00', 'unit': 'iso4217:USD'},
+        }})
+        self.assertEqual(len(lineage['fact_source_ids']['e.1.5_1']), 64)
+
+    def test_pure_unit_and_forever_absent_with_exact_value(self):
+        raw = xml('<g:Assets id="explicitId" contextRef="I" unitRef="USD" precision="INF">0.000</g:Assets>')
+        raw = raw.replace(b'<x:instant>2023-12-31</x:instant>', b'<x:forever/>').replace(b'>iso:USD<', b'>x:pure<')
+        doc = declaration(period='duration').replace(b'x:monetaryItemType', b'x:pureItemType')
+        report, _ = convert(**entry(raw, doc))
+        self.assertEqual(report['facts']['explicitId'], {
+            'value': '0.000', 'dimensions': {'concept': 'ns4:Assets', 'entity': 'cik:0000320193'},
+        })
+
+    def test_duration_divided_products_and_duplicate_presence(self):
+        raw = xml('<g:Assets id="amount" contextRef="I" unitRef="USD" precision="2">0.0043</g:Assets>'
+                  '<g:Assets id="alsoAmount" contextRef="I" unitRef="USD" decimals="4">0.0044</g:Assets>')
+        raw = raw.replace(b'<x:instant>2023-12-31</x:instant>',
+                          b'<x:startDate>2023-01-01</x:startDate><x:endDate>2024-01-01T00:00:00</x:endDate>')
+        raw = raw.replace(b'<x:measure>iso:USD</x:measure>',
+                          b'<x:divide><x:unitNumerator><x:measure>iso:USD</x:measure>'
+                          b'<x:measure>iso:USD</x:measure></x:unitNumerator><x:unitDenominator>'
+                          b'<x:measure>x:shares</x:measure></x:unitDenominator></x:divide>')
+        doc = declaration(period='duration').replace(b'x:monetaryItemType', b'x:decimalItemType')
+        report, lineage = convert(**entry(raw, doc))
+        for name, amount in (('amount', '0.0043'), ('alsoAmount', '0.0044')):
+            fact = report['facts'][name]
+            self.assertEqual(fact['value'], amount)
+            self.assertEqual(fact['decimals'], 4)
+            self.assertEqual(fact['dimensions']['unit'], '(iso4217:USD*iso4217:USD)/xbrli:shares')
+            self.assertEqual(fact['dimensions']['period'], '2023-01-01T00:00:00/2024-01-01T00:00:00')
+        self.assertEqual(len(set(lineage['fact_source_ids'].values())), 2)
+
+    def test_nil_keeps_reported_unit_and_omits_accuracy(self):
+        raw = xml('<g:Assets id="nil" contextRef="I" unitRef="USD" xsi:nil="true"/>')
+        doc = declaration(nillable='true')
+        report, _ = convert(**entry(raw, doc))
+        self.assertIsNone(report['facts']['nil']['value'])
+        self.assertNotIn('decimals', report['facts']['nil'])
+        self.assertEqual(report['facts']['nil']['dimensions']['unit'], 'iso4217:USD')
+        with self.assertRaisesRegex(XBRLError, 'monetary_unit'):
+            convert(**entry(raw.replace(b'>iso:USD<', b'>x:pure<'), doc))
+
+    def test_no_silent_omission_missing_precision_or_incompatible_reference(self):
+        for raw, error in (
+                (xml('<ext:OpaqueMetric contextRef="I">text</ext:OpaqueMetric>'), 'numeric_declaration'),
+                (xml('<g:Assets contextRef="I" unitRef="USD">1234</g:Assets>'), 'accuracy_outside_profile'),
+                (xml('<g:Assets contextRef="I" unitRef="USD" precision="0">1234</g:Assets>'), 'accuracy_outside_profile')):
+            with self.subTest(error=error), self.assertRaisesRegex(XBRLError, error):
+                convert(**entry(raw))
+        candidate = entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1234</g:Assets>'))
+        candidate['documents'][0]['raw'] += b' '
+        with self.assertRaisesRegex(XBRLError, 'document_digest'):
+            convert(**candidate)
+
+    def test_private_cli_emits_standard_document_and_refuses_future_cutoff(self):
+        candidate = entry(xml('<g:Assets contextRef="I" unitRef="USD" decimals="0">1000</g:Assets>'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'instance.xml').write_bytes(candidate['raw'])
+            document = candidate['documents'][0]
+            (root / 'authored.xsd').write_bytes(document['raw'])
+            batch = {'schema': 'gig.sec.xbrl.input_dts_batch.v1', 'issuer_cik': '0000320193',
+                     'origin': 'HISTORICAL_SYNTHETIC', 'numeric_profile': None, 'entries': [{
+                         'path': 'instance.xml', 'manifest': candidate['manifest'], 'gaap_namespace': NS,
+                         'instance_uri': candidate['instance_uri'], 'documents': [
+                             {'path': 'authored.xsd', 'uri': document['uri'], 'sha256': document['sha256']}],
+                     }]}
+            (root / 'batch.json').write_text(json.dumps(batch))
+            output = root / 'report.json'
+            args = ['--batch', str(root / 'batch.json'), '--xbrl-json', '--output', str(output)]
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main([*args, '--as-of', '2023-12-31T00:00:00Z']), 2)
+            self.assertFalse(output.exists())
+            with redirect_stdout(StringIO()):
+                self.assertEqual(main([*args, '--as-of', CUTOFF]), 0)
+            self.assertEqual(json.loads(output.read_text())['facts'], convert(**candidate)[0]['facts'])
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)

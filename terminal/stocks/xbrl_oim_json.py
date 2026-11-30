@@ -1,0 +1,160 @@
+"""Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
+
+XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
+Only the numeric, undimensioned source subset is admitted. A fact or source
+feature outside that subset rejects the report instead of disappearing from it.
+"""
+from datetime import date, timedelta
+from decimal import Decimal
+import re
+
+from .xbrl_dts import discover
+from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, parse_xml, tag, validate_manifest
+from .xbrl_types import BOUNDS_PROFILE, _numeric_unit_check, _resolve, _value_check
+
+DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
+CIK_SCHEME = 'http://www.sec.gov/CIK'
+MAX_OUTPUT = 4 * 1024 * 1024
+XML = 'http://www.w3.org/XML/1998/namespace'
+RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbrl',
+            'http://www.w3.org/2001/XMLSchema': 'xs'}
+NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
+NCNAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
+FACT_ATTRIBUTES = {'id', 'contextRef', 'unitRef', 'decimals', 'precision', tag(I, 'nil')}
+
+
+def _period(period):
+    if period['kind'] == 'forever':
+        return None
+    try:
+        end = (date.fromisoformat(period['end']) + timedelta(days=1)).isoformat() + 'T00:00:00'
+    except OverflowError:
+        raise XBRLError('oim_period_endpoint_outside_profile') from None
+    if period['kind'] == 'instant':
+        return end
+    return period['start'] + 'T00:00:00/' + end
+
+
+def _label(expanded_name, aliases):
+    namespace, local = expanded_name[1:].split('}', 1)
+    if not NCNAME.fullmatch(local) or not NAMESPACE_URI.fullmatch(namespace):
+        raise XBRLError('oim_qname_outside_profile')
+    return aliases.setdefault(namespace, RESERVED.get(namespace, f'ns{len(aliases) + 1}')) + ':' + local
+
+
+def _unit(unit, aliases):
+    numerator = unit['numerator']
+    denominator = unit['denominator']
+    if numerator == [tag(X, 'pure')] and not denominator:
+        return None
+
+    def product(measures, quotient):
+        names = sorted(_label(v, aliases) for v in measures)
+        joined = '*'.join(names)
+        return '(' + joined + ')' if quotient and len(names) > 1 else joined
+
+    result = product(numerator, bool(denominator))
+    return result + '/' + product(denominator, True) if denominator else result
+
+
+def _decimals(fact, value):
+    if fact['nil'] or fact['decimals'] == 'INF' or fact['precision'] == 'INF':
+        return None
+    if fact['decimals'] is not None:
+        return int(fact['decimals'])
+    if fact['precision'] is None or fact['precision'] == '0':
+        raise XBRLError('oim_numeric_accuracy_outside_profile')
+    number = Decimal(value)
+    # XBRL 2.1 §4.6.6 maps a nonzero precision for a zero value to infinity.
+    return None if number.is_zero() else int(fact['precision']) - 1 - number.adjusted()
+
+
+def _xml_ids(root):
+    ids = set()
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.name in (tag(X, 'segment'), tag(X, 'scenario')):
+            raise XBRLError('oim_dimension_outside_profile')
+        if tag(XML, 'base') in node.attrs:
+            raise XBRLError('oim_xml_base_outside_profile')
+        for attribute in ('id', tag(XML, 'id')):
+            value = node.attrs.get(attribute)
+            if value is None:
+                continue
+            if not NCNAME.fullmatch(value) or value in ids:
+                raise XBRLError('oim_xml_id_outside_profile')
+            ids.add(value)
+        pending.extend(node.children)
+    return ids
+
+
+def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=False):
+    """Return the xBRL-JSON document and a private, deterministic lineage map."""
+    source = validate_manifest(raw, manifest, allow_observed)
+    if source.get('source_url') not in (None, instance_uri):
+        raise XBRLError('oim_instance_uri_mismatch')
+    root = parse_xml(raw)
+    parsed = _interpret_instance(root, source, concepts)
+    if parsed['unsupported_nodes'] or parsed.get('linkbase_references'):
+        raise XBRLError('oim_instance_nodes_outside_profile')
+    ids = _xml_ids(root)
+    dts = discover(raw, instance_uri, source['source_sha256'], documents,
+                   origin=source['origin'], permission_reference=manifest['permission_reference'],
+                   allow_observed=allow_observed)
+    if not dts['structural_closure'] or not parsed['facts']:
+        raise XBRLError('oim_taxonomy_or_fact_scope')
+    aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
+    facts = {}
+    lineage = {}
+    for fact in parsed['facts']:
+        if set(fact['attributes']) - FACT_ATTRIBUTES:
+            raise XBRLError('oim_fact_attributes_outside_profile')
+        context = parsed['contexts'][fact['context_ref']]
+        if context['dimensions'] or context['opaque_segment']:
+            raise XBRLError('oim_dimension_outside_profile')
+        entry = dts['concepts'].get(fact['concept'])
+        unit = parsed['units'].get(fact['unit_ref'])
+        if entry is None or unit is None:
+            raise XBRLError('oim_numeric_declaration_required')
+        declaration = entry['declaration']
+        kind = context['period']['kind']
+        period_type = 'duration' if kind == 'forever' else kind
+        if (declaration['abstract'] or declaration['substitution_group'] != tag(X, 'item')
+                or declaration['period_type'] != period_type or fact['nil'] and not declaration['nillable']):
+            raise XBRLError('oim_numeric_declaration_mismatch')
+        base, path = _resolve(declaration['type'], dts.get('type_declarations', {}), BOUNDS_PROFILE)
+        _value_check(fact, base, path, parsed['units'])
+        if fact['nil']:
+            _numeric_unit_check(base, unit)
+        value = None if fact['nil'] else fact['lexical_value'].strip(' \t\r\n')
+        dims = {'concept': _label(fact['concept'], aliases),
+                'entity': 'cik:' + context['identifier_lexical']}
+        period = _period(context['period'])
+        if period is not None:
+            dims['period'] = period
+        encoded_unit = _unit(unit, aliases)
+        if encoded_unit is not None:
+            dims['unit'] = encoded_unit
+        record = {'value': value, 'dimensions': dims}
+        accuracy = _decimals(fact, value)
+        if accuracy is not None:
+            record['decimals'] = accuracy
+        fact_id = fact['attributes'].get('id')
+        if fact_id is None:
+            base_id = f"e.1.{fact['ordinal'] + 1}"
+            fact_id = base_id
+            suffix = 1
+            while fact_id in ids:
+                fact_id = f'{base_id}_{suffix}'
+                suffix += 1
+            ids.add(fact_id)
+        facts[fact_id] = record
+        lineage[fact_id] = fact['source_fact_id']
+    report = {'documentInfo': {'documentType': DOCUMENT_TYPE, 'taxonomy': dts['schema_roots'],
+                               'namespaces': {alias: namespace for namespace, alias in aliases.items()}},
+              'facts': facts}
+    if len(canonical(report)) > MAX_OUTPUT:
+        raise XBRLError('oim_output_budget')
+    return report, {'source_sha256': source['source_sha256'], 'dts_sha256': dts['canonical_sha256'],
+                    'fact_source_ids': lineage}
