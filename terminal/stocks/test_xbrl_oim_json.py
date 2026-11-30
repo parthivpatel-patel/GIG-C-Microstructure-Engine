@@ -348,6 +348,40 @@ class OimJson(unittest.TestCase):
             with self.subTest(failure=failure), self.assertRaisesRegex(XBRLError, failure):
                 convert(**entry(specimen, taxonomy))
 
+    def test_inline_standard_strings_retain_the_fact_language_and_continuations(self):
+        from .test_inline_set import batch, doc, html, numeric, parse
+
+        first = html(numeric('17', attrs=' id="numeric"') +
+                     '<div xml:lang="EN-us"><ix:nonNumeric name="g:Commentary" contextRef="D" '
+                     'id="plain" continuedAt="tail"> A <b>&lt; B</b></ix:nonNumeric>'
+                     '<ix:nonNumeric name="g:Commentary" contextRef="D" '
+                     'id="clear" xml:lang="">clear</ix:nonNumeric>'
+                     '<ix:nonNumeric name="g:Commentary" contextRef="D" '
+                     'xml:lang="FR-Ca" xsi:nil="true" id="empty"/></div>', resources=True)
+        tail = html('<div xml:lang="de"><ix:continuation id="tail"> &amp; C </ix:continuation></div>')
+        originals = [doc('a.xhtml', first), doc('b.xhtml', tail)]
+        items = batch(originals)
+        schema = items['taxonomy_documents'][0]
+        schema['raw'] = schema['raw'].replace(b'</s:schema>',
+            b'<s:element name="Commentary" id="comment" type="x:stringItemType" '
+            b'x:periodType="duration" substitutionGroup="x:item" nillable="true"/></s:schema>')
+        schema['sha256'] = hashlib.sha256(schema['raw']).hexdigest()
+        report, proof = convert_inline(**items)
+        self.assertEqual({key: row['value'] for key, row in report['facts'].items()},
+                         {'numeric': '17', 'plain': ' A < B & C ', 'clear': 'clear', 'empty': None})
+        self.assertEqual(report['facts']['plain']['dimensions']['language'], 'en-us')
+        self.assertEqual(report['facts']['empty']['dimensions']['language'], 'fr-ca')
+        self.assertNotIn('language', report['facts']['clear']['dimensions'])
+        self.assertNotIn('language', report['facts']['numeric']['dimensions'])
+        self.assertNotIn('unit', report['facts']['plain']['dimensions'])
+        self.assertNotIn('decimals', report['facts']['plain'])
+        self.assertEqual(len(proof['fact_source_ids']['plain']), 64)
+        self.assertNotIn('{http://www.w3.org/XML/1998/namespace}lang',
+                         parse(originals)['facts'][1]['attributes'])
+        originals[0] = doc('a.xhtml', first.replace(b'EN-us', b'en_US'))
+        with self.assertRaisesRegex(XBRLError, 'oim_text_language_outside_profile'):
+            convert_inline(**items)
+
     def test_no_silent_omission_missing_precision_or_incompatible_reference(self):
         for raw, error in (
                 (xml('<ext:OpaqueMetric contextRef="I">text</ext:OpaqueMetric>'), 'numeric_declaration'),
