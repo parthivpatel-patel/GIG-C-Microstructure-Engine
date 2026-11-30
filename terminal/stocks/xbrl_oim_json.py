@@ -1,8 +1,8 @@
 """Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
-Original XML supports bounded numeric and standard string facts. Inline
-conversion admits bounded numeric facts and separately proven footnotes.
+Original XML and Inline support bounded numeric and standard string facts.
+Inline conversion also admits separately proven plain-text footnotes.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -178,14 +178,14 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
 
 def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=False,
                    transformation_profile=None, target_name=None, dimensional_profile=None):
-    """Convert one bounded numeric Inline target using its original-source receipts."""
+    """Convert one bounded Inline target using its original-source receipts."""
     from .inline_set import parse_document_set
 
     if dimensional_profile not in (None, EFFECTIVE_DOMAIN_PROFILE):
         raise XBRLError('oim_dimensional_profile_outside_scope')
     parsed = parse_document_set(documents, concepts, allow_observed=allow_observed,
                                 transformation_profile=transformation_profile, target_name=target_name,
-                                plain_footnotes=True)
+                                plain_footnotes=True, preserve_text_language=True)
     document_set = parsed['document_set']
     if 'fraction_scope' in document_set:
         raise XBRLError('xbrlxe:unsupportedFraction')
@@ -205,7 +205,8 @@ def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=Fa
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, taxonomy_documents, None, allow_observed)
     else:
         bind_declarations(parsed, dts)
-    report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records)
+    report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
+                              xml_language='')
     if 'footnotes' in document_set:
         footprint = document_set['footnotes']
         _inline_footnotes(report, receipt['fact_source_ids'], footprint)
@@ -273,7 +274,8 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
                 raise XBRLError('oim_nil_text_fact_content')
             value = None if fact['nil'] else lexical
             # xBRL-XML §3.2 uses the in-scope XML declaration. Supported
-            # plain instance facts are direct children of the root.
+            # plain instance facts are direct children of the root, and Inline
+            # virtual facts retain their original in-scope language.
             language = fact['attributes'].get(XML_LANG, xml_language)
             if language:
                 if not LANGUAGE.fullmatch(language):

@@ -416,7 +416,7 @@ def _target_reference_blocks(blocks):
  return root_id
 
 
-def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None,plain_footnotes=False):
+def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None,plain_footnotes=False,preserve_text_language=False):
  # None retains the legacy default-only profile. An explicit empty string selects
  # the default target of a multi-target set, while an NCName selects a named target.
  if target_name is not None and (type(target_name)is not str or target_name and not NCNAME.fullmatch(target_name)):
@@ -438,6 +438,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  first=sources[0]['source']
  if any(identity(row['source'])!=identity(first)for row in sources):raise XBRLError('inline_set_filing_scope')
  set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={};footnote_nodes=[];relationship_nodes=[];targets={};target_facts=set();reference_count=linkbase_count=0
+ text_languages={}
  for key in ordered:
   root=parse_xml(supplied[key]['raw'])
   if root.name!=tag(HTML,'html'):raise XBRLError('inline_set_xhtml_profile')
@@ -512,6 +513,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    elif kind in('nonFraction','nonNumeric','fraction'):
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
+    if preserve_text_language and kind=='nonNumeric' and language is not None:
+     text_languages[id(node)]=language
     target_facts.add(target)
    pending.extend((child,in_value or value,node.name,language,enclosing_fraction)for child in reversed(node.children))
  if target_name is not None:
@@ -574,6 +577,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    value=_nonnumeric(text,format_name,transformation_profile)
   else:value=_numeric(text,format_name,scale,sign,transformation_profile)
   attrs={k:v for k,v in node.attrs.items()if k in('contextRef','unitRef','decimals','precision','id',tag(I,'nil'))}
+  if id(node) in text_languages:attrs[XML_LANG]=text_languages[id(node)]
   if target_name is not None:
    for attr,resource_name in (('contextRef',tag(X,'context')),('unitRef',tag(X,'unit'))):
     if attr=='unitRef'and attr not in attrs:continue
