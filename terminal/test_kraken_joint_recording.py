@@ -18,6 +18,16 @@ from .providers.test_supervisor import ENV
 from .server.engine import NativeSession
 
 
+def fail_postpublication_sync(root, identity):
+ real_sync=os.fsync;parent=root.stat()
+ def sync(descriptor):
+  info=os.fstat(descriptor)
+  if (info.st_dev,info.st_ino)==(parent.st_dev,parent.st_ino) and (root/identity).is_dir():
+   raise OSError('authored postpublication directory-sync failure')
+  return real_sync(descriptor)
+ return patch('terminal.recording.os.fsync',side_effect=sync)
+
+
 class JointRecording(unittest.TestCase):
  def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
  def saved(self):
@@ -102,7 +112,8 @@ class JointRecording(unittest.TestCase):
   save_fixture(self.root);legacy=open_recorded_session(self.root,'authored-l2-v2');self.assertIsInstance(legacy,RecordedSession)
  def test_catalog_profile_delete_and_symlink_refusal(self):
   m,_=self.saved();catalog=discover(self.root);self.assertEqual(catalog['sessions'][0]['recording_profile'],PROFILE);self.assertEqual(catalog['sessions'][0]['origin'],'HISTORICAL_SYNTHETIC');path=self.root/m['identity']/'events.jsonl';real=path.read_bytes();path.unlink();other=self.root/'outside';other.write_bytes(real);path.symlink_to(other)
-  with self.assertRaisesRegex(ValueError,'recording_path'):open_recorded_session(self.root,m['identity'])
+  with self.assertRaisesRegex(ValueError,'^artifact_read_failed$'):open_recorded_session(self.root,m['identity'])
+  self.assertEqual(other.read_bytes(),real)
   path.unlink();path.write_bytes(real);self.assertTrue(delete_session(self.root,m['identity']))
  def test_observed_grant_is_checked_before_any_payload_read(self):
   m,_=self.saved();path=self.root/m['identity']/'manifest.json';m['origin']='LIVE_OBSERVED';path.write_bytes(canonical(m));(path.parent/'events.jsonl').unlink()
@@ -132,8 +143,11 @@ class JointRecording(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'joint_receipt'):writer.append(raw,1,normalized=r)
   self.assertEqual(list(self.root.iterdir()),[])
  def test_cache_byte_budget_is_enforced_before_publication(self):
-  with patch('terminal.kraken_joint_recording.MAX_CACHE_BYTES',1),self.assertRaisesRegex(ValueError,'cache_budget'):save_joint_fixture(self.root)
-  self.assertEqual(list(self.root.iterdir()),[])
+  for bound,reason in (('MAX_CACHE_BYTES','cache_budget'),('MAX_CACHE_FRAME_BYTES','frame_budget')):
+   with self.subTest(bound=bound):
+    with patch('terminal.kraken_joint_recording.'+bound,1),self.assertRaisesRegex(ValueError,reason):
+     save_joint_fixture(self.root)
+    self.assertEqual(list(self.root.iterdir()),[])
  def test_expiry_and_clock_regression_hide_and_clear_native_prefixes(self):
   m,_=self.saved()
   for now in(m['created_unix_seconds']-1,m['created_unix_seconds']+m['retention_seconds']+1):
@@ -212,17 +226,17 @@ class JointCapture(unittest.IsolatedAsyncioTestCase):
   legacy=await Capture.create(self.root,'legacy',enabled=True,version=2)
   try:
    with self.assertRaisesRegex(ProviderError,'profile_unavailable'):feed.require_recording_profile(legacy)
-   self.assertIs(feed.recording_writer_type(),JointL2Writer);feed.environment={};self.assertIs(feed.recording_writer_type(),L2Writer)
+   self.assertIs(feed.recording_writer_type(),JointL2Writer)
+   feed.environment={}
+   with self.assertRaisesRegex(ProviderError,'profile_unavailable'):feed.recording_writer_type()
+   unprofiled=FeedSupervisor(environment={},transport=lambda *_:None)
+   self.assertIs(unprofiled.recording_writer_type(),L2Writer)
   finally:await legacy.abort('authored done')
 
 
  async def test_capture_reports_publication_uncertainty_without_removing_artifact(self):
-  from .recording import sync_directory
-  def sync(path):
-   if Path(path)==self.root:raise OSError('authored directory-sync failure')
-   return sync_directory(path)
   c,token,_=_session('uncertain','BTC/USD','HISTORICAL_SYNTHETIC')
-  with patch('terminal.l2_recording.sync_directory',side_effect=sync):
+  with fail_postpublication_sync(self.root,'uncertain'):
    capture=await Capture.create(self.root,'uncertain',enabled=True,writer_type=JointL2Writer)
    for i,raw in enumerate(authored_joint_frames(c.subscription_requests(token))):
     capture.offer(raw,i,None,c.feed(raw,i,token=token));await self.settle(lambda:capture.written==i+1)
@@ -239,11 +253,8 @@ class JointPublicationAndEnvelope(unittest.TestCase):
    mm=copy.deepcopy(m);mm['bytes']=len(body);mm['sha256']=hashlib.sha256(body).hexdigest();mm['manifest_sha256']=_sha({k:v for k,v in mm.items()if k!='manifest_sha256'})
    with self.subTest(body=body[:30]),self.assertRaisesRegex(ValueError,'noncanonical_envelope'):validate_log(m['identity'],mm,body)
  def test_postpublication_directory_sync_failure_preserves_valid_artifact(self):
-  from .recording import sync_directory
   from .kraken_joint_recording import JointPublicationUncertain
-  def sync(path):
-   if Path(path)==self.root:raise OSError('authored directory-sync failure')
-   return sync_directory(path)
-  with patch('terminal.l2_recording.sync_directory',side_effect=sync),self.assertRaisesRegex(JointPublicationUncertain,'publication_uncertain'):save_joint_fixture(self.root)
+  with fail_postpublication_sync(self.root,'authored-joint-l2-v1'),self.assertRaisesRegex(JointPublicationUncertain,'publication_uncertain'):
+   save_joint_fixture(self.root)
   self.assertTrue((self.root/'authored-joint-l2-v1/manifest.json').is_file());self.assertTrue(open_recorded_session(self.root,'authored-joint-l2-v1').view(8,False,1)['eligible'])
 

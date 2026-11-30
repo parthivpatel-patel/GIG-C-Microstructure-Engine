@@ -90,9 +90,10 @@ class JointL2Writer(L2Writer):
   m['manifest_sha256']=_sha(m);return m
  def _validate_finish(self,manifest):
   # All written bytes are flushed/fsynced before this hook. Reconstruct in this
-  # worker only; no live native objects are transferred between threads.
+  # worker only. Admission includes the same bounded cache used for playback.
   body=read_bytes(self.stage/'events.jsonl',MAX_BYTES)
-  validate_log(self.identity,manifest,body,clock=self.clock)
+  validate_log(self.identity,manifest,body,clock=self.clock,include_frames=True,
+               projection=True,pack_frames=True)
  def finish(self,reason='operator_stopped',*,before_publish=None):
   if self.closed:raise ValueError('recording_closed')
   try:return super().finish(reason,before_publish=before_publish)

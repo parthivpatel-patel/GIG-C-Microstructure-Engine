@@ -1,6 +1,6 @@
 """Independent native recorded prefixes, guarded API and interruption/durability checks."""
 from copy import deepcopy
-import hashlib,json,os,subprocess,sys,tempfile,unittest
+import hashlib,json,os,stat,subprocess,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from starlette.testclient import TestClient
@@ -74,10 +74,16 @@ class Playback(unittest.TestCase):
         self.assertEqual(prune_expired(self.root,now=100000,active_stage=stage)['deleted_count'],0)
         self.assertEqual(prune_expired(self.root,now=100000)['deleted_count'],1)
     def test_fsync_stage_and_parent_after_rename(self):
-        calls=[]
-        with patch('terminal.l2_recording.sync_directory',side_effect=lambda p:calls.append(Path(p).name)):
+        calls=[];real_sync=os.fsync;root_info=self.root.stat();target=self.root/'authored-l2-v2'
+        def sync(descriptor):
+            info=os.fstat(descriptor)
+            if stat.S_ISDIR(info.st_mode):
+                parent=(info.st_dev,info.st_ino)==(root_info.st_dev,root_info.st_ino)
+                calls.append(('parent' if parent else 'stage',target.exists()))
+            return real_sync(descriptor)
+        with patch('terminal.recording.os.fsync',side_effect=sync):
             save_fixture(self.root)
-        self.assertEqual(len(calls),3);self.assertTrue(all(x.startswith('.pending-l2-') for x in calls[:2]));self.assertEqual(calls[-1],self.root.name)
+        self.assertEqual(calls,[('stage',False),('parent',False),('stage',False),('parent',True)])
     def test_false_l3_or_session_completeness_rejected(self):
         save_fixture(self.root);path=self.root/'authored-l2-v2/manifest.json';original=json.loads(path.read_bytes())
         for key in ('complete_initialization','market_session_complete'):
@@ -88,24 +94,32 @@ class Playback(unittest.TestCase):
         with patch('terminal.l2_playback.MAX_CACHE_BYTES',1):
             with self.assertRaisesRegex(ValueError,'cache_budget'):RecordedSession(self.root,'authored-l2-v2')
     def test_process_interruption_before_and_after_atomic_rename(self):
-        script='''import os,sys
+        script='''import os,stat,sys
 from pathlib import Path
 from terminal.l2_playback import save_fixture
-if sys.argv[2]=='before':
- import terminal.l2_recording as log
- log.os.fsync=lambda fd:os._exit(77)
-else:
- original=Path.rename
- def renamed(self,target):
-  original(self,target);os._exit(77)
- Path.rename=renamed
-save_fixture(sys.argv[1])
+root=Path(sys.argv[1]);target=root/'authored-l2-v2';phase=sys.argv[2]
+original=os.fsync;parent=root.stat()
+def same(a,b):return (a.st_dev,a.st_ino)==(b.st_dev,b.st_ino)
+def sync(fd):
+ info=os.fstat(fd)
+ if stat.S_ISDIR(info.st_mode):
+  if phase=='before':
+   for stage in root.glob('.pending-l2-*'):
+    if same(info,stage.stat()) and (stage/'manifest.json').is_file():
+     original(fd);os._exit(77)
+  elif same(info,parent) and target.is_dir():
+   os._exit(77)
+ return original(fd)
+os.fsync=sync
+save_fixture(root)
 '''
         for phase in ('before','after'):
             target=self.root/phase;target.mkdir()
             result=subprocess.run([sys.executable,'-c',script,str(target),phase],timeout=15,capture_output=True)
             self.assertEqual(result.returncode,77,result.stderr.decode())
-            if phase=='before':self.assertEqual(discover(target)['sessions'],[])
+            if phase=='before':
+                self.assertEqual(discover(target)['sessions'],[])
+                self.assertEqual(len(list(target.glob('.pending-l2-*/manifest.json'))),1)
             else:self.assertEqual(RecordedSession(target,'authored-l2-v2').event_count,5)
 
 class PlaybackAPI(unittest.TestCase):

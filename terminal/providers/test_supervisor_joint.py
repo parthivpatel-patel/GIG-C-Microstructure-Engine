@@ -102,11 +102,16 @@ class SupervisedJoint(unittest.IsolatedAsyncioTestCase):
         feed=self.feed(transport);await feed.start();await self.settle(lambda:feed.messages==3)
         self.assertEqual(feed.view()['origin'],'UNAVAILABLE')
         self.assertEqual(feed.view()['book']['bids'],[])
+        self.assertFalse(feed.joint_research_ready)
+        self.assertEqual(feed.view()['research']['status'],'UNAVAILABLE')
         release.set();await self.settle(lambda:feed.messages==4)
         view=feed.view();self.assertEqual(view['book']['bids'][0]['quantity'],'200000000')
         self.assertIsNotNone(view['metrics']['midprice'])
-        self.assertFalse(feed.joint_research_ready)
-        self.assertEqual(view['research']['status'],'UNAVAILABLE')
+        self.assertTrue(feed.joint_research_ready)
+        self.assertEqual(view['research']['quotes'],1)
+        self.assertEqual(view['research']['effective_start_receive_ns'],str(feed.adapter.last_book_receive_ns))
+        self.assertGreaterEqual(int(view['research']['trade_effective_start_receive_ns']),
+                                int(view['research']['effective_start_receive_ns']))
 
     async def test_staleness_fences_book_flow_and_research_before_receive_timeout(self):
         clock=[1];feed,_,_=await self.ready(clock=lambda:clock[0])
@@ -127,7 +132,11 @@ class SupervisedJoint(unittest.IsolatedAsyncioTestCase):
             view=feed.view();self.assertEqual(view['book']['bids'],[])
             self.assertEqual(view['flow']['trades'],[]);self.assertIsNone(feed.capture_token)
             self.assertFalse(view['feed']['joint_session']['book_eligible'])
-            self.assertEqual(view['provenance']['joint_source_receipts']['status']['source_sha256'],hashlib.sha256(raw(status('maintenance')).encode()).hexdigest())
+            self.assertEqual(view['provenance']['joint_source_receipts'],{})
+            advisory=view['feed']['exchange_status_receipt']
+            self.assertEqual(advisory['system'],'maintenance')
+            self.assertFalse(advisory['current_connection'])
+            self.assertEqual(advisory['source_sha256'],hashlib.sha256(raw(status('maintenance')).encode()).hexdigest())
         finally:release.set()
 
     async def test_bad_crc_conflicting_trade_and_source_mismatch_fence_actual_consumer(self):
@@ -167,7 +176,10 @@ class SupervisedJoint(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view['revision'],'1');self.assertNotIn('private raw failure',str(view))
         with self.assertRaisesRegex(ProviderError,'capture_token'):
             feed.coordinator.feed(raw(status()),feed.clock(),token=old[0])
-        self.assertEqual(feed.view()['book']['bids'],[])
+        current=feed.view()
+        self.assertEqual(current['book'],view['book'])
+        self.assertEqual(current['revision'],view['revision'])
+        self.assertEqual(current['provenance']['joint_source_receipts'],view['provenance']['joint_source_receipts'])
 
     async def test_explicit_profile_and_existing_permission_gate_precede_transport(self):
         calls=[]

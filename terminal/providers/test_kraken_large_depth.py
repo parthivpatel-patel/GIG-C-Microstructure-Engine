@@ -186,6 +186,9 @@ class SupervisedLargeDepth(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(requests[0]['params']['depth'], depth)
                     self.assertEqual(view['origin'], 'HISTORICAL_SYNTHETIC')
                     self.assertFalse(view['capabilities']['recording'])
+                    from terminal.kraken_joint_recording import JointL2Writer
+                    self.assertIs(feed.recording_writer_type(),JointL2Writer)
+                    feed.environment['GIG_LIVE_KRAKEN_BOOK_DEPTH']='10'
                     with self.assertRaisesRegex(ProviderError,'recording_profile_unavailable'):
                         feed.recording_writer_type()
                 finally:
