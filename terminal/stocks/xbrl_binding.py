@@ -52,6 +52,7 @@ def bind_declarations(parsed,dts):
  fraction_receipts=[]
  if is_set and 'fraction_scope'in parsed['document_set']:
   from .inline_set import FRACTION_REASON
+  from .xbrl_types import fraction_type_path
   scoped=[row for row in parsed['unsupported_nodes'] if row.get('reason')==FRACTION_REASON]
   if parsed['document_set']['fraction_scope']!={
       'status':'RETAINED_EXACT_SOURCE_FRACTIONS','count':len(scoped),
@@ -61,13 +62,16 @@ def bind_declarations(parsed,dts):
    entry=dts['concepts'].get(row['name'])
    if entry is None:raise XBRLError('dts_binding_fraction_declaration_missing')
    declaration=entry['declaration']
-   if (declaration['type']!=tag(X,'fractionItemType') or declaration['abstract'] or
+   if (declaration['abstract'] or
        declaration['substitution_group']!=tag(X,'item') or
        declaration['period_type']!=parsed['contexts'][row['context_ref']]['period']['kind'] or
        row['nil'] and not declaration['nillable']):
     raise XBRLError('dts_binding_fraction_declaration_unsupported')
-   fraction_receipts.append({'source_fact_id':row['source_fact_id'],'concept':row['name'],
-                            'declared_type':declaration['type'],'source_documents':entry['source_documents']})
+   path=fraction_type_path(declaration['type'],dts.get('type_declarations',{}))
+   receipt={'source_fact_id':row['source_fact_id'],'concept':row['name'],
+            'declared_type':declaration['type'],'source_documents':entry['source_documents']}
+   if path:receipt['restriction_path']=path
+   fraction_receipts.append(receipt)
  result=copy.deepcopy(parsed);result.pop('canonical_sha256')
  result['dts_corroboration']={'profile':'SELECTED_DECLARATION_CONSISTENCY_V1','dts_sha256':dts['canonical_sha256'],'documents':dts['documents'],'selected_facts':selected,'unverified_facts':unverified,'structural_closure':dts['structural_closure'],'unresolved':dts['unresolved'],'unsupported_semantics':dts['unsupported_semantics'],'schema_type_validation':False,'complete_statements':False,'accounting_mapping':'Existing explicit selected-fact profile;not derived from presentation ordering','received_at_authority':'Original supplied receipt only;missing stays unknown'}
  if fraction_receipts:result['dts_corroboration']['inline_fraction_declarations']=fraction_receipts
