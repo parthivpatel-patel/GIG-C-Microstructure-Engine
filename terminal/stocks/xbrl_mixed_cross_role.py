@@ -152,23 +152,29 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
  def primary_closure(assignment):
   nonlocal primary_states
   root=assignment['from'];root_role=assignment['role']
-  reached={};edges={};incoming={};pending=deque([(root,root_role)])
+  reached={};edges={};incoming={};predecessors={};states=set()
+  pending=deque([(root,root_role)])
   while pending:
    concept,role=pending.popleft()
-   if concept in reached:
-    if reached[concept]!=role:raise XBRLError('drs_primary_ambiguous_target_roles')
-    continue
-   reached[concept]=role;primary_states+=1
-   if len(reached)>2048 or primary_states>MAX_PRIMARY_STATES:
+   state=(concept,role)
+   if state in states:continue
+   concept_roles=reached.setdefault(concept,set())
+   if concept_roles and not exclude_unusable:raise XBRLError('drs_primary_ambiguous_target_roles')
+   concept_roles.add(role)
+   states.add(state);primary_states+=1
+   if len(states)>2048 or primary_states>MAX_PRIMARY_STATES:
     raise XBRLError('drs_mixed_cross_total_primary_state_budget')
    outgoing=by.get((role,'domain-member',concept),[])
-   edges[concept]=set()
+   edges.setdefault(concept,set())
    for relation in outgoing:
     if relation.get('usable')is False:raise XBRLError('drs_unusable_primary_inheritance_unsupported')
-    child=relation['to']
+    child=relation['to'];child_state=(child,next_role(relation))
     edges[concept].add(child)
     incoming.setdefault(child,set()).add(concept)
-    pending.append((child,next_role(relation)))
+    predecessors.setdefault(child_state,set()).add(state)
+    pending.append(child_state)
+  # Preserve the conservative concept-level cycle check. An apparent
+  # return to a primary concept cannot be hidden by a role change.
   degree={concept:len(incoming.get(concept,())) for concept in reached}
   depth={concept:0 for concept in reached}
   queue=deque(concept for concept,count in degree.items()if not count)
@@ -181,7 +187,7 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
     depth[child]=max(depth[child],depth[concept]+1)
     if not degree[child]:queue.append(child)
   if seen!=len(reached):raise XBRLError('drs_mixed_cross_primary_cycle')
-  return reached,incoming
+  return reached,predecessors
 
  closures={}
  if cross_primary:
@@ -195,11 +201,11 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
   found={concept}
   for (source_role,_),(reached,incoming) in closures.items():
    if source_role!=role or concept not in reached:continue
-   visited=set();pending=deque([concept])
+   visited=set();pending=deque((concept,target_role) for target_role in reached[concept])
    while pending:
     current=pending.popleft()
     if current in visited:continue
-    visited.add(current);found.add(current);primary_states+=1
+    visited.add(current);found.add(current[0]);primary_states+=1
     if primary_states>MAX_PRIMARY_STATES:raise XBRLError('drs_mixed_cross_total_primary_state_budget')
     pending.extend(incoming.get(current,()))
   ancestor_cache[key]=found
