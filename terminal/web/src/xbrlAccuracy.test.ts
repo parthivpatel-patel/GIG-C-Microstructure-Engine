@@ -24,3 +24,23 @@ test('conservative calculation labels cannot contradict their interval relations
 test('API profile mismatch rejects explicitly rather than silently downgrading',async()=>{await assert.rejects(verifyStatementProfile(sourceStatement(),'AAPL','0000320193','accuracy-extension-v2'),/Requested XBRL profile not returned/);await assert.rejects(verifyStatementProfile(fixture(),'AAPL','0000320193','legacy-v1'),/Requested XBRL profile not returned/);});
 test('overlapping duplicate accuracy remains a conflict without a chosen value',()=>{const p=fixture(),r=p.statement_view.periods[0].rows[0],other='b'.repeat(64);r.status='CONFLICT';r.value=null;r.unit=null;r.accuracy=null;r.facts.push({...r.facts[0],source_fact_id:other,value:'1001',lexical_value:'1001'});r.numeric_facts.push({...r.numeric_facts[0],source_fact_id:other,value:'1001'});r.duplicate_diagnostic={profile:'DUPLICATE_ACCURACY_DIAGNOSTICS_V1',status:'OVERLAPPING_ACCURACY_AMBIGUOUS',source_fact_ids:[h,other],numeric_values_equal:false,intersection_interval:{lower:{numerator:'2001',denominator:'2'},upper:{numerator:'2001',denominator:'2'},lower_closed:true,upper_closed:true},facts:[{source_fact_id:h,reported_value:'1000',interval:bounds()},{source_fact_id:other,reported_value:'1001',interval:{lower:{numerator:'2001',denominator:'2'},upper:{numerator:'2003',denominator:'2'},lower_closed:true,upper_closed:true}}],selection_policy:'Diagnostics only,no source selected'};assert.equal(validateAccuracyXbrl(p,'AAPL','0000320193').statement_view.periods[0].rows[0].value,null);r.value='1000';assert.throws(()=>validateAccuracyXbrl(p,'AAPL','0000320193'));});
 test('source-ingestion observation is bounded,matched and cannot leak raw errors',()=>{const p=fixture();p.source_ingestion={schema:'gig.sec.filing_ingestion.status.v1',state:'ACCEPTED',issuer_cik:'0000320193',enabled:false,live_stream_connected:false,retained_filings:1,source_records:5,last_error:null,http_status:200,metrics:{attempts:'5',received_bytes:'1234',cache_hits:'0',committed_filings:'1',failed_transactions:'0'},counter_scope:'Process counters,not source-loss or live freshness evidence',collection_sha256:h,installed_collection_matches:true};assert.equal(validateAccuracyXbrl(p,'AAPL','0000320193').source_ingestion?.state,'ACCEPTED');p.source_ingestion.last_error='raw sensitive response: contact';assert.throws(()=>validateAccuracyXbrl(p,'AAPL','0000320193'));p.source_ingestion.last_error=null;p.source_ingestion.collection_sha256='b'.repeat(64);assert.throws(()=>validateAccuracyXbrl(p,'AAPL','0000320193'));});
+
+test('effective-domain proof preserves bounded role counts and never promotes values', () => {
+ const company = fixture();
+ const statement = company.statement_view;
+ company.dimensional_admission = {
+  profile: 'ORIGINAL_DTS_EFFECTIVE_DOMAIN_EXCLUSIONS_V23',
+  accession: statement.source_filing!.accession,
+  selected_instance_sha256: statement.selected_instance_sha256!,
+  dts_sha256: h,
+  proof_sha256: h,
+  admitted_fact_count: 1,
+  valid_role_assignments: 1,
+  complete_drs_validation: false,
+  dimensional_values_promoted: false,
+ };
+ const admitted = validateAccuracyXbrl(company, 'AAPL', '0000320193');
+ assert.equal(admitted.dimensional_admission?.profile, company.dimensional_admission.profile);
+ company.dimensional_admission.valid_role_assignments = 0;
+ assert.throws(() => validateAccuracyXbrl(company, 'AAPL', '0000320193'));
+});
