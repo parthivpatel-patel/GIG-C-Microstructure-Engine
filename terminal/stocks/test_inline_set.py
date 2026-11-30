@@ -167,6 +167,24 @@ class InlineSet(unittest.TestCase):
   self.assertTrue(missing['nil']);self.assertIsNone(missing['exact_value'])
   self.assertEqual(present['exact_value'],{'numerator':'1','denominator':'2'})
 
+ def test_nested_fractions_use_exact_descendant_values_with_same_unit(self):
+  open_fraction='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD"'
+  nested=open_fraction+' id="inner"><ix:numerator scale="-3">7</ix:numerator><ix:denominator>3</ix:denominator></ix:fraction>'
+  raw=html(open_fraction+' id="outer"><span>'+nested+'</span></ix:fraction>',resources=True)
+  parsed=parse([doc('nested.xhtml',raw)]);outer,inner=parsed['unsupported_nodes']
+  self.assertEqual([r['source']['id']for r in (outer,inner)],['outer','inner'])
+  self.assertEqual(outer['exact_value'],{'numerator':'7','denominator':'3000'})
+  self.assertEqual(outer['exact_value'],inner['exact_value'])
+  self.assertEqual(outer['components'],inner['components'])
+  self.assertNotEqual(outer['source_fact_id'],inner['source_fact_id'])
+  for marker,replacement,diagnostic in (
+   (b'id="inner"',b'id="inner" xsi:nil="true"','nested_fraction_nil'),
+   (b'unitRef="USD" id="inner"',b'unitRef="other" id="inner"','nested_fraction_unit'),
+   (b'</span></ix:fraction>',b'</span><ix:denominator>8</ix:denominator></ix:fraction>','fraction_component'),
+  ):
+   with self.subTest(diagnostic=diagnostic),self.assertRaisesRegex(XBRLError,diagnostic):
+    parse([doc('invalid.xhtml',raw.replace(marker,replacement))])
+
  def test_shared_and_target_specific_footnotes_follow_fact_targets(self):
   facts=numeric('17',attrs=' id="main"')+numeric('29',attrs=' id="supplement" target="Supplement"')
   notes=('<ix:footnote id="shared" xml:lang="en" continuedAt="end">Shared </ix:footnote>'

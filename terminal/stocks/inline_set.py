@@ -367,7 +367,8 @@ def _fraction_fact(node,location,locations,transformation_profile):
  while pending:
   child=pending.pop()
   if child.name not in FRACTION_COMPONENTS:
-   if not child.name.startswith('{'+HTML+'}')or child.name.split('}',1)[1]not in PASSIVE:
+   if child.name!=FRACTION and (
+       not child.name.startswith('{'+HTML+'}')or child.name.split('}',1)[1]not in PASSIVE):
     raise XBRLError('inline_set_fraction_content')
    pending.extend(reversed(child.children));continue
   part=FRACTION_COMPONENTS[child.name]
@@ -438,9 +439,9 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  for key in ordered:
   root=parse_xml(supplied[key]['raw'])
   if root.name!=tag(HTML,'html'):raise XBRLError('inline_set_xhtml_profile')
-  pending=[(root,False,None,None)];ordinal=0
+  pending=[(root,False,None,None,None)];ordinal=0
   while pending:
-   node,in_value,parent,inherited_language=pending.pop()
+   node,in_value,parent,inherited_language,enclosing_fraction=pending.pop()
    language=node.attrs.get(XML_LANG,inherited_language)
    location={'document_uri':key,'document_sha256':supplied[key]['source']['source_sha256'],'node_ordinal':ordinal,'id':node.attrs.get('id')};ordinal+=1;nodes.append((node,location))
    locations[id(node)]=location
@@ -459,8 +460,17 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
        kind not in('references','nonFraction','nonNumeric','fraction')or not NCNAME.fullmatch(target)):
     raise XBRLError('inline_set_target_attribute')
    value=kind in('nonFraction','nonNumeric','continuation','footnote','fraction')
-   if value and in_value and not (kind=='nonFraction'and parent==NONFRACTION):raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
-   if kind in('numerator','denominator') and not in_value:raise XBRLError('inline_set_fraction_component_location')
+   if value and in_value and not (kind=='nonFraction'and parent==NONFRACTION or
+                                  kind=='fraction'and enclosing_fraction is not None):
+    raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
+   if kind=='fraction':
+    if enclosing_fraction is not None:
+     if node.attrs.get(tag(I,'nil'))in('true','1'):raise XBRLError('inline_set_nested_fraction_nil')
+     if node.attrs.get('unitRef')!=enclosing_fraction.attrs.get('unitRef'):
+      raise XBRLError('inline_set_nested_fraction_unit')
+    enclosing_fraction=node
+   if kind in('numerator','denominator') and enclosing_fraction is None:
+    raise XBRLError('inline_set_fraction_component_location')
    if kind=='exclude'and not in_value:raise XBRLError('inline_set_exclude_without_value')
    if kind=='resources':
     if target_name is not None and parent!=tag(IX,'header'):raise XBRLError('inline_set_target_resource_location')
@@ -501,7 +511,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
     target_facts.add(target)
-   pending.extend((child,in_value or value,node.name,language)for child in reversed(node.children))
+   pending.extend((child,in_value or value,node.name,language,enclosing_fraction)for child in reversed(node.children))
  if target_name is not None:
   if target_name not in target_facts:raise XBRLError('inline_set_selected_target_missing')
   if not target_facts.issubset(targets):raise XBRLError('inline_set_target_references_required')
