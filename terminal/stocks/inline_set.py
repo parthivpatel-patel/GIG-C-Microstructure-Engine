@@ -1,4 +1,4 @@
-"""Explicit bounded default-target inline-XBRL1.1 document sets.
+"""Explicit bounded target projections of Inline XBRL 1.1 document sets.
 
 Preserves ordered text,original document identities and continuation lineage.
 Only documented numeric and scalar transformation subsets are admitted. This is not
@@ -230,7 +230,7 @@ def _nested_numeric_values(fact_nodes,transformation_profile):
   members.update((index,child_index))
  for index in sorted(members,reverse=True):
   node=fact_nodes[index][0];attrs=node.attrs
-  if (set(attrs)-{'name','contextRef','unitRef','decimals','precision','format','scale','sign','id',tag(I,'nil')} or
+  if (set(attrs)-{'name','contextRef','unitRef','decimals','precision','format','scale','sign','id','target',tag(I,'nil')} or
       attrs.get(tag(I,'nil'),'false') not in ('false','0') or
       ('decimals' in attrs)==('precision' in attrs)):
    raise XBRLError('inline_set_nested_numeric_attributes')
@@ -246,7 +246,9 @@ def _nested_numeric_values(fact_nodes,transformation_profile):
    child_index=indices.get(id(node.children[0]))
    if child_index not in values:raise XBRLError('inline_set_nested_numeric_content')
    text,child_properties=values[child_index]
-   if properties!=child_properties:raise XBRLError('inline_set_nested_numeric_property_mismatch')
+   if (properties!=child_properties or
+       attrs.get('target','')!=node.children[0].attrs.get('target','')):
+    raise XBRLError('inline_set_nested_numeric_property_mismatch')
   else:
    text=node.text()
    if not text or fmt is None and not re.fullmatch(r'\+?[0-9]+(?:\.[0-9]+)?',text.strip(' \t\r\n')):
@@ -341,7 +343,28 @@ def _footnote_relationships(footnotes,relationships,facts):
  return {**core,'sha256':digest(core)}
 
 
-def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None):
+def _target_reference_blocks(blocks):
+ # Inline XBRL 1.1 §12.1.2. Namespace and root ID constraints are per target.
+ namespaces={};root_id=None;default_namespaces=set()
+ for block,parent in blocks:
+  if (parent!=tag(IX,'header') or not block.children or block.text().strip() or
+      set(block.attrs)-{'id','target'} or 'id'in block.attrs and
+      (root_id is not None or not NCNAME.fullmatch(block.attrs['id']))):
+   raise XBRLError('inline_set_target_reference_contract')
+  root_id=block.attrs.get('id',root_id)
+  default_namespaces.add(dict(block.ns).get(None)or None)
+  for prefix,namespace in block.ns:
+   if prefix in namespaces and namespaces[prefix]!=namespace:raise XBRLError('inline_set_reference_namespace_conflict')
+   namespaces[prefix]=namespace
+ if len(default_namespaces)>1:raise XBRLError('inline_set_reference_namespace_conflict')
+ return root_id
+
+
+def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None):
+ # None retains the legacy default-only profile. An explicit empty string selects
+ # the default target of a multi-target set, while an NCName selects a named target.
+ if target_name is not None and (type(target_name)is not str or target_name and not NCNAME.fullmatch(target_name)):
+  raise XBRLError('inline_set_target_name')
  if transformation_profile is not None and transformation_profile not in TRANSFORMATION_PROFILES:raise XBRLError('inline_set_transformation_profile_unsupported')
  if type(documents)is not list or not 1<=len(documents)<=MAX_DOCUMENTS:raise XBRLError('inline_set_document_budget')
  supplied={};total=0
@@ -358,7 +381,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  def identity(s):return(s['issuer_cik'],s['accession'],s['form'],s['filed'],None if s['accepted_at']is None else sec.acceptance_ns(s['accepted_at']),s['amends_accession'],s['origin'])
  first=sources[0]['source']
  if any(identity(row['source'])!=identity(first)for row in sources):raise XBRLError('inline_set_filing_scope')
- set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={};footnote_nodes=[];relationship_nodes=[]
+ set_sha=digest(sources);nodes=[];ids={};continuations={};fact_nodes=[];resources=[];refs=[];linkbase_refs=[];reference_blocks=[];locations={};footnote_nodes=[];relationship_nodes=[];targets={};target_facts=set();reference_count=linkbase_count=0
  for key in ordered:
   root=parse_xml(supplied[key]['raw'])
   if root.name!=tag(HTML,'html'):raise XBRLError('inline_set_xhtml_profile')
@@ -377,26 +400,37 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     ids[id_]=node
    is_ix=node.name.startswith('{'+IX+'}');kind=node.name.split('}',1)[1]if is_ix else None
    if is_ix and kind not in('header','resources','references','hidden','nonFraction','nonNumeric','continuation','exclude','footnote','relationship'):raise XBRLError('inline_set_feature_unsupported')
-   if is_ix and node.attrs.get('target',''):raise XBRLError('inline_set_named_target_unsupported')
+   target=node.attrs.get('target','')if is_ix else ''
+   if target_name is None and target:raise XBRLError('inline_set_named_target_unsupported')
+   if target_name is not None and is_ix and 'target'in node.attrs and (
+       kind not in('references','nonFraction','nonNumeric')or not NCNAME.fullmatch(target)):
+    raise XBRLError('inline_set_target_attribute')
    value=kind in('nonFraction','nonNumeric','continuation','footnote')
    if value and in_value and not (kind=='nonFraction'and parent==NONFRACTION):raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
    if kind=='exclude'and not in_value:raise XBRLError('inline_set_exclude_without_value')
    if kind=='resources':
+    if target_name is not None and parent!=tag(IX,'header'):raise XBRLError('inline_set_target_resource_location')
     if node.text().strip()or any(n.name not in(tag(X,'context'),tag(X,'unit'),tag(IX,'relationship'))for n in node.children):raise XBRLError('inline_set_resource_profile')
     resources.extend(n for n in node.children if n.name!=tag(IX,'relationship'))
    elif kind=='references':
-    reference_blocks.append((node,parent))
+    if target_name is None:reference_blocks.append((node,parent))
+    else:targets.setdefault(target,[]).append((node,parent))
+    selected=target_name is None or target==target_name
     for n in node.children:
      if n.name==tag(L,'linkbaseRef'):
       ref=linkbase_reference(n)
-      linkbase_refs.append({**ref,'uri':uri(urljoin(key,ref['href'])),'document_uri':key,
-                            'document_sha256':location['document_sha256']})
-      if len(linkbase_refs)>16:raise XBRLError('inline_set_linkbase_reference_budget')
+      resolved=uri(urljoin(key,ref['href']))
+      if selected:linkbase_refs.append({**ref,'uri':resolved,'document_uri':key,
+                                       'document_sha256':location['document_sha256']})
+      linkbase_count+=1
+      if linkbase_count>16:raise XBRLError('inline_set_linkbase_reference_budget')
       continue
      href=n.attrs.get(tag(XL,'href'))
      if n.name!=tag(L,'schemaRef')or n.attrs.get(tag(XL,'type'))!='simple'or type(href)is not str:raise XBRLError('inline_set_reference_profile')
-     target=uri(urljoin(key,href));refs.append({'uri':target,'document_uri':key,'document_sha256':location['document_sha256']})
-     if len(refs)>32:raise XBRLError('inline_set_schema_reference_budget')
+     resolved=uri(urljoin(key,href))
+     if selected:refs.append({'uri':resolved,'document_uri':key,'document_sha256':location['document_sha256']})
+     reference_count+=1
+     if reference_count>32:raise XBRLError('inline_set_schema_reference_budget')
    elif node.name==tag(L,'linkbaseRef') and parent!=tag(IX,'references'):
     raise XBRLError('inline_set_linkbase_reference_location')
    elif kind=='footnote':
@@ -412,8 +446,16 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    elif kind in('nonFraction','nonNumeric'):
     if len(fact_nodes)>=MAX_FACTS:raise XBRLError('inline_set_fact_budget')
     fact_nodes.append((node,location,kind))
+    target_facts.add(target)
    pending.extend((child,in_value or value,node.name,language)for child in reversed(node.children))
- if linkbase_refs:
+ if target_name is not None:
+  if target_name not in target_facts:raise XBRLError('inline_set_selected_target_missing')
+  if target_facts!=targets.keys():raise XBRLError('inline_set_target_references_required')
+  if len(targets)>8:raise XBRLError('inline_set_target_budget')
+  if len(targets)>1 and (footnote_nodes or relationship_nodes):
+   raise XBRLError('inline_set_multi_target_relationships_unsupported')
+  target_root_ids={name:_target_reference_blocks(blocks)for name,blocks in targets.items()}
+ elif linkbase_refs:
   namespaces={};has_root_id=False
   for block,parent in reference_blocks:
    if (parent!=tag(IX,'header') or not block.children or block.text().strip() or
@@ -425,7 +467,13 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     namespaces[prefix]=namespace
  if not resources or not fact_nodes:raise XBRLError('inline_set_resources_and_facts_required')
  nested_values,nested_edges=_nested_numeric_values(fact_nodes,transformation_profile)
+ if target_name is not None and nested_edges:
+  indexes={index:selected for selected,index in enumerate(
+   i for i,(node,_,_) in enumerate(fact_nodes)if node.attrs.get('target','')==target_name)}
+  nested_edges=[{'parent':indexes[edge['parent']],'child':indexes[edge['child']]}
+                for edge in nested_edges if edge['parent'] in indexes]
  virtual=Node(tag(X,'xbrl'),{},());virtual.children.extend(resources);traces=[];used=set();trace_bytes=0
+ resource_ids={id(resource)for resource in resources}if target_name is not None else None
  for index,(node,location,kind) in enumerate(fact_nodes):
   nonnumeric=kind=='nonNumeric';nil=node.attrs.get(tag(I,'nil'),'false')
   if any(k in node.attrs for k in('tupleRef','tupleID','order'))or node.attrs.get('escape','false')not in('false','0'):raise XBRLError('inline_set_fact_feature_unsupported')
@@ -445,6 +493,13 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    value=_nonnumeric(text,format_name,transformation_profile)
   else:value=_numeric(text,format_name,scale,sign,transformation_profile)
   attrs={k:v for k,v in node.attrs.items()if k in('contextRef','unitRef','decimals','precision','id',tag(I,'nil'))}
+  if target_name is not None:
+   for attr,resource_name in (('contextRef',tag(X,'context')),('unitRef',tag(X,'unit'))):
+    if attr=='unitRef'and attr not in attrs:continue
+    resource=ids.get(attrs.get(attr))
+    if resource is None or resource.name!=resource_name or id(resource)not in resource_ids:
+     raise XBRLError('inline_set_target_resource_reference')
+   if node.attrs.get('target','')!=target_name:continue
   virtual.children.append(Node(name,attrs,node.ns,parts=[value],length=len(value)))
   trace={'kind':kind,'expanded_concept':name,'segments':segments,'extracted_text':text,'transformed_lexical':value,'format':format_name,'scale':scale if not nonnumeric else None,'sign':sign}
   trace_bytes+=len(canonical(trace))
@@ -468,13 +523,21 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
  source=copy.deepcopy(first);source.update(source_sha256=set_sha,source_url=None,received_at=None,permission_reference_sha256=None,source_hash_kind='DERIVED_DOCUMENT_SET_MANIFEST_V1')
  result=_interpret_instance(virtual,source,concepts);result.pop('canonical_sha256');result['schema']='gig.sec.xbrl.inline_set.v1';mapping={}
  for fact,trace in zip(result['facts'],traces):
-  old=fact.pop('source_fact_id');fact['inline_source_segments']=trace['segments'];fact['source_fact_id']=digest({'document_set_sha256':set_sha,'fact':fact});mapping[old]=fact['source_fact_id']
+  old=fact.pop('source_fact_id');fact['inline_source_segments']=trace['segments']
+  identity={'document_set_sha256':set_sha,'fact':fact}
+  if target_name is not None:identity['target_name']=target_name
+  fact['source_fact_id']=digest(identity);mapping[old]=fact['source_fact_id']
  for conflict in result['conflicts']:conflict['source_fact_ids']=[mapping[v]for v in conflict['source_fact_ids']]
  result['document_set']={'schema':'gig.sec.xbrl.document_set.v1','sha256':set_sha,'documents':sources,'resource_sources':[{'kind':r.name,**locations[id(r)]}for r in resources],'schema_references':refs,'profile':'DEFAULT_TARGET_IX11_SET_V1','facts':traces,'receipt_authority':'Original per-document receipts retained;aggregate receipt unknown','limitations':['Narrow2015numeric transforms only','No named targets,tuples,escaped HTML,nested facts or full DTS/schema validation','No inferred source coverage or complete financial statements']}
  if nested_edges:
   result['document_set']['numeric_nesting']={'schema':NUMERIC_NESTING_SCHEMA,'edges':nested_edges}
   result['document_set']['limitations'][1]='Only direct nonFraction nesting;no named targets,tuples,escaped HTML or full DTS/schema validation'
   validate_numeric_nesting(result['document_set'],result['facts'])
+ if target_name is not None:
+  ds=result['document_set'];ds['profile']='EXPLICIT_TARGET_IX11_SET_V1'
+  ds['target']={'name':target_name,'root_id':target_root_ids[target_name],
+                'references':[locations[id(block)]for block,_ in targets[target_name]]}
+  ds['limitations'][1]='Explicit target projection only;no tuples,escaped HTML or full DTS/schema validation'
  if linkbase_refs:result['document_set']['linkbase_references']=linkbase_refs
  if footnotes or relationship_nodes:
   result['document_set']['footnotes']=_footnote_relationships(footnotes,relationship_nodes,result['facts'])

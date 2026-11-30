@@ -58,6 +58,58 @@ class InlineSet(unittest.TestCase):
  def test_nested_facts_active_markup_named_targets_and_escape_are_explicitly_unsupported(self):
   for fact in(numeric('<ix:nonFraction name="g:Revenues" contextRef="D" unitRef="USD">1</ix:nonFraction>'),numeric('<script>1</script>'),numeric('1',attrs=' target="other"'),'<ix:nonNumeric name="g:AuthoredText" contextRef="D" escape="true"><b>text</b></ix:nonNumeric>'):
    with self.assertRaises(XBRLError):parse([doc('a.xhtml',html(fact,resources=True))])
+ def test_explicit_targets_keep_facts_references_and_dts_authority_separate(self):
+  from .xbrl_binding import bind_declarations
+  from .xbrl_calculation_report import _source_fact
+  from .xbrl_dts import discover_inline_set
+  from .xbrl_dts_source_audit import audit_inline_dts_sources
+  facts=numeric('17')+numeric('29',attrs=' target="Supplement"')
+  raw=html(facts,resources=True).replace(b'</ix:references>',
+   b'</ix:references><ix:references target="Supplement" id="supplement"><l:schemaRef xl:type="simple" xl:href="supplement.xsd"/></ix:references>')
+  docs=[doc('mixed.xhtml',raw)]
+  with self.assertRaisesRegex(XBRLError,'named_target_unsupported'):parse(docs)
+  concepts=selected_concepts(NS)
+  default=parse_document_set(docs,concepts,target_name='')
+  supplement=parse_document_set(docs,concepts,target_name='Supplement')
+  self.assertEqual([fact['value']for fact in default['facts']],['17'])
+  self.assertEqual([fact['value']for fact in supplement['facts']],['29'])
+  self.assertFalse(default['conflicts'] or supplement['conflicts'])
+  self.assertEqual(default['source'],supplement['source'])
+  self.assertNotEqual(default['facts'][0]['source_fact_id'],supplement['facts'][0]['source_fact_id'])
+  _source_fact(supplement,supplement['facts'][0])
+  target=supplement['document_set']['target']
+  self.assertEqual((target['name'],target['root_id']),('Supplement','supplement'))
+  self.assertEqual(target['references'][0]['document_sha256'],docs[0]['manifest']['source_sha256'])
+  self.assertEqual([r['uri']for r in default['document_set']['schema_references']],[BASE+'authored.xsd'])
+  self.assertEqual([r['uri']for r in supplement['document_set']['schema_references']],[BASE+'supplement.xsd'])
+  entry=batch(docs);entry['taxonomy_documents'][0]['uri']=BASE+'supplement.xsd'
+  graph=discover_inline_set(supplement,entry['taxonomy_documents'])
+  self.assertEqual(graph['inline_target'],target)
+  with self.assertRaisesRegex(XBRLError,'inline_target_scope'):bind_declarations(default,graph)
+  receipt=audit_inline_dts_sources(supplement,graph,docs,entry['taxonomy_documents'],
+   concepts=concepts,target_name='Supplement')
+  self.assertEqual(receipt['inline_target'],target)
+  with self.assertRaises(XBRLError):
+   audit_inline_dts_sources(supplement,graph,docs,entry['taxonomy_documents'],concepts=concepts,target_name='')
+  collection=FilingCollection('0000320193')
+  collection.ingest_inline_set_batch([entry],target_name='Supplement')
+  self.assertEqual(collection.at_acceptance_time('2024-02-02T00:00:00Z')['history']['revenue'][0]['value'],'29')
+
+ def test_explicit_targets_fail_closed_on_missing_and_malformed_authority(self):
+  raw=html(numeric('1',attrs=' target="Other"'),resources=True).replace(
+   b'<ix:references>',b'<ix:references target="Other">')
+  for altered,target,diagnostic in (
+   (raw,'Missing','selected_target_missing'),
+   (raw,'x:Other','target_name'),
+   (raw.replace(b'target="Other"',b'target=""'),'Other','target_attribute'),
+   (raw.replace(b'<ix:references target="Other">',b'<ix:references>'),'Other','target_references_required'),
+   (raw.replace(b'contextRef="D"',b'contextRef="missing"'),'Other','target_resource_reference'),
+   (raw.replace(b'<ix:resources>',b'<ix:resources target="Other">'),'Other','target_attribute'),
+   (raw.replace(b'</ix:references>',b'</ix:references><ix:references target="Other"/>'),'Other','target_reference_contract'),
+  ):
+   with self.subTest(diagnostic=diagnostic),self.assertRaisesRegex(XBRLError,diagnostic):
+    parse_document_set([doc('a.xhtml',altered)],selected_concepts(NS),target_name=target)
+
  def test_nil_and_fact_kind_conflicts_never_become_zero_or_numeric_facts(self):
   p=parse([doc('a.xhtml',html(numeric('',format='',attrs=' xsi:nil="true"'),resources=True))]);self.assertTrue(p['facts'][0]['nil']);self.assertFalse(selected_financials(p)['history']['revenue'])
   for fact in('<ix:nonNumeric name="g:Revenues" contextRef="D">100</ix:nonNumeric>',numeric().replace(' unitRef="USD"','')):

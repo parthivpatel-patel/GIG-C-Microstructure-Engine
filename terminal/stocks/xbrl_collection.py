@@ -58,7 +58,7 @@ class FilingCollection:
     bound=dimensions(bound,graph,profile=dimensional_profile,**kwargs)
    values.append(bound)
   return self._commit_parsed(values)
- def ingest_inline_set_batch(self,entries,*,numeric_profile=None,dimensional_profile=None,embedded_profile=None,transformation_profile=None,namespace_locations=None):
+ def ingest_inline_set_batch(self,entries,*,numeric_profile=None,dimensional_profile=None,embedded_profile=None,transformation_profile=None,namespace_locations=None,target_name=None):
   from .inline_set import parse_document_set,TRANSFORMATION_PROFILES
   if transformation_profile not in (None,*TRANSFORMATION_PROFILES):raise XBRLError('inline_set_transformation_profile_unsupported')
   from .xbrl_dts import discover_inline_set
@@ -80,7 +80,7 @@ class FilingCollection:
   if total>MAX_BATCH_BYTES:raise XBRLError('xbrl_batch_byte_budget')
   values=[]
   for entry in entries:
-   parsed=parse_document_set(entry['documents'],entry['concepts'],allow_observed=self.allow_observed,transformation_profile=transformation_profile)
+   parsed=parse_document_set(entry['documents'],entry['concepts'],allow_observed=self.allow_observed,transformation_profile=transformation_profile,target_name=target_name)
    if entry['taxonomy_documents']is not None:
     references=[doc['manifest']['permission_reference']for doc in sorted(entry['documents'],key=lambda d:d['uri'])]
     graph=discover_inline_set(parsed,entry['taxonomy_documents'],allow_observed=self.allow_observed,permission_references=references,embedded_profile=embedded_profile,namespace_locations=namespace_locations);parsed=bind_declarations(parsed,graph)

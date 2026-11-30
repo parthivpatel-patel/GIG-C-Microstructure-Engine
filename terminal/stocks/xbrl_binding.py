@@ -13,6 +13,8 @@ def bind_declarations(parsed,dts):
  is_set=parsed['schema']=='gig.sec.xbrl.inline_set.v1'
  if is_set:
   if dts['schema']!='gig.sec.xbrl.dts_set.v1'or parsed['document_set']['sha256']!=dts['document_set_sha256']:raise XBRLError('dts_binding_source_scope')
+  if parsed['document_set'].get('target')!=dts.get('inline_target'):
+   raise XBRLError('dts_binding_inline_target_scope')
   if 'linkbase_references' in parsed['document_set'] or 'inline_linkbase_references' in dts:
    from .xbrl_dts import inline_linkbase_references
    if inline_linkbase_references(parsed['document_set'])!=dts.get('inline_linkbase_references'):

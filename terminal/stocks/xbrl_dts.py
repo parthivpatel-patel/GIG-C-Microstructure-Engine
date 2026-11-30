@@ -361,4 +361,6 @@ def discover_inline_set(parsed,documents,*,allow_observed=False,permission_refer
  roots=[uri(r['uri'])for r in source_set['schema_references']]
  if not 1<=len(roots)<=32:raise XBRLError('dts_schema_reference_required')
  supplied=_supplied_documents(documents)
- return _discover_roots(roots,supplied,{'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]},embedded_profile=embedded_profile,namespace_locations=namespace_locations,inline_references=inline_linkbase_references(source_set))
+ metadata={'schema':'gig.sec.xbrl.dts_set.v1','origin':origin,'document_set_sha256':source_set['sha256'],'original_inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256']}for s in sources],'permission_reference_sha256s':[s['source']['permission_reference_sha256']for s in sources]}
+ if 'target'in source_set:metadata['inline_target']=source_set['target']
+ return _discover_roots(roots,supplied,metadata,embedded_profile=embedded_profile,namespace_locations=namespace_locations,inline_references=inline_linkbase_references(source_set))

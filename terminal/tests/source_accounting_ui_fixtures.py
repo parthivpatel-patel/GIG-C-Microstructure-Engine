@@ -35,8 +35,19 @@ def fixtures():
  accounting.append(['partial',company_source_accounting(w,'AAPL',LATE,i,partial)])
  accounting.append(['no_collection',company_source_accounting(StockWorkspace(environment={}),'AAPL',LATE,{}, {})])
  inline=[]
- for name,profile,observed,intent in [('legacy',None,False,True),('transformed',TRANSFORMATION_PROFILE,False,True),('short_year',SHORT_YEAR_TRANSFORMATION_PROFILE,False,True),('without_acquisition',None,False,False),('permission_receipts',None,True,True)]:
+ for name,profile,observed,intent in [('legacy',None,False,True),('named_target',None,False,True),('transformed',TRANSFORMATION_PROFILE,False,True),('short_year',SHORT_YEAR_TRANSFORMATION_PROFILE,False,True),('without_acquisition',None,False,False),('permission_receipts',None,True,True)]:
   p,g,docs,tax,concepts,manifest=inputs(profile=profile,observed=observed)
+  target_name=None
+  if name=='named_target':
+   from hashlib import sha256
+   import re
+   target_name='Disclosures'
+   for doc in docs:
+    updated=re.sub(br'(<ix:(?:references|nonFraction|nonNumeric))(?=[ >])',
+                   br'\g<1> target="Disclosures"',doc['raw'])
+    doc['raw']=updated;doc['manifest']['source_sha256']=sha256(updated).hexdigest()
+    member=next(row for row in manifest['documents'] if doc['uri'].endswith('/'+row['name']))
+    member['sha256']=doc['manifest']['source_sha256']
   if name=='short_year':
    from hashlib import sha256
    fact=(''.join('<ix:nonNumeric name="g:'+name+'" contextRef="D" xmlns:modern="'+MODERN_REGISTRIES[1]+
@@ -47,9 +58,10 @@ def fixtures():
    original_sha=sha256(docs[0]['raw']).hexdigest()
    docs[0]['manifest']['source_sha256']=manifest['documents'][0]['sha256']=original_sha
   c=FilingCollection('0000320193',origin='OBSERVED_OFFICIAL_RESPONSE'if observed else'HISTORICAL_SYNTHETIC',allow_observed=observed)
-  c.ingest_inline_set_batch([{'documents':docs,'concepts':concepts,'taxonomy_documents':tax}],transformation_profile=profile)
+  c.ingest_inline_set_batch([{'documents':docs,'concepts':concepts,'taxonomy_documents':tax}],transformation_profile=profile,target_name=target_name)
   w=StockWorkspace(environment={});w.admit_xbrl_collection('AAPL',c)
   originals={p['source']['accession']:{'documents':docs,'concepts':concepts,'taxonomy_documents':tax,'transformation_profile':profile,'embedded_profile':None,'acquisition_manifest':manifest if intent else None,'expected_acquisition_manifest_sha256':digest(manifest)if intent else None}}
+  if target_name is not None: next(iter(originals.values()))['target_name']=target_name
   inline.append([name,company_inline_audit(w,'AAPL',LATE,originals)])
   if name=='legacy':inline.append(['missing_originals',company_inline_audit(w,'AAPL',LATE,{})])
  inline.append(['no_collection',company_inline_audit(StockWorkspace(environment={}),'AAPL',LATE,{})])

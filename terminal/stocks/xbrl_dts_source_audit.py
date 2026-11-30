@@ -62,7 +62,7 @@ def audit_dts_sources(parsed,dts,instance_raw,documents,*,manifest,concepts,inst
 INLINE_PROFILE='ORIGINAL_INLINE_SET_DTS_SOURCE_AUDIT_V1'
 INLINE_SCHEMA='gig.sec.xbrl.inline_dts_source_audit.v1'
 
-def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,concepts,acquisition_manifest=None,expected_acquisition_manifest_sha256=None,transformation_profile=None,allow_observed=False,embedded_profile=None,namespace_locations=None):
+def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,concepts,acquisition_manifest=None,expected_acquisition_manifest_sha256=None,transformation_profile=None,allow_observed=False,embedded_profile=None,namespace_locations=None,target_name=None):
  """Reconstruct an original inline set/DTS using explicitly supplied originals.
 
  All original processing grants,identities,receipts and parse choices are gated
@@ -108,9 +108,11 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  if parsed.get('schema')!='gig.sec.xbrl.inline_set.v1'or dts.get('schema')!='gig.sec.xbrl.dts_set.v1':raise XBRLError('inline_audit_original_set_artifact_required')
  ds=parsed.get('document_set')
  if type(ds)is not dict or ds.get('schema')!='gig.sec.xbrl.document_set.v1'or canonical(ds.get('documents'))!=canonical(sources)or ds.get('sha256')!=digest(sources):raise XBRLError('inline_audit_original_metadata_scope')
+ if ('target'in ds)!=(target_name is not None)or ('target'in ds and ds['target']['name']!=target_name):
+  raise XBRLError('inline_audit_target_scope')
  if ('transformation_profile'in ds)!=(transformation_profile is not None)or ds.get('transformation_profile')!=transformation_profile:raise XBRLError('inline_audit_transformation_profile_scope')
  if parsed.get('origin')!=first['origin']or parsed.get('source',{}).get('source_sha256')!=ds['sha256']or dts.get('origin')!=first['origin']:raise XBRLError('inline_audit_origin_scope')
- original=parse_document_set(inline_documents,concepts,allow_observed=allow_observed,transformation_profile=transformation_profile)
+ original=parse_document_set(inline_documents,concepts,allow_observed=allow_observed,transformation_profile=transformation_profile,target_name=target_name)
  if canonical(original)!=canonical(parsed):raise XBRLError('inline_audit_original_parsed_mismatch')
  references=[supplied[key]['entry']['manifest']['permission_reference']for key in ordered]
  reconstructed=discover_inline_set(original,taxonomy_documents,allow_observed=allow_observed,permission_references=references,embedded_profile=embedded_profile,namespace_locations=namespace_locations)
@@ -119,6 +121,9 @@ def audit_inline_dts_sources(parsed,dts,inline_documents,taxonomy_documents,*,co
  if set(originals)!=set(taxonomies)or any(originals[u]!=taxonomies[u]['sha256']for u in originals):raise XBRLError('inline_audit_original_document_coverage')
  if canonical(reconstructed)!=canonical(dts):raise XBRLError('inline_audit_reconstructed_graph_mismatch')
  result={'schema':INLINE_SCHEMA,'profile':INLINE_PROFILE,'status':'VERIFIED_ORIGINAL_SOURCE_RECONSTRUCTION','origin':first['origin'],'parsed_sha256':parsed['canonical_sha256'],'dts_sha256':dts['canonical_sha256'],'document_set_sha256':ds['sha256'],'transformation_profile':transformation_profile,'embedded_profile':embedded_profile,'acquisition_manifest_sha256':acquisition_sha,'supplied_document_order':authored,'parsed_document_order':ordered,'inline_documents':[{'uri':s['uri'],'source_sha256':s['source']['source_sha256'],'received_at':s['source']['received_at'],'accepted_at':s['source']['accepted_at'],'permission_reference_sha256':s['source']['permission_reference_sha256']}for s in sources],'source_fact_ids':[f['source_fact_id']for f in original['facts']],'source_context_sha256s':{key:v['semantic_sha256']for key,v in sorted(original['contexts'].items())},'source_unit_sha256s':{key:v['semantic_sha256']for key,v in sorted(original['units'].items())},'taxonomy_documents':[{'uri':u,'sha256':originals[u]}for u in sorted(originals)],'provider_requested':False,'independent_source_authentication':False,'limitations':['Original pre-binding default-target inline-set reconstruction only;explicit concepts/original manifests/profiles required','Supplied order is audit input;accepted acquisition order requires its separately retained expected digest','No source contact/raw text returned;caller-supplied originals do not independently authenticate issuer sources','Supported passive text/continuations/transforms only;not complete inline/schema/DRS/accounting conformance']}
+ if target_name is not None:
+  result['inline_target']=original['document_set']['target']
+  result['limitations'][0]='Original pre-binding explicit target projection;explicit concepts/original manifests/profiles required'
  if 'footnotes' in original['document_set']:
   notes=original['document_set']['footnotes']
   result['footnotes']={'sha256':notes['sha256'],'notes':len(notes['notes']),'relationships':len(notes['relationships'])}
@@ -159,6 +164,8 @@ def _inline_preflight(entry,stored,allow_observed,planned_identity=None,has_plan
  if total+sum(len(d['raw'])for d in taxonomies)>8*1024*1024:raise XBRLError('financial_intelligence_inline_budget')
  ds=stored.get('document_set');sources=[{'uri':key,'source':supplied[key]}for key in sorted(supplied)]
  if type(ds)is not dict or canonical(ds.get('documents'))!=canonical(sources)or ds.get('sha256')!=digest(sources):raise XBRLError('financial_intelligence_inline_source_mismatch')
+ if ('target'in ds)!=('target_name'in entry)or ('target'in ds and ds['target']['name']!=entry['target_name']):
+  raise XBRLError('financial_intelligence_inline_target_scope')
  if ('transformation_profile'in ds)!=(entry['transformation_profile']is not None)or ds.get('transformation_profile')!=entry['transformation_profile']:raise XBRLError('financial_intelligence_inline_profile_scope')
  retained=stored.get('dts_corroboration',{}).get('documents')
  if type(retained)is not list or {d['uri']:d['sha256']for d in retained}!={key:doc['sha256']for key,doc in taxonomy.items()}:raise XBRLError('financial_intelligence_inline_taxonomy_scope')
@@ -176,12 +183,12 @@ def _inline_preflight(entry,stored,allow_observed,planned_identity=None,has_plan
 
 def reconstruct_admitted_inline(e,stored,*,allow_observed=False,planned_identity=None,has_plan=False):
  required={'documents','concepts','taxonomy_documents','transformation_profile','embedded_profile','acquisition_manifest','expected_acquisition_manifest_sha256'}
- if type(e)is not dict or not required<=set(e)<=required|{'namespace_locations'}:raise XBRLError('financial_intelligence_inline_recipe')
+ if type(e)is not dict or not required<=set(e)<=required|{'namespace_locations','target_name'}:raise XBRLError('financial_intelligence_inline_recipe')
  _inline_preflight(e,stored,allow_observed,planned_identity,has_plan)
- parsed=parse_document_set(e['documents'],e['concepts'],allow_observed=allow_observed,transformation_profile=e['transformation_profile'])
+ parsed=parse_document_set(e['documents'],e['concepts'],allow_observed=allow_observed,transformation_profile=e['transformation_profile'],target_name=e.get('target_name'))
  if parsed['concept_profile_sha256']!=stored['concept_profile_sha256']or canonical(parsed['source'])!=canonical(stored['source'])or any(canonical(parsed[k])!=canonical(stored[k])for k in('facts','contexts','units','document_set')):raise XBRLError('financial_intelligence_inline_source_mismatch')
  refs=[d['manifest']['permission_reference']for d in sorted(e['documents'],key=lambda d:d['uri'])]
  graph=discover_inline_set(parsed,e['taxonomy_documents'],allow_observed=allow_observed,permission_references=refs,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'))
  if stored.get('dts_corroboration',{}).get('dts_sha256')!=graph['canonical_sha256']:raise XBRLError('financial_intelligence_inline_dts_mismatch')
- receipt=audit_inline_dts_sources(parsed,graph,e['documents'],e['taxonomy_documents'],concepts=e['concepts'],acquisition_manifest=e['acquisition_manifest'],expected_acquisition_manifest_sha256=e['expected_acquisition_manifest_sha256'],transformation_profile=e['transformation_profile'],allow_observed=allow_observed,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'))
+ receipt=audit_inline_dts_sources(parsed,graph,e['documents'],e['taxonomy_documents'],concepts=e['concepts'],acquisition_manifest=e['acquisition_manifest'],expected_acquisition_manifest_sha256=e['expected_acquisition_manifest_sha256'],transformation_profile=e['transformation_profile'],allow_observed=allow_observed,embedded_profile=e['embedded_profile'],namespace_locations=e.get('namespace_locations'),target_name=e.get('target_name'))
  return parsed,graph,receipt

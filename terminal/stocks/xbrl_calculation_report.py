@@ -34,7 +34,10 @@ def _original_decimal_weight(arc, declarations):
 def _source_fact(parsed,fact):
  core={k:v for k,v in fact.items()if k!='source_fact_id'}
  if parsed['schema']=='gig.sec.xbrl.inline_set.v1':
-  expected=digest({'document_set_sha256':parsed['document_set']['sha256'],'fact':core})
+  document_set=parsed['document_set']
+  identity={'document_set_sha256':document_set['sha256'],'fact':core}
+  if 'target' in document_set:identity['target_name']=document_set['target']['name']
+  expected=digest(identity)
   originals={d['uri']:d['source']['source_sha256']for d in parsed['document_set']['documents']}
   segments=fact.get('inline_source_segments')
   if type(segments)is not list or not 1<=len(segments)<=33 or any(type(s)is not dict or originals.get(s.get('document_uri'))!=s.get('document_sha256')for s in segments):raise XBRLError('calculation_report_inline_lineage')
