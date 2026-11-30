@@ -119,6 +119,70 @@ class LiveRecovery(unittest.IsolatedAsyncioTestCase):
    self.assertEqual([row['generation'] for row in c.history], list(range(generation, generation + 3)))
   finally:
    await c.close()
+ async def test_handover_deadline_interrupts_idle_read_and_is_shared_by_both_acks(self):
+  import msgpack
+  from .test_final import packet
+
+  for acknowledge_first in (False, True):
+   with self.subTest(acknowledge_first=acknowledge_first):
+    worker=client()
+    receive_started, reconnected = asyncio.Event(), asyncio.Event()
+    incoming, outgoing = asyncio.Queue(), asyncio.Queue()
+    sockets=[]
+    clock=[100.]
+    worker.clock=lambda:clock[0]
+
+    class Socket:
+     async def __aenter__(self):
+      sockets.append(self)
+      if len(sockets)>1:reconnected.set()
+      return self
+
+     async def __aexit__(self, *_):
+      pass
+
+     async def recv(self):
+      if worker.phase=='SUBSCRIBED' and worker.pending is None:receive_started.set()
+      return await incoming.get()
+
+     async def send(self, raw):
+      outgoing.put_nowait(msgpack.unpackb(raw))
+
+    async def next_control():
+     return (await asyncio.wait_for(outgoing.get(),1))['action']
+
+    worker.connector=lambda *_args,**_kwargs:Socket()
+    with patch('terminal.stocks.live.SUBSCRIPTION_ACK_SECONDS',.125), \
+         patch('terminal.stocks.retry.retry_delay',return_value=0):
+     await worker.start(['AAPL'])
+     try:
+      incoming.put_nowait(packet({'T':'success','msg':'connected'}))
+      self.assertEqual(await next_control(),'auth')
+      incoming.put_nowait(packet({'T':'success','msg':'authenticated'}))
+      self.assertEqual(await next_control(),'subscribe')
+      incoming.put_nowait(packet({'T':'subscription','quotes':['AAPL'],'trades':['AAPL']}))
+      await asyncio.wait_for(receive_started.wait(),1)
+      generation=worker.generation
+
+      await worker.start(['NVDA'])
+      self.assertEqual(await next_control(),'unsubscribe')
+      if acknowledge_first:
+       # Consume nearly all the shared window before the first ACK. A
+       # receive after the next subscribe has only the remaining 0.001s.
+       clock[0]+=.124
+       incoming.put_nowait(packet({'T':'subscription','quotes':[],'trades':[]}))
+       self.assertEqual(await next_control(),'subscribe')
+       await asyncio.wait_for(reconnected.wait(),.075)
+      else:
+       await asyncio.wait_for(reconnected.wait(),.5)
+      self.assertEqual(len(sockets),2)
+      self.assertEqual(worker.generation,generation+1)
+      self.assertEqual(worker.symbols,('NVDA',))
+      self.assertEqual(worker.failures,1)
+      self.assertEqual(worker.receipts,0)
+     finally:
+      await worker.close()
+
  async def test_finished_worker_with_stale_subscription_can_be_explicitly_restarted(self):
   c=client();ready(c)
   async def done():pass

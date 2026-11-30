@@ -11,6 +11,8 @@ from .trade_tape import ALPACA_CANCEL_PROFILE,AUTHORED_CANCEL_PROFILE,reconcile
 from terminal.providers.kraken import timestamp_ns
 
 ENDPOINT='wss://stream.data.alpaca.markets/v2/iex'
+SUBSCRIPTION_ACK_SECONDS=15
+IDLE_RECEIVE_SECONDS=30
 class ProtocolError(ValueError):
     def __init__(self,code,*,provider_code=None):
         self.provider_code=provider_code
@@ -111,6 +113,7 @@ class LiveIEX:
         self._observation_grant=None
         self._durable_source_scope=None
         self._socket_permission=None
+        self._receive_timeout=None
         if self.store and workspace.environment.get('GIG_ALPACA_RECOVER_CONTROL')=='1':self.restore_control()
     def control(self,*,symbols=None,channels=None,generation=None,receipt=None,phase=None,pending=None):
         pending=self.pending if pending is None else pending
@@ -252,7 +255,8 @@ class LiveIEX:
             if self.connector is None and not self._socket_scope_current(keys):
                 raise ProtocolError('provider_permission_changed')
         admit()
-        async with asyncio.timeout(3):
+        send_timeout=min(3,self._handover_time_left()) if self.pending else 3
+        async with asyncio.timeout(send_timeout):
             await socket.send(msgpack.packb(message))
         admit()
 
@@ -506,6 +510,12 @@ class LiveIEX:
         if self.task and not self.task.done() and self.phase=='SUBSCRIBED' and self.socket:
             if self.pending:raise ValueError('subscription_update_pending')
             self.pending={'symbols':selected,'channels':chosen,'step':'UNSUBSCRIBE_SENT','started':self.clock()};self.state='UPDATING'
+            # The socket worker may already be inside its longer idle read.
+            # Shorten that receive in place so a silent handover cannot inherit
+            # the steady-state deadline or leave a second receive in flight.
+            timeout=self._receive_timeout
+            if timeout is not None and not timeout.expired():
+                timeout.reschedule(asyncio.get_running_loop().time()+SUBSCRIPTION_ACK_SECONDS)
             try:
                 self.persist_control()
                 await self._send_control(self.socket,{'action':'unsubscribe',**{c:list(self.symbols) for c in self.channels}},
@@ -536,6 +546,19 @@ class LiveIEX:
         self.task=None;self.socket=None;self.pending=None;self.phase='DISCONNECTED';self.state='STOPPED';self.reason='owner_stop'
         try:self.persist_control()
         except (ValueError,OSError):self.state='FAILED';self.reason='recovery_checkpoint_rejected';raise ValueError('recovery_checkpoint_rejected') from None
+    def _handover_time_left(self):
+        interval=SUBSCRIPTION_ACK_SECONDS-(self.clock()-self.pending['started'])
+        if interval<=0:raise TimeoutError('subscription_ack_timeout')
+        return interval
+
+    async def _receive(self, ws):
+        interval=IDLE_RECEIVE_SECONDS if self.phase=='SUBSCRIBED' else SUBSCRIPTION_ACK_SECONDS
+        if self.pending:interval=self._handover_time_left()
+        async with asyncio.timeout(interval) as timeout:
+            self._receive_timeout=timeout
+            try:return await ws.recv()
+            finally:self._receive_timeout=None
+
     async def run(self):
         from websockets.asyncio.client import connect
         class FixedEndpoint(connect):
@@ -564,7 +587,7 @@ class LiveIEX:
                         self.socket=ws;self._socket_permission=(reference,dict(keys));self.connection_count+=1
                         subscribed_at=None
                         while not self.stop_event.is_set():
-                            try:raw=await asyncio.wait_for(ws.recv(),15 if self.phase!='SUBSCRIBED' or self.pending else 30)
+                            try:raw=await self._receive(ws)
                             except asyncio.TimeoutError:
                                 self._require_current_transport(keys,reference)
                                 if self.phase=='SUBSCRIBED' and not self.pending:
@@ -575,7 +598,7 @@ class LiveIEX:
                                     continue
                                 raise
                             self._require_current_transport(keys,reference)
-                            if self.pending and self.clock()-self.pending['started']>15:raise TimeoutError('subscription_ack_timeout')
+                            if self.pending and self.clock()-self.pending['started']>=SUBSCRIPTION_ACK_SECONDS:raise TimeoutError('subscription_ack_timeout')
                             accepted=self.process(raw,socket_owner=ws)
                             # A successful in-place handover advances the subscription
                             # generation while the authenticated socket remains open.
