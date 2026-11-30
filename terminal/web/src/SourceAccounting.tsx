@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {requestV2} from './api';
 import {StatementComparison,StatementComparisonView} from './StatementComparison';
 import {readOfflineJson,readBoundedOfflineJson,MAX_OFFLINE_BYTES} from './offlineJson';
-import {verifySourceAccounting,verifyInlineAudit,MAX_SOURCE_ACCOUNTING_BYTES,MAX_SOURCE_ACCOUNTING_NODES} from './financialSourceContract';
+import {verifySourceAccounting,verifyInlineAudit,MAX_SOURCE_ACCOUNTING_BYTES,MAX_SOURCE_ACCOUNTING_NODES,ORIGINAL_CALCULATION_FACTS} from './financialSourceContract';
 import type {SourceAccountingPacket,InlineAuditPacket,StatementLabel} from './financialSourceContract';
 import {createSourceImportGuard} from './sourceImportGuard';
 
@@ -61,7 +61,7 @@ export function SourceAccounting({symbol,cik}:{symbol:string;cik:string|null}){
 }
 
 const statementKinds=[['balance_sheet','Balance sheet'],['income_statement','Income statement'],['cash_flow_statement','Cash flow statement']] as const;
-type RoleBinding={presentation_role:string;accounting_role:string;calculation_role?:string;period_start?:string;period_end?:string};
+type RoleBinding={presentation_role:string;accounting_role:string;calculation_role?:string;calculation_fact_scope?:string;period_start?:string;period_end?:string};
 type KindKey=typeof statementKinds[number][0];
 type RetainedKind=Kind|'comparison'|'calculation';
 
@@ -99,6 +99,8 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
     ...(undimensioned?{context_scope:'UNDIMENSIONED_REPORT_ENTITY'}:{}),
     ...(labelLanguage?{label_language:labelLanguage}:{}),
     ...(roles[kind]?.calculation_role?{calculation_role:roles[kind]?.calculation_role}:{}),
+    ...(roles[kind]?.calculation_role&&roles[kind]?.calculation_fact_scope
+      ?{calculation_fact_scope:ORIGINAL_CALCULATION_FACTS}:{}),
     ...(roles[kind]?.period_end?{period_selection:{start:roles[kind]?.period_start||null,end:roles[kind]?.period_end}}:{}),
    }]));
    if(action==='comparison'&&acceptanceNanoseconds(previous)>=acceptanceNanoseconds(asOf)){
@@ -120,7 +122,8 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
      for(const [kind,section] of Object.entries(entry.accounting.statements)){
       const binding=bindings[kind],period=binding?.period_selection;
       if(!binding||section.presentation_role!==binding.presentation_role||section.accounting_role!==binding.accounting_role||
-         section.calculation_role!==binding.calculation_role||section.context_scope!==binding.context_scope||
+         section.calculation_role!==binding.calculation_role||section.calculation_fact_scope!==binding.calculation_fact_scope||
+         section.context_scope!==binding.context_scope||
          section.label_language!==binding.label_language||section.period_selection?.start!==period?.start||
          section.period_selection?.end!==period?.end)throw Error('Filing role or period selection changed');
      }
@@ -152,6 +155,10 @@ export function RetainedSourceAnalysis({symbol,cik,asOf,form,collection,presenta
      onChange={e=>update(key,'accounting_role',e.target.value)}/></label>
     <label>Exact calculation role (optional)<input value={roles[key]?.calculation_role??''} maxLength={512}
      onChange={e=>update(key,'calculation_role',e.target.value)}/></label>
+    <label><input type="checkbox" disabled={!roles[key]?.calculation_role}
+     checked={Boolean(roles[key]?.calculation_role&&roles[key]?.calculation_fact_scope)}
+     onChange={e=>update(key,'calculation_fact_scope',e.target.checked?ORIGINAL_CALCULATION_FACTS:'')}/>
+     Include reported calculation participants outside the presentation role</label>
     <label>Period end (optional)<input type="date" value={roles[key]?.period_end??''}
      onChange={e=>update(key,'period_end',e.target.value)}/></label>
     <label>Period start (leave blank for an instant)<input type="date" value={roles[key]?.period_start??''}
@@ -226,7 +233,7 @@ export function SourceAccountingView({packet}:{packet:SourceAccountingPacket}){
    <ul>{a.accounting_report.excluded_source_content.map(entry=><li key={JSON.stringify([entry.source_uri,entry.kind])}>{entry.count} {entry.kind} · {entry.source_uri} · <code>{entry.source_sha256}</code></li>)}</ul>
   </details>}
   {a.lineage&&<details><summary>Explicit supplied amendment lineage · {a.lineage.status}</summary><p>Each supplied source remains separate. No additive amendment filling or complete-history claim.</p>{a.lineage.sources.map(s=><p key={s.source.accession}>{s.source.accession} · accepted {s.source.accepted_at??'unavailable'} · original <code>{s.source.source_sha256}</code> · admitted parsed <code>{s.parsed_sha256}</code></p>)}</details>}
-  {Object.entries(a.statements).map(([kind,statement])=><section key={kind} aria-label={`${kind.replaceAll('_',' ')} source view`}><h6>{kind.replaceAll('_',' ')} · {statement.status}</h6><p>Caller-designated presentation role: {statement.presentation_role??'unavailable'} · accounting relationship role: {statement.accounting_role??'unavailable'}</p>{statement.calculation_role&&<p>Calculation role {statement.calculation_role} · {statement.calculation_role_status==='SOURCE_ROLE_PRESENT'?'present in filing':'unavailable in selected filing'}</p>}{statement.context_scope&&<p>Undimensioned reporting-entity contexts · {statement.excluded_context_fact_count} out-of-scope facts retained in the original filing.</p>}{statement.period_selection&&<p>Selected period {statement.period_selection.start?`${statement.period_selection.start} to `:''}{statement.period_selection.end}{statement.period_selection.start?'':' (instant)'}</p>}{statement.reason&&<p role="status">{statement.reason==='EXACT_PERIOD_NOT_REPORTED'?'The selected filing has no in-scope facts for this exact period.':statement.reason}</p>}
+  {Object.entries(a.statements).map(([kind,statement])=><section key={kind} aria-label={`${kind.replaceAll('_',' ')} source view`}><h6>{kind.replaceAll('_',' ')} · {statement.status}</h6><p>Caller-designated presentation role: {statement.presentation_role??'unavailable'} · accounting relationship role: {statement.accounting_role??'unavailable'}</p>{statement.calculation_role&&<p>Calculation role {statement.calculation_role} · {statement.calculation_role_status==='SOURCE_ROLE_PRESENT'?'present in filing':'unavailable in selected filing'}</p>}{statement.calculation_fact_scope&&<p>Calculation checks include matching reported facts from the original role outside the presentation rows.</p>}{statement.context_scope&&<p>Undimensioned reporting-entity contexts · {statement.excluded_context_fact_count} out-of-scope facts retained in the original filing.</p>}{statement.period_selection&&<p>Selected period {statement.period_selection.start?`${statement.period_selection.start} to `:''}{statement.period_selection.end}{statement.period_selection.start?'':' (instant)'}</p>}{statement.reason&&<p role="status">{statement.reason==='EXACT_PERIOD_NOT_REPORTED'?'The selected filing has no in-scope facts for this exact period.':statement.reason}</p>}
    {statement.periods.map((period,index)=><section key={index} aria-label={`${kind.replaceAll('_',' ')} period ${index+1}`}><p><strong>Exact reported period: {period.start??'Instant'} → {period.end}</strong></p>
     <div role="region" aria-label={`${kind.replaceAll('_',' ')} source-accounting table ${index+1}`} tabIndex={0} style={{overflowX:'auto'}}><table><caption>Original source facts and explicit relationship classifications; incomplete statement</caption><thead><tr><th scope="col">Source concept</th><th scope="col">Reported value and status</th><th scope="col">Units and source evidence</th></tr></thead><tbody>{period.rows.map(row=><AccountingRow key={row.concept} row={row} label={statement.labels?.[row.concept]}/>)}</tbody></table></div>
     {period.calculations.length>0&&<details><summary>Exact source calculation intervals</summary><p>Diagnostics retain missing inputs and original aspects; they do not select reported values or certify accounting validity.</p>{period.calculations.map((check,i)=><div key={i}><p>{check.parent??'Network'} · {check.calculation?.status??check.status??'unavailable'}</p>{check.calculation&&<><p>Context <code>{check.context_sha256}</code> · unit <code>{check.unit_sha256}</code></p><ExactInterval label="Parent enclosure" interval={check.calculation.parent_interval}/><ExactInterval label="Weighted-sum enclosure" interval={check.calculation.weighted_sum_interval}/><ExactInterval label="Residual enclosure" interval={check.calculation.residual_interval}/></>}</div>)}</details>}

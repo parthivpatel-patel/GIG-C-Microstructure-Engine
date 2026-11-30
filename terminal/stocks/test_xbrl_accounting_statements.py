@@ -1,5 +1,5 @@
 """Authored source relationships and complete three-role bounded row outcomes."""
-import copy,hashlib,unittest
+import copy,hashlib,re,unittest
 from unittest.mock import patch
 from .test_xbrl_statement_set import authored,A,B,ROLES,KINDS,EXT,EARLY,LATE
 from .test_xbrl_statements import collection
@@ -7,7 +7,7 @@ from .test_xbrl_dts import document
 from .service import StockWorkspace
 from .xbrl_instance import XBRLError,digest
 from .xbrl_accounting_relationships import ESSENCE,REQUIRES
-from .xbrl_accounting_statements import company_accounting_statements,company_accounting_history
+from .xbrl_accounting_statements import company_accounting_statements,company_accounting_history,ORIGINAL_CALCULATION_FACTS
 ACCOUNTING='https://authored.invalid/accounting/issuer-reported'
 
 def recipe(*,alias='100',exact=False,extra='',**metadata):
@@ -24,6 +24,20 @@ def recipe(*,alias='100',exact=False,extra='',**metadata):
  raw=e['documents'][1]['raw'];start=raw.index((f'<l:presentationLink xl:type="extended" xl:role="{ROLES[KINDS[1]]}"').encode());end=raw.index(b'</l:presentationLink>',start)
  addition=b'<l:loc xl:type="locator" xl:label="profit" xl:href="extension.xsd#profit"/><l:presentationArc xl:type="arc" xl:arcrole="http://www.xbrl.org/2003/arcrole/parent-child" xl:from="IncomeTotal" xl:to="profit" order="3"/>'
  e['documents'][1]=document('presentation.xml',raw[:end]+addition+raw[end:]);return e
+
+def hidden_calculation_recipe(**kwargs):
+ e=recipe(exact=True,**kwargs)
+ # The contributor remains in the authored calculation role and instance.
+ raw=e['documents'][1]['raw']
+ raw,count=re.subn(br'<l:presentationArc[^>]*xl:to="ExpenseReported"[^>]*/>',b'',raw)
+ assert count==1
+ e['documents'][1]=document('presentation.xml',raw)
+ return e
+
+def include_calculation_sources(roles):
+ for bindings in roles.values():
+  bindings['income_statement'].update(calculation_role=ROLES['income_statement'],
+    calculation_fact_scope=ORIGINAL_CALCULATION_FACTS)
 
 def restricted_statement_recipe(value='30'):
  e=recipe()
@@ -71,6 +85,37 @@ def export(w=None,inputs=None,roles=None,at=LATE,**kw):
 def aliasrow(packet):return packet['statements'][KINDS[1]]['periods'][0]['rows'][-1]
 
 class AccountingStatements(unittest.TestCase):
+ def test_original_role_contributors_outside_presentation(self):
+  w,inputs,roles=prepared(hidden_calculation_recipe())
+  before=export(w,inputs,roles)['statements']['income_statement']['periods'][0]
+  self.assertEqual(before['calculations'][0]['calculation']['status'],'INCOMPLETE')
+  include_calculation_sources(roles)
+  after=export(w,inputs,roles)['statements']['income_statement']['periods'][0]
+  self.assertEqual(after['rows'],before['rows'])
+  self.assertNotIn('{'+EXT+'}ExpenseReported',[row['concept']for row in after['rows']])
+  result,=after['calculations']
+  check=result['calculation']
+  self.assertEqual(check['status'],'CALCULATION_COMPATIBLE')
+  self.assertEqual(len(check['source_fact_ids']),3)
+  self.assertEqual(check['weighted_sum_interval']['lower']['numerator'],'100')
+  hidden=next(term for term in check['terms']if term['concept']=='{'+EXT+'}ExpenseReported')
+  self.assertEqual(len(hidden['source_fact_ids']),1)
+
+ def test_hidden_contributors_never_supply_a_different_period_or_ambiguous_duplicate(self):
+  e=hidden_calculation_recipe()
+  raw=e['raw'].replace(b'<ext:ExpenseReported contextRef="FD"',b'<ext:ExpenseReported contextRef="I"')
+  for original,expected in (
+   (raw,'INCOMPLETE'),
+   (e['raw'].replace(b'</x:xbrl>',b'<ext:ExpenseReported contextRef="FD" unitRef="USD" decimals="INF">75</ext:ExpenseReported></x:xbrl>'),
+    'UNSUPPORTED_ACCURACY'),
+  ):
+   with self.subTest(expected=expected):
+    amended={**e,'raw':original,'manifest':{**e['manifest'],'source_sha256':hashlib.sha256(original).hexdigest()}}
+    w,inputs,roles=prepared(amended)
+    include_calculation_sources(roles)
+    result=export(w,inputs,roles)['statements']['income_statement']['periods'][0]['calculations'][0]['calculation']
+    self.assertEqual(result['status'],expected)
+
  def test_embedded_source_reconstructs_and_omitted_profile_rejects(self):
   w,inputs,roles=prepared_embedded()
   packet=export(w,inputs,roles)

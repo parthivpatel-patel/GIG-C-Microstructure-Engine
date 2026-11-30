@@ -25,7 +25,8 @@ type MathCheck={status:string;reason:string|null;parent_interval:Bounds|null;wei
 type Calculation={weight_profile?:string;parent?:string;context_sha256?:string;identifier_lexical?:string;unit_sha256?:string;calculation?:MathCheck;relationship_provenance?:Provenance[][];status?:string;issues?:string[]};
 export type StatementLabel={status:string;role:string|null;text:string|null;
  sources:{text:string;language:string;role:string;source_uri:string;source_sha256:string;arc_node_ordinal:number;resource_node_ordinal:number}[]};
-type Section={period_selection?:{start:string|null;end:string};label_language?:string;labels?:Record<string,StatementLabel>;calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
+export const ORIGINAL_CALCULATION_FACTS='ORIGINAL_CALCULATION_ROLE_PARTICIPANTS';
+type Section={calculation_fact_scope?:typeof ORIGINAL_CALCULATION_FACTS;period_selection?:{start:string|null;end:string};label_language?:string;labels?:Record<string,StatementLabel>;calculation_role?:string;calculation_role_status?:'SOURCE_ROLE_PRESENT'|'SOURCE_ROLE_NOT_IN_SELECTED_FILING';context_scope?:'UNDIMENSIONED_REPORT_ENTITY';excluded_context_fact_count?:number;presentation_role:string|null;accounting_role:string|null;status:string;reason:string|null;periods:{start:string|null;end:string;rows:AccountingRow[];calculations:Calculation[]}[];relationships:Arc[]};
 type Arc={from:string;to:string;preferred_label?:string|null;weight?:Rational;provenance:Provenance[];[key:string]:unknown};
 type AccountingNetwork={kind:string;role:string;arcrole:string;arcs:(Arc&{checks:RelationCheck[];declaration_constraints:unknown})[];[key:string]:unknown};
 type Audit={namespace_import_locations?:Record<string,string>;embedded_profile:string|null;schema:string;status:string;profile:string;parsed_sha256:string;dts_sha256:string;source_sha256:string;source_fact_ids:string[];source_context_sha256s:Record<string,string>;source_unit_sha256s:Record<string,string>;provider_requested:false;independent_source_authentication:false;documents:{uri:string;sha256:string}[];sha256:string};
@@ -437,6 +438,8 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
    const matches=g.effective_relationships.networks.filter(n=>n.kind==='calculation'&&n.role===calculationRole);
    if(matches.length>1||section.calculation_role_status!==(matches.length?'SOURCE_ROLE_PRESENT':'SOURCE_ROLE_NOT_IN_SELECTED_FILING'))bad();
   }else if(section.calculation_role_status!==undefined)bad();
+  if(section.calculation_fact_scope!==undefined&&
+     (section.calculation_fact_scope!==ORIGINAL_CALCULATION_FACTS||section.calculation_role===undefined))bad();
   const scoped=section.context_scope==='UNDIMENSIONED_REPORT_ENTITY';
   if(section.context_scope!==undefined&&!scoped)bad();
   const inScope=(context:Context)=>!scoped||(context.issuer_cik===p.instrument.cik&&!context.dimensions.length&&!context.opaque_segment.length);
@@ -474,7 +477,12 @@ export async function verifySourceAccounting(raw:unknown,symbol:string,cik:strin
     const unsupported=nums.size!==facts.length||decl.declaration.abstract;
     let expected=unsupported?'UNSUPPORTED':distinct.size>1||units.size>1||distinct.size&&nil?'CONFLICTING':identifiers.size>1?'UNSUPPORTED':distinct.size?'SUPPORTED':'MISSING';if(essences.size>1)expected='UNSUPPORTED';if(eqStatus==='CONFLICTING_REPORTED_VALUES')expected='CONFLICTING';const reason=essences.size>1?'MULTIPLE_SOURCE_ESSENCE_CANDIDATES':eqStatus==='CONFLICTING_REPORTED_VALUES'?'SOURCE_ESSENCE_ALIAS_VALUE_CONFLICT':expected==='UNSUPPORTED'?unsupported?'DECLARATION_OR_CONTEXT_OUTSIDE_NUMERIC_PROFILE':'AMBIGUOUS_REPORTED_ENTITY_IDENTIFIERS':expected==='CONFLICTING'?'CONTRADICTORY_REPORTED_VALUES_OR_UNITS':expected==='SUPPORTED'?null:facts.length?'NIL_REPORTED':'NO_REPORTED_FACT';if(row.status!==expected||row.reason!==reason||row.classification.basis!==(essences.size===1?'ORIGINAL_ESSENCE_ALIAS_RELATIONSHIP_AND_DECLARATION':'ORIGINAL_SOURCE_DECLARATION'))bad();if(expected==='SUPPORTED'){const v=[...nums.values()].find(v=>v!==null);if(!v||row.value===null||cmp(number(row.value),number(v))!==0n)bad();equal(row.unit,s.units[facts[0].unit_ref!])}else if(row.value!==null||row.unit!==null)bad();
    }
-   verifyCalculationCoverage(per.calculations,per.rows,s,g,calculationRole,values);for(const c of per.calculations)checkCalculation(c,per.rows,s,g,calculationRole,values);
+   verifyCalculationCoverage(per.calculations,per.rows,s,g,calculationRole,values);
+   const calculationFacts=new Map(per.rows.map(row=>[row.concept,row.facts]));
+   if(section.calculation_fact_scope===ORIGINAL_CALCULATION_FACTS){
+    includeHiddenCalculationFacts(calculationFacts,values,per,s,g,calculationRole);
+   }
+   for(const c of per.calculations)checkCalculation(c,calculationFacts,s,g,calculationRole,values);
   }
  }if(p.status!==(available===3?'AVAILABLE':available?'PARTIAL':'UNAVAILABLE'))bad();return p;
 }
@@ -525,11 +533,39 @@ function verifyCalculationCoverage(checks:Calculation[],rows:AccountingRow[],s:P
  for(const parent of [...new Set(net.arcs.map(a=>a.from))].sort()){const concepts=new Set([parent,...net.arcs.filter(a=>a.from===parent).map(a=>a.to)]),aspects=new Map<string,[string,string,string]>();for(const row of rows)if(concepts.has(row.concept))for(const f of row.facts)if(values.has(f.source_fact_id)){const point:[string,string,string]=[f.context_sha256,f.unit_sha256!,s.contexts[f.context_ref].identifier_lexical];aspects.set(canonical(point),point)}for(const [context_sha256,unit_sha256,identifier_lexical]of [...aspects.values()].sort((a,b)=>canonical(a)<canonical(b)?-1:canonical(a)>canonical(b)?1:0))expected.push({parent,context_sha256,unit_sha256,identifier_lexical})}
  equal(checks.map(c=>({parent:c.parent,context_sha256:c.context_sha256,unit_sha256:c.unit_sha256,identifier_lexical:c.identifier_lexical})),expected);
 }
-function checkCalculation(c:Calculation,rows:AccountingRow[],s:Parsed,g:Graph,role:string|null,values:Map<string,string|null>){
+function includeHiddenCalculationFacts(facts:Map<string,SourceFact[]>,values:Map<string,string|null>,
+ period:{start:string|null;end:string},s:Parsed,g:Graph,role:string|null){
+ const net=g.effective_relationships.networks.find(n=>n.kind==='calculation'&&n.role===role);
+ if(!net)return;
+ const hidden=new Set(net.arcs.flatMap(arc=>[arc.from,arc.to]).filter(concept=>!facts.has(concept)));
+ const slots=new Map<string,SourceFact[]>();
+ for(const fact of s.facts){
+  if(!hidden.has(fact.concept)||fact.unit_ref===null)continue;
+  const ctx=s.contexts[fact.context_ref];
+  if(ctx.issuer_cik!==s.source.issuer_cik||ctx.dimensions.length||ctx.opaque_segment.length||
+     ctx.period.start!==period.start||ctx.period.end!==period.end)continue;
+  const key=canonical([fact.concept,fact.context_sha256,fact.unit_sha256,ctx.identifier_lexical]);
+  const reports=slots.get(key)??[];
+  if(reports.length>=8)bad();
+  reports.push(fact);
+  slots.set(key,reports);
+ }
+ for(const reports of slots.values()){
+  let numeric:(string|null)[];
+  try{numeric=reports.map(fact=>accountingNumericValue(fact,s,g))}catch{continue}
+  const concept=reports[0].concept;
+  const conceptFacts=facts.get(concept)??[];
+  conceptFacts.push(...reports);
+  facts.set(concept,conceptFacts);
+  reports.forEach((fact,index)=>values.set(fact.source_fact_id,numeric[index]));
+ }
+}
+
+function checkCalculation(c:Calculation,facts:Map<string,SourceFact[]>,s:Parsed,g:Graph,role:string|null,values:Map<string,string|null>){
  const net=g.effective_relationships.networks.find(n=>n.kind==='calculation'&&n.role===role);if(!net)bad();if(!net.usable&&c.status==='UNSUPPORTED'){equal(c.issues,net.issues);return}
  const weighted=decimalWeightNetwork(net,g);
  if(!net.usable&&!weighted||c.weight_profile!==(weighted?WEIGHTED_PROFILE:undefined))bad();
- if(!c.calculation||!c.parent||!c.context_sha256||!c.unit_sha256||!c.identifier_lexical)bad();const arcs=net.arcs.filter(v=>v.from===c.parent);if(!arcs.length||arcs.length>128)bad();equal(c.relationship_provenance,arcs.map(v=>v.provenance));const fs=(concept:string)=>rows.find(r=>r.concept===concept)?.facts.filter(f=>values.has(f.source_fact_id)&&f.context_sha256===c.context_sha256&&f.unit_sha256===c.unit_sha256&&s.contexts[f.context_ref].identifier_lexical===c.identifier_lexical)||[];const parent=fs(c.parent),terms=arcs.map(arc=>({arc,facts:fs(arc.to)})),proofs=[parent,...terms.map(t=>t.facts)],calc=c.calculation;if(calc.profile!=='EXACT_CALCULATION_INTERVALS_V2'||calc.rounding_mode!=='round-to-nearest'||calc.selected_reported_value!==null)bad();let expected:string;if(proofs.some(f=>!f.length))expected='INCOMPLETE';else if(proofs.some(f=>point(f,values)===null))expected='UNSUPPORTED_ACCURACY';else expected='CALCULATED';equal(calc.source_fact_ids,expected==='INCOMPLETE'?[]:[...new Set(proofs.flatMap(fs=>fs.map(f=>f.source_fact_id)))].sort());if(expected!=='CALCULATED'){if(calc.status!==expected||calc.parent_interval!==null||calc.weighted_sum_interval!==null||calc.residual_interval!==null||calc.terms.length)bad();return}
+ if(!c.calculation||!c.parent||!c.context_sha256||!c.unit_sha256||!c.identifier_lexical)bad();const arcs=net.arcs.filter(v=>v.from===c.parent);if(!arcs.length||arcs.length>128)bad();equal(c.relationship_provenance,arcs.map(v=>v.provenance));const fs=(concept:string)=>facts.get(concept)?.filter(f=>values.has(f.source_fact_id)&&f.context_sha256===c.context_sha256&&f.unit_sha256===c.unit_sha256&&s.contexts[f.context_ref].identifier_lexical===c.identifier_lexical)||[];const parent=fs(c.parent),terms=arcs.map(arc=>({arc,facts:fs(arc.to)})),proofs=[parent,...terms.map(t=>t.facts)],calc=c.calculation;if(calc.profile!=='EXACT_CALCULATION_INTERVALS_V2'||calc.rounding_mode!=='round-to-nearest'||calc.selected_reported_value!==null)bad();let expected:string;if(proofs.some(f=>!f.length))expected='INCOMPLETE';else if(proofs.some(f=>point(f,values)===null))expected='UNSUPPORTED_ACCURACY';else expected='CALCULATED';equal(calc.source_fact_ids,expected==='INCOMPLETE'?[]:[...new Set(proofs.flatMap(fs=>fs.map(f=>f.source_fact_id)))].sort());if(expected!=='CALCULATED'){if(calc.status!==expected||calc.parent_interval!==null||calc.weighted_sum_interval!==null||calc.residual_interval!==null||calc.terms.length)bad();return}
  const a=point(parent,values)!;let lo:Q=[0n,1n],hi:Q=[0n,1n];if(calc.terms.length!==terms.length)bad();for(let i=0;i<terms.length;i++){const {arc,facts}=terms[i],b=point(facts,values)!,weight=read(arc.weight!);if(!weighted&&(weight[1]!==1n||![1n,-1n].includes(weight[0])))bad();const scale=(point:Q)=>rational(point[0]*weight[0],point[1]*weight[1]);const interval:B=weight[0]>0n?[scale(b[0]),scale(b[1])]:[scale(b[1]),scale(b[0])];const term=calc.terms[i];if(term.concept!==arc.to)bad();equal(term.weight,arc.weight);equal(term.source_fact_ids,facts.map(f=>f.source_fact_id).sort());equal(term.weighted_interval,serial(interval));lo=plus(lo,interval[0]);hi=plus(hi,interval[1])}equal(calc.parent_interval,serial(a));equal(calc.weighted_sum_interval,serial([lo,hi]));equal(calc.residual_interval,serial([plus(a[0],[-hi[0],hi[1]]),plus(a[1],[-lo[0],lo[1]])]));const compatible=cmp(a[0],hi)<=0n&&cmp(lo,a[1])<=0n;if(calc.status!==(compatible?'CALCULATION_COMPATIBLE':'DEFINITELY_INCONSISTENT'))bad();
 }
 
