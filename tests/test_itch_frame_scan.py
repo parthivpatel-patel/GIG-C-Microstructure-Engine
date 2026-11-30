@@ -11,10 +11,10 @@ CLOSE = OPEN[:-1] + b'C'
 
 
 class FrameScan(unittest.TestCase):
-    def scan(self, raw, digest=None):
+    def scan(self, raw, digest=None, *scope):
         if DRIVER is None:
             self.skipTest('native frame scan driver required')
-        return subprocess.run((DRIVER, digest or hashlib.sha256(raw).hexdigest()),
+        return subprocess.run((DRIVER, digest or hashlib.sha256(raw).hexdigest(), *scope),
                               input=raw, capture_output=True, timeout=10)
 
     def test_explicit_termination_and_final_event(self):
@@ -46,6 +46,39 @@ class FrameScan(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['type_byte_counts'], {'65': 17, '83': 2})
         self.assertEqual(json.loads(result.stdout)['retained_layout_length_mismatch_count'],17)
+
+    def test_selected_book_order_identity_priority_and_prefix(self):
+        def packet(kind, payload):
+            wire=kind+b'\0\1'+b'\0'*8+payload
+            return len(wire).to_bytes(2,'big')+wire
+        def fields(*pairs):
+            return b''.join(value.to_bytes(width,'big') for value,width in pairs)
+        stock=b'TEST    '
+        directory=packet(b'R',stock+b'QN'+fields((100,4))+b'NC  PNN1N'+b'\0'*4+b'N')
+        def add(ref,side,quantity,price):
+            return packet(b'A',fields((ref,8))+side+fields((quantity,4))+stock+fields((price,4)))
+        add_bid=add(11,b'B',10,10000)
+        add_second=add(12,b'B',20,10000)
+        add_ask=add(30,b'S',9,10200)
+        execution=packet(b'E',fields((11,8),(3,4),(1,8)))
+        cancel=packet(b'X',fields((12,8),(4,4)))
+        replace=packet(b'U',fields((11,8),(13,8),(5,4),(10000,4)))
+        raw=OPEN+directory+add_bid+add_second+add_ask+execution+cancel+replace+CLOSE
+        expected=b'12,B,10000,16,3\n13,B,10000,5,7\n30,S,10200,9,4\n'
+        result=self.scan(raw,None,'1')
+        self.assertEqual(result.returncode,0,result.stderr)
+        receipt=json.loads(result.stdout)
+        self.assertEqual(receipt['selected_book']['order_state_sha256'],hashlib.sha256(expected).hexdigest())
+        self.assertEqual(receipt['selected_book']['mutations'],6)
+        prefix=self.scan(raw,None,'1','5')
+        self.assertEqual(prefix.returncode,0,prefix.stderr)
+        point=json.loads(prefix.stdout)
+        self.assertEqual(point['selected_book_frame_count'],5)
+        self.assertEqual(point['selected_book']['mutations'],3)
+        self.assertEqual(self.scan(raw,None,'1','10').returncode,1)
+        for malformed in (OPEN+directory+execution+CLOSE,OPEN+directory+add_bid+add_bid+CLOSE,
+                          OPEN+add_bid+CLOSE):
+            self.assertEqual(self.scan(malformed,None,'1').stdout,b'')
 
 
 if __name__ == '__main__':

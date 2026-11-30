@@ -2,6 +2,7 @@
 #include "gig/itch/binary_file.hpp"
 #include "gig/itch/decoder.hpp"
 #include "gig/itch/sha256.hpp"
+#include "itch_selected_book.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,13 +13,29 @@ int main(int argc, char** argv) {
     using namespace gig::itch;
     constexpr std::uint64_t byte_limit=12ULL*1024*1024*1024;
     constexpr std::uint64_t frame_limit=400'000'000;
-    if(argc!=2){
-        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 < private.itch\n";
+    if(argc<2||argc>4){
+        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE [FRAME_COUNT]] < private.itch\n";
         return 2;
     }
     const std::string_view expected=argv[1];
     if(expected.size()!=64||expected.find_first_not_of("0123456789abcdef")!=std::string_view::npos)
         return 2;
+    std::optional<offline::SelectedBook> book;
+    std::optional<std::uint64_t> boundary;
+    if(argc>=3){
+        const std::string_view value=argv[2];
+        std::uint16_t locate{};
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),locate);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!locate)return 2;
+        book.emplace(locate);
+    }
+    if(argc==4){
+        const std::string_view value=argv[3];
+        std::uint64_t frames{};
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),frames);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!frames||frames>frame_limit)return 2;
+        boundary=frames;
+    }
     auto framer=BinaryFileFramer::create({65535,65535,frame_limit,byte_limit});
     if(!framer) return 1;
 
@@ -42,6 +59,10 @@ int main(int argc, char** argv) {
             if(!frame.frame)continue;
             if(ended)return reject();
             const auto payload=frame.frame->payload;
+            if(book&&(payload.front()==std::byte{'S'}||!boundary||framer.data->records()<=*boundary)){
+                try {if(!book->apply(*frame.frame))return reject();}
+                catch(const std::bad_alloc&){return reject();}
+            }
             const auto type=std::to_integer<std::uint8_t>(payload.front());
             ++counts[type];
             const auto length=expected_length(type);
@@ -57,7 +78,8 @@ int main(int argc, char** argv) {
     const bool terminator=framer.data->terminated();
     const auto finished=framer.data->finish(terminator?EndKind::source_eof:EndKind::bounded_prefix);
     const auto hash=hex_digest(identity.finish());
-    if(finished.error||finished.residual_bytes!=0||!ended||
+    if(finished.error||finished.residual_bytes!=0||!ended||(book&&!book->ready())||
+       (boundary&&*boundary>framer.data->records())||
        !std::equal(hash.begin(),hash.end(),expected.begin()))return reject();
 
     std::cout<<"{\"schema\":\"gig.itch.frame_scan.v1\",\"decoded_sha256\":\""<<expected
@@ -74,6 +96,12 @@ int main(int argc, char** argv) {
         comma=true;
         std::cout<<'\"'<<i<<"\":"<<counts[i];
     }
-    std::cout<<"}}\n";
+    std::cout<<'}';
+    if(book){
+        std::cout<<",\"selected_book_frame_count\":"<<boundary.value_or(framer.data->records())
+                 <<",\"selected_book\":";
+        book->report(std::cout);
+    }
+    std::cout<<"}\n";
     return std::cout?0:1;
 }

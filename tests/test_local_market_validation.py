@@ -30,7 +30,8 @@ class LocalMarketValidation(unittest.TestCase):
             sidecar = archive.with_name(archive.name+'.sha256')
             sidecar.write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n')
             sidecar.chmod(0o600)
-            args = SimpleNamespace(permission_reference='fixture', driver=Path(driver), reference=None)
+            args = SimpleNamespace(permission_reference='fixture', driver=Path(driver), reference=None,
+                                   stock_locate=None, frame_count=None)
             for correct in (True,False):
                 output = folder / str(correct)
                 output.mkdir()
