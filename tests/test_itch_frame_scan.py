@@ -159,6 +159,14 @@ class FrameScan(unittest.TestCase):
             source_pin = hashlib.sha256(raw).hexdigest()
             prefix = OPEN + directory + other_directory + add + other_add
             save_prefix = ('--all-locates', '--save-prefix', str(checkpoint), '5')
+            with subprocess.Popen((DRIVER, source_pin, *save_prefix), stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as interrupted:
+                interrupted.stdin.write(OPEN)
+                interrupted.stdin.flush()
+                interrupted.kill()
+                stdout, _ = interrupted.communicate(timeout=10)
+            self.assertEqual(stdout, b'')
+            self.assertFalse(checkpoint.exists())
             written = self.scan(prefix, source_pin, *save_prefix)
             self.assertEqual(written.returncode, 0, written.stderr)
             saved = json.loads(written.stdout)
