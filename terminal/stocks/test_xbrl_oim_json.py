@@ -29,7 +29,10 @@ class OimJson(unittest.TestCase):
                  (' 1 ', 's:boolean', '1'),
                  ('  Research   Desk  ', 's:token', 'Research Desk'),
                  (' 0aFF ', 's:hexBinary', '0aFF'),
-                 (' Z g == ', 's:base64Binary', 'Zg=='))
+                 (' Z g == ', 's:base64Binary', 'Zg=='),
+                 (' 2024-02-29-04:00 ', 's:date', '2024-02-29-04:00'),
+                 ('2024-02-29T14:15:00.110Z', 's:dateTime', '2024-02-29T14:15:00.110Z'),
+                 (' -P2DT4.125S ', 's:duration', '-P2DT4.125S'))
         def typed_entry(text, kind, **kwargs):
             item = fixture(text, kind, **kwargs)
             relationships = item['documents'][1]['raw'].replace(
@@ -72,6 +75,10 @@ class OimJson(unittest.TestCase):
         broken = typed_entry('<g:Nested>7</g:Nested>', 's:integer')
         with self.assertRaisesRegex(XBRLError, 'xbrlxe:unsupportedComplexTypedDimension'):
             convert(**broken, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_temporal_calendar'):
+            convert(**typed_entry('2023-02-29', 's:date'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+        with self.assertRaisesRegex(XBRLError, 'typed_temporal_timezone'):
+            convert(**typed_entry('2024-02-29+14:01', 's:date'), dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
         malformed = typed_entry('abc', 's:decimal')
         with self.assertRaisesRegex(XBRLError, 'dts_type_decimal_lexical'):
             convert(**malformed, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)

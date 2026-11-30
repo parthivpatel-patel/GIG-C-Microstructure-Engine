@@ -12,6 +12,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, X, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
+from .xbrl_typed_dimensions import TEMPORAL_TYPES
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -25,7 +26,7 @@ NCNAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z')
 FACT_ATTRIBUTES = {'id', 'contextRef', 'unitRef', 'decimals', 'precision', tag(I, 'nil')}
 OIM_STRING_TYPES = {tag(XS, name) for name in ('normalizedString', 'token', 'language', 'Name', 'NCName')}
 OIM_BINARY_TYPES = {tag(XS, name) for name in ('hexBinary', 'base64Binary')}
-OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | {
+OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | set(TEMPORAL_TYPES) | {
     tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}
 }
 
@@ -137,6 +138,8 @@ def _typed_value(dimension, proof, aliases):
         return scalar['normalized_value']
     if validation == 'BINARY_LEXICAL_VALIDATED' and scalar['resolved_type'] in OIM_BINARY_TYPES:
         return re.sub(r'[ \t\r\n]+', '', member['text'])
+    if validation in ('TEMPORAL_LEXICAL_VALIDATED', 'DURATION_LEXICAL_VALIDATED'):
+        return member['text'].strip(' \t\r\n')
     if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in OIM_NIL_TYPES:
         return None
     raise XBRLError('oim_typed_dimension_type_outside_profile')
