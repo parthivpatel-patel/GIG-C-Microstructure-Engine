@@ -79,6 +79,14 @@ class FrameScan(unittest.TestCase):
         for malformed in (OPEN+directory+execution+CLOSE,OPEN+directory+add_bid+add_bid+CLOSE,
                           OPEN+add_bid+CLOSE):
             self.assertEqual(self.scan(malformed,None,'1').stdout,b'')
+        def second(frame):
+            return frame[:4]+b'\2'+frame[5:]
+        raw=OPEN+directory+second(directory.replace(b'TEST',b'TWO '))+add_bid+second(add_ask.replace(b'TEST',b'TWO '))+CLOSE
+        receipt=json.loads(self.scan(raw,None,'--all-locates').stdout)['market_book']
+        self.assertEqual(receipt['directory_count'],2)
+        self.assertEqual(receipt['active_orders'],2)
+        self.assertEqual(receipt['order_state_sha256'],hashlib.sha256(b'1,11,B,10000,10,3\n2,30,S,10200,9,4\n').hexdigest())
+        self.assertEqual(self.scan(raw[:-len(CLOSE)]+second(execution)+CLOSE,None,'--all-locates').returncode,1)
 
 
 if __name__ == '__main__':

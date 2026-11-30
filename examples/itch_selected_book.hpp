@@ -8,19 +8,22 @@
 #include <ostream>
 
 namespace gig::itch::offline {
-// Retain active selected orders only. Source ordinals encode FIFO priority.
+// Retain active orders only. Zero locate selects all directories. Source ordinals encode FIFO priority.
 // No retired-ID uniqueness or external initialization claim is made.
 class SelectedBook {
-    struct RestingOrder { Side side; std::uint32_t price,shares; std::uint64_t priority; };
-    TrackedResource memory_{std::pmr::get_default_resource(),64U*1024U*1024U};
+    struct RestingOrder { Side side; std::uint32_t price,shares; std::uint64_t priority; std::uint16_t locate; };
+    TrackedResource memory_;
     std::pmr::map<std::uint64_t,RestingOrder> active_{&memory_};
     std::uint16_t locate_;
-    std::optional<Text<8>> stock_;
+    std::pmr::map<std::uint16_t,Text<8>> directories_{&memory_};
+    std::size_t order_cap_;
     bool started_{};
     std::uint64_t mutations_{};
 public:
-    explicit SelectedBook(std::uint16_t locate):locate_(locate){}
-    static constexpr std::size_t max_active_orders=500'000;
+    explicit SelectedBook(std::uint16_t locate):
+        memory_(std::pmr::get_default_resource(),locate?64U*1024U*1024U:1024U*1024U*1024U),
+        locate_(locate),order_cap_(locate?500'000U:8'000'000U){}
+    static constexpr std::size_t max_directories=65535;
     bool apply(const FrameView& frame) {
         const auto bytes=frame.payload;
         const auto type=std::to_integer<char>(bytes.front());
@@ -35,34 +38,34 @@ public:
             return started_;
         }
         if(bytes.size()<3)return false;
-        const auto locate=(std::to_integer<unsigned>(bytes[1])<<8U)|std::to_integer<unsigned>(bytes[2]);
-        if(locate!=locate_)return true;
+        const auto locate=static_cast<std::uint16_t>((std::to_integer<unsigned>(bytes[1])<<8U)|std::to_integer<unsigned>(bytes[2]));
+        if(locate_&&locate!=locate_)return true;
         if(std::string_view("RAFECXDU").find(type)==std::string_view::npos)return true;
         auto decoded=decode(bytes,frame.location);
         if(!decoded||!started_)return false;
         const auto& message=decoded.data->message;
         if(type=='R'){
-            if(stock_)return false;
-            stock_=std::get<StockDirectory>(message).stock;
-            return true;
+            return locate&&directories_.size()<max_directories&&
+                directories_.emplace(locate,std::get<StockDirectory>(message).stock).second;
         }
-        if(!stock_)return false;
+        const auto directory=directories_.find(locate);
+        if(directory==directories_.end())return false;
         const auto ordinal=frame.location.ordinal.value();
         if(type=='A'||type=='F'){
             const auto& order=type=='A'?std::get<AddOrder>(message):std::get<AddAttributedOrder>(message).order;
-            if(order.stock!=*stock_||!order.order_reference.value()||!order.price.value()||
-               !order.shares.value()||active_.size()==max_active_orders)return false;
+            if(order.stock!=directory->second||!order.order_reference.value()||!order.price.value()||
+               !order.shares.value()||active_.size()==order_cap_)return false;
             if(!active_.emplace(order.order_reference.value(),RestingOrder{
-                order.side,order.price.value(),order.shares.value(),ordinal}).second)return false;
+                order.side,order.price.value(),order.shares.value(),ordinal,locate}).second)return false;
         } else if(type=='U'){
             const auto& replace=std::get<OrderReplace>(message);
             const auto old=active_.find(replace.original_reference.value());
-            if(old==active_.end()||!replace.new_reference.value()||!replace.price.value()||
+            if(old==active_.end()||old->second.locate!=locate||!replace.new_reference.value()||!replace.price.value()||
                !replace.shares.value()||active_.contains(replace.new_reference.value()))return false;
             // Reuse the node, keeping peak storage bounded at the order cap.
             auto node=active_.extract(old);
             node.key()=replace.new_reference.value();
-            node.mapped()={node.mapped().side,replace.price.value(),replace.shares.value(),ordinal};
+            node.mapped()={node.mapped().side,replace.price.value(),replace.shares.value(),ordinal,locate};
             active_.insert(std::move(node));
         } else {
             std::uint64_t reference{};
@@ -78,14 +81,14 @@ public:
                 shares=cancel.cancelled_shares.value();
             } else reference=std::get<OrderDelete>(message).order_reference.value();
             const auto found=active_.find(reference);
-            if(found==active_.end()||(type!='D'&&(!shares||shares>found->second.shares)))return false;
+            if(found==active_.end()||found->second.locate!=locate||(type!='D'&&(!shares||shares>found->second.shares)))return false;
             if(type=='D'||shares==found->second.shares)active_.erase(found);
             else found->second.shares-=shares;
         }
         ++mutations_;
         return true;
     }
-    bool ready() const noexcept{return started_&&stock_.has_value();}
+    bool ready() const noexcept{return started_&&!directories_.empty();}
     void report(std::ostream& out) const {
         Sha256 hash;
         for(const auto& [reference,order]:active_){
@@ -96,6 +99,7 @@ public:
                 cursor=std::to_chars(cursor,line.data()+line.size(),value).ptr;
                 *cursor++=',';
             };
+            if(!locate_)field(order.locate);
             field(reference);
             *cursor++=static_cast<char>(order.side);*cursor++=',';
             field(order.price);field(order.shares);field(order.priority);
@@ -103,9 +107,12 @@ public:
             hash.update(std::as_bytes(std::span{line.data(),static_cast<std::size_t>(cursor-line.data())}));
         }
         const auto digest=hex_digest(hash.finish());
-        out<<"{\"stock_locate\":"<<locate_<<",\"mutations\":"<<mutations_
+        out<<'{';
+        if(locate_)out<<"\"stock_locate\":"<<locate_;
+        else out<<"\"scope\":\"ALL_SUPPLIED_LOCATES\",\"directory_count\":"<<directories_.size();
+        out<<",\"mutations\":"<<mutations_
            <<",\"active_orders\":"<<active_.size()<<",\"order_state_sha256\":\""
-           <<std::string_view(digest.data(),digest.size())<<"\",\"order_cap\":"<<max_active_orders
+           <<std::string_view(digest.data(),digest.size())<<"\",\"order_cap\":"<<order_cap_
            <<",\"priority_basis\":\"SOURCE_FRAME_ORDINAL\",\"initialization\":\"INFERRED_FROM_SUPPLIED_START_EVENT\"}";
     }
 };

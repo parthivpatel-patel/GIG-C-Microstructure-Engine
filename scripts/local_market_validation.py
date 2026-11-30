@@ -124,8 +124,8 @@ def nasdaq(args, folder, output):
         raise ValueError('decoded byte identity changed')
     scan = output / 'gig-frames.json'
     scanner = [str(args.driver.absolute()), expected]
-    if args.stock_locate is not None:
-        scanner.append(str(args.stock_locate))
+    if args.stock_locate is not None or args.all_locates:
+        scanner.append('--all-locates' if args.all_locates else str(args.stock_locate))
         if args.frame_count is not None:
             scanner.append(str(args.frame_count))
     with decoded.open('rb') as source, scan.open('xb') as report:
@@ -158,6 +158,7 @@ def main():
                         help='Optional pinned independent itch-replay executable for Nasdaq.')
     parser.add_argument('--reference-sha256', help='SHA-256 of the reviewed independent executable.')
     parser.add_argument('--stock-locate', type=int, help='Reconstruct the supplied Nasdaq stock locate.')
+    parser.add_argument('--all-locates', action='store_true', help='Reconstruct all supplied Nasdaq locates.')
     parser.add_argument('--frame-count', type=int, help='Report selected order state after this many frames.')
     parser.add_argument('--confirm-local-processing', action='store_true',
                         help='Affirm authorized local storage and processing for this run.')
@@ -170,8 +171,11 @@ def main():
         parser.error('--reference applies to Nasdaq only')
     if args.stock_locate is not None and (args.dataset != 'nasdaq' or not 1 <= args.stock_locate <= 65535):
         parser.error('--stock-locate must be a Nasdaq locate between 1 and 65535')
-    if args.frame_count is not None and (args.stock_locate is None or not 1 <= args.frame_count <= 400_000_000):
-        parser.error('--frame-count requires a stock locate and must be between 1 and 400000000')
+    if args.all_locates and (args.dataset != 'nasdaq' or args.stock_locate is not None):
+        parser.error('--all-locates applies to Nasdaq without --stock-locate')
+    if args.frame_count is not None and ((args.stock_locate is None and not args.all_locates)
+                                         or not 1 <= args.frame_count <= 400_000_000):
+        parser.error('--frame-count requires a replay scope and must be between 1 and 400000000')
     if ((args.reference is None) != (args.reference_sha256 is None) or
             args.reference_sha256 is not None and not re.fullmatch('[a-f0-9]{64}', args.reference_sha256)):
         parser.error('--reference and its exact SHA-256 pin are required together')

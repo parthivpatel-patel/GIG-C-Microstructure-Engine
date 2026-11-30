@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
     constexpr std::uint64_t byte_limit=12ULL*1024*1024*1024;
     constexpr std::uint64_t frame_limit=400'000'000;
     if(argc<2||argc>4){
-        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE [FRAME_COUNT]] < private.itch\n";
+        std::cerr<<"Usage: gig_itch_frame_scan DECODED_SHA256 [STOCK_LOCATE|--all-locates [FRAME_COUNT]] < private.itch\n";
         return 2;
     }
     const std::string_view expected=argv[1];
@@ -25,8 +25,10 @@ int main(int argc, char** argv) {
     if(argc>=3){
         const std::string_view value=argv[2];
         std::uint16_t locate{};
-        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),locate);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!locate)return 2;
+        if(value!="--all-locates"){
+            const auto parsed=std::from_chars(value.data(),value.data()+value.size(),locate);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size()||!locate)return 2;
+        }
         book.emplace(locate);
     }
     if(argc==4){
@@ -98,8 +100,9 @@ int main(int argc, char** argv) {
     }
     std::cout<<'}';
     if(book){
-        std::cout<<",\"selected_book_frame_count\":"<<boundary.value_or(framer.data->records())
-                 <<",\"selected_book\":";
+        const auto name=std::string_view(argv[2])=="--all-locates"?"market_book":"selected_book";
+        std::cout<<",\""<<name<<"_frame_count\":"<<boundary.value_or(framer.data->records())
+                 <<",\""<<name<<"\":";
         book->report(std::cout);
     }
     std::cout<<"}\n";
