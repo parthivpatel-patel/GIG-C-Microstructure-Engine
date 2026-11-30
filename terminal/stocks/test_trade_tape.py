@@ -90,6 +90,12 @@ class TradeTape(unittest.TestCase):
   with self.assertRaises(ValueError):reconcile([event(1)]*257,'AAPL',1)
   self.assertEqual(reconcile([],'AAPL',1)['state'],'NO_TRADE_INPUT')
   rows=[event(1),correction(2,1,3)];self.assertEqual(reconcile(rows,'AAPL',1),reconcile(copy.deepcopy(rows),'AAPL',1))
+ def test_trade_reconciliation_timestamps_require_canonical_ascii_nanoseconds(self):
+  for stamp in ('001','١٢٣','123\n','-1'):
+   row=event(1);row['source_timestamp_ns']=stamp
+   result=reconcile([row],'AAPL',1)
+   self.assertEqual(result['error']['code'],'SOURCE_CLOCK')
+   self.assertIsNone(result['corrected_size_sum'])
  def test_unsupported_cancel_and_condition_conflict_stay_explicit(self):
   rows=[event(1),event(2,'cancel',trade_id=1,price=100,size=2,action='E')]
   self.assertEqual(reconcile(rows,'AAPL',1,cancellation_contract='AUTHORED_CANCEL_C_V1')['error']['code'],'UNSUPPORTED_CANCEL_PROFILE')

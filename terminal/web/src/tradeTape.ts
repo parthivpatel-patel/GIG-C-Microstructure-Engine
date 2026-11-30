@@ -22,7 +22,7 @@ export function validateTradeTape(raw:unknown,symbol:string,generation:number):T
  if(t.state==='NO_TRADE_INPUT'&&(t.active_count||t.corrected_size_sum!==null))throw Error('Missing trade input cannot invent totals');
  const ids=new Set<string>();let total=0n,gross=0n,prior=0;
  for(const r of t.trades){
-  if(!r||!ref(r.trade_id)||!ref(r.exchange)||!ref(r.tape)||!count(r.original_receipt)||r.original_receipt<=prior||typeof r.source_timestamp_ns!=='string'||!/^\d{1,24}$/.test(r.source_timestamp_ns)||!Array.isArray(r.lineage_receipts)||!r.lineage_receipts.length||r.lineage_receipts.length>256||r.lineage_receipts[0]!==r.original_receipt||r.lineage_receipts.some((n,i)=>!count(n)||n<1||i>0&&n<=r.lineage_receipts[i-1]))throw Error('Trade lineage rejected');
+  if(!r||!ref(r.trade_id)||!ref(r.exchange)||!ref(r.tape)||!count(r.original_receipt)||r.original_receipt<=prior||typeof r.source_timestamp_ns!=='string'||!/^(?:0|[1-9][0-9]{0,23})(?![\s\S])/.test(r.source_timestamp_ns)||!Array.isArray(r.lineage_receipts)||!r.lineage_receipts.length||r.lineage_receipts.length>256||r.lineage_receipts[0]!==r.original_receipt||r.lineage_receipts.some((n,i)=>!count(n)||n<1||i>0&&n<=r.lineage_receipts[i-1]))throw Error('Trade lineage rejected');
   prior=r.original_receipt;const id=JSON.stringify([r.exchange,r.tape,r.trade_id]);if(ids.has(id))throw Error('Duplicate active trade identity');ids.add(id);
   const price=historicalAmount(r.price),size=historicalAmount(r.size);
   if(price===0n||size===0n)throw Error('Trade amount rejected');

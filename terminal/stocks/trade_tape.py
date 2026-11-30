@@ -55,7 +55,7 @@ def reconcile(history,symbol,generation,*,cancellation_contract=None,include_act
    if row.get('provider')!='alpaca' or row.get('feed')!='iex':raise Rejected('SOURCE')
    exchange=_reference(row.get('exchange_codes',{}).get('x'));tape=_reference(row.get('tape_code'))
    stamp=row.get('source_timestamp_ns')
-   if type(stamp)is not str or not re.fullmatch(r'\d{1,24}',stamp):raise Rejected('SOURCE_CLOCK')
+   if type(stamp)is not str or not re.fullmatch(r'0|[1-9][0-9]{0,23}',stamp):raise Rejected('SOURCE_CLOCK')
    identity=row.get('identity_sha256');parent=row.get('source_sha256')
    if any(type(h)is not str or not re.fullmatch('[a-f0-9]{64}',h)for h in (identity,parent)):raise Rejected('PROVENANCE')
    data=row.get('data');conditions=row.get('conditions',{})
