@@ -2,7 +2,7 @@
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
 Original XML and Inline support bounded numeric and standard string facts.
-Original XML additionally supports standard Boolean and namespace-qualified QName items.
+Original XML additionally supports standard Boolean, QName, binary and temporal items.
 Original XML and Inline also admit standard plain-text footnotes.
 """
 from datetime import date, timedelta
@@ -14,7 +14,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, L, X, XL, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
-from .xbrl_typed_dimensions import TEMPORAL_TYPES, _qname_value
+from .xbrl_typed_dimensions import BINARY_TYPES, TEMPORAL_TYPES, _binary_value, _qname_value, _temporal
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -26,6 +26,9 @@ LANGUAGE = re.compile(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,15}\Z')
 STRING_ITEM = tag(X, 'stringItemType')
 BOOLEAN_ITEM = tag(X, 'booleanItemType')
 QNAME_ITEM = tag(X, 'QNameItemType')
+BINARY_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in BINARY_TYPES.values()}
+TEMPORAL_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in TEMPORAL_TYPES.values()}
+SCALAR_ITEMS = {BOOLEAN_ITEM, QNAME_ITEM} | BINARY_ITEMS.keys() | TEMPORAL_ITEMS.keys()
 FOOTNOTE_LINK = tag(L, 'footnoteLink')
 FOOTNOTE_ROLE = 'http://www.xbrl.org/2003/role/footnote'
 FOOTNOTE_GROUP = 'http://www.xbrl.org/2003/role/link'
@@ -356,7 +359,7 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
         entry = dts['concepts'].get(fact['concept'])
         declared_type = entry['declaration']['type'] if entry is not None else None
         text = xml_language is not None and declared_type == STRING_ITEM
-        scalar = source_nodes is not None and declared_type in (BOOLEAN_ITEM, QNAME_ITEM)
+        scalar = source_nodes is not None and declared_type in SCALAR_ITEMS
         if text or scalar:
             if set(fact['attributes']) - TEXT_FACT_ATTRIBUTES:
                 raise XBRLError('oim_text_fact_attributes_outside_profile' if text
@@ -405,6 +408,14 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
                 value = lexical.strip(' \t\r\n')
                 if value not in ('true', 'false', '1', '0'):
                     raise XBRLError('oim_boolean_lexical')
+            elif declared_type in BINARY_ITEMS:
+                kind = BINARY_ITEMS[declared_type]
+                _binary_value(lexical, kind)
+                value = (re.sub(r'[ \t\r\n]+', '', lexical) if kind == 'base64Binary'
+                         else lexical.strip(' \t\r\n'))
+            elif declared_type in TEMPORAL_ITEMS:
+                value = lexical.strip(' \t\r\n')
+                _temporal(value, TEMPORAL_ITEMS[declared_type])
             else:
                 node = source_nodes[fact['ordinal']]
                 expanded = _qname_value(lexical.strip(' \t\r\n'), dict(node.ns))
