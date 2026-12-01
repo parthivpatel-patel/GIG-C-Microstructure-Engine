@@ -49,6 +49,37 @@ class StatementVintageComparison(unittest.TestCase):
   self.assertEqual(len(r['entries'][1]['accounting']['lineage']['sources']),2);self.assertFalse(r['complete_statements']);self.assertFalse(r['complete_history']);self.assertFalse(r['values_filled']);self.assertFalse(r['gaap_aliases_inferred']);self.assertIsNone(r['selected_reported_value']);self.assertFalse(r['provider_requested']);self.assertTrue(r['read_only'])
  def test_same_selected_filing_is_stable_without_reapplying_history(self):
   r=compare(recipe(),amendment(),cutoffs=[EARLY,'2024-02-05T00:00:00Z']);self.assertEqual(r['comparisons'][0]['source_relation'],'SAME_SELECTED_FILING');self.assertTrue(all(v['status']=='REPORTED_NUMERIC_VALUE_UNCHANGED'for v in changes(r)));self.assertEqual(r['entries'][0]['source']['canonical_sha256'],r['entries'][1]['source']['canonical_sha256'])
+ def test_adjacent_packets_cannot_disagree_on_original_ancestry(self):
+  from . import xbrl_statement_comparison as comparison
+  workspace, originals, bindings = prepared(recipe(), amendment())
+  actual = comparison.company_source_accounting
+
+  def conflicting(*args, **kwargs):
+   packet = actual(*args, **kwargs)
+   if packet['accounting']['source_filing']['accession'] == B:
+    packet['accounting']['lineage']['sources'][1]['parsed_sha256'] = '0' * 64
+   return packet
+
+  with patch(MODULE+'company_source_accounting', side_effect=conflicting):
+   with self.assertRaisesRegex(XBRLError, 'statement_comparison_conflicting_ancestor_identity'):
+    company_statement_vintage_comparison(workspace, 'AAPL', [EARLY, LATE], originals, bindings)
+
+ def test_same_accession_cannot_switch_original_identity_between_cutoffs(self):
+  from . import xbrl_statement_comparison as comparison
+  workspace, originals, bindings = prepared(recipe(), amendment())
+  actual = comparison.company_source_accounting
+  second = '2024-02-05T00:00:00Z'
+
+  def conflicting(*args, **kwargs):
+   packet = actual(*args, **kwargs)
+   if args[2] == second:
+    packet['accounting']['dts_sha256'] = '0' * 64
+   return packet
+
+  with patch(MODULE+'company_source_accounting', side_effect=conflicting):
+   with self.assertRaisesRegex(XBRLError, 'statement_comparison_conflicting_filing_identity'):
+    company_statement_vintage_comparison(workspace, 'AAPL', [EARLY, second], originals, bindings)
+
  def test_equal_lexical_variants_and_signed_zero_are_not_numeric_changes(self):
   old=raw_edit(recipe(),b'>100</ext:IssuerProfit>',b'>+00100.00</ext:IssuerProfit>');r=compare(old,amendment());row=change(r);self.assertEqual(row['status'],'REPORTED_NUMERIC_VALUE_UNCHANGED');self.assertEqual(row['previous']['source_facts'][0]['lexical_value'],'+00100.00');self.assertEqual(row['current']['source_facts'][0]['lexical_value'],'100')
   old=raw_edit(recipe(),b'>30</ext:CashFlowTotal>',b'>-0</ext:CashFlowTotal>');new=raw_edit(amendment(),b'>30</ext:CashFlowTotal>',b'>0.0</ext:CashFlowTotal>')
