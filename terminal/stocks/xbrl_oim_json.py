@@ -4,6 +4,7 @@ XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-
 Original XML and Inline support bounded numeric and standard string-family facts.
 Original XML additionally supports standard Boolean, QName, binary and temporal items.
 Original XML and Inline also admit standard plain-text footnotes.
+Original XML admits same-document explanatory fact links.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -34,9 +35,14 @@ BINARY_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in BINARY_TYPES.values(
 TEMPORAL_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in TEMPORAL_TYPES.values()}
 SCALAR_ITEMS = {BOOLEAN_ITEM, QNAME_ITEM} | BINARY_ITEMS.keys() | TEMPORAL_ITEMS.keys()
 FOOTNOTE_LINK = tag(L, 'footnoteLink')
+ARCROLE_REF = tag(L, 'arcroleRef')
 FOOTNOTE_ROLE = 'http://www.xbrl.org/2003/role/footnote'
 FOOTNOTE_GROUP = 'http://www.xbrl.org/2003/role/link'
 FOOTNOTE_ARCROLE = 'http://www.xbrl.org/2003/arcrole/fact-footnote'
+EXPLANATORY_ARCROLE = 'http://www.xbrl.org/2009/arcrole/fact-explanatoryFact'
+EXPLANATORY_ARCROLE_HREF = (
+    'http://www.xbrl.org/lrr/arcrole/factExplanatory-2009-12-16.xsd#fact-explanatoryFact'
+)
 RESERVED = {'http://www.xbrl.org/2009/utr': 'utr', 'https://xbrl.org/2021': 'xbrl',
             'http://www.w3.org/2001/XMLSchema': 'xs'}
 NAMESPACE_URI = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:[!-~]+\Z')
@@ -178,7 +184,7 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
         raise XBRLError('oim_instance_uri_mismatch')
     root = parse_xml(raw)
     parsed = _interpret_instance(root, source, concepts)
-    if (any(node['name'] != FOOTNOTE_LINK for node in parsed['unsupported_nodes'])
+    if (any(node['name'] not in (FOOTNOTE_LINK, ARCROLE_REF) for node in parsed['unsupported_nodes'])
             or parsed.get('linkbase_references')):
         raise XBRLError('oim_instance_nodes_outside_profile')
     ids = _xml_ids(root, dimensional_conversion=dimensional_conversion)
@@ -254,8 +260,23 @@ def _position_id(position, ids):
 def _xml_footnotes(root, facts, ids):
     """Read the standard XLink base directly from an already pinned XML tree."""
     fact_ids = {fact['attributes']['id']: fact['source_fact_id'] for fact in facts if 'id' in fact['attributes']}
-    notes, relationships = [], []
-    pairs = set()
+    notes, relationships, explanatory = [], [], []
+    pairs, explanatory_pairs = set(), set()
+    # XBRL Link Role Registry: explanatoryFact permits no undirected cycles.
+    components = {}
+
+    def component(fact):
+        while fact in components:
+            fact = components[fact]
+        return fact
+
+    references = [node for node in root.children if node.name == ARCROLE_REF]
+    if references:
+        expected = {tag(XL, 'type'): 'simple', tag(XL, 'href'): EXPLANATORY_ARCROLE_HREF,
+                    'arcroleURI': EXPLANATORY_ARCROLE}
+        if (len(references) != 1 or references[0].attrs != expected or references[0].children
+                or references[0].text().strip()):
+            raise XBRLError('xbrlxe:unsupportedExternalRoleRef')
     role = tag(XL, 'role')
     kind = tag(XL, 'type')
     label = tag(XL, 'label')
@@ -299,45 +320,69 @@ def _xml_footnotes(root, facts, ids):
             elif node.name == tag(L, 'footnoteArc'):
                 source = attrs.get(tag(XL, 'from'), '')
                 target = attrs.get(tag(XL, 'to'), '')
+                arcrole = attrs.get(tag(XL, 'arcrole'))
+                order = attrs.get('order', '1').strip(' \t\r\n')
                 if (set(attrs) - {kind, tag(XL, 'arcrole'), tag(XL, 'from'), tag(XL, 'to'), 'order', 'use', 'priority'}
-                        or attrs.get(kind) != 'arc' or attrs.get(tag(XL, 'arcrole')) != FOOTNOTE_ARCROLE
+                        or attrs.get(kind) != 'arc' or arcrole not in (FOOTNOTE_ARCROLE, EXPLANATORY_ARCROLE)
+                        or (arcrole == EXPLANATORY_ARCROLE and not references)
                         or attrs.get('use', 'optional') != 'optional'
                         or not re.fullmatch(r'[+-]?0{1,9}', attrs.get('priority', '0').strip(' \t\r\n'))
                         or not NCNAME.fullmatch(source) or not NCNAME.fullmatch(target)
                         or node.text().strip() or not re.fullmatch(
                             r'[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})',
-                            attrs.get('order', '1').strip(' \t\r\n'))):
+                            order)):
                     raise XBRLError('oim_xml_footnote_arc_outside_profile')
-                arcs.append((source, target, position))
+                arcs.append((arcrole, source, target, position, order))
             else:
                 raise XBRLError('oim_xml_footnote_node_outside_profile')
         if not arcs or locators.keys() & resources.keys():
             raise XBRLError('oim_xml_footnote_relationship_outside_profile')
         linked = set()
-        for source, target, position in arcs:
-            if source not in locators or target not in resources:
+        for arcrole, source, target, position, order in arcs:
+            is_note = arcrole == FOOTNOTE_ARCROLE
+            targets = resources if is_note else locators
+            if source not in locators or target not in targets:
                 raise XBRLError('oim_xml_footnote_relationship_outside_profile')
-            linked.update(resources[target])
+            if is_note:
+                linked.update(targets[target])
             for fact in locators[source]:
-                for note in resources[target]:
-                    if (fact, note) in pairs or len(pairs) >= 256:
+                for target_id in targets[target]:
+                    key = (fact, target_id)
+                    records, seen, field = ((relationships, pairs, 'footnote_id') if is_note
+                                            else (explanatory, explanatory_pairs, 'target_fact_id'))
+                    if key in seen or len(pairs) + len(explanatory_pairs) >= 256:
                         raise XBRLError('oim_xml_footnote_duplicate_or_relationship_budget')
-                    pairs.add((fact, note))
-                    relationships.append({'source_fact_id': fact, 'footnote_id': note, 'position': position})
+                    if not is_note:
+                        start, end = component(fact), component(target_id)
+                        if start == end:
+                            raise XBRLError('oim_xml_explanatory_fact_cycle')
+                        components[start] = end
+                    seen.add(key)
+                    relationship = {'source_fact_id': fact, field: target_id, 'position': position}
+                    if Decimal(order) != 1:
+                        relationship['order'] = order
+                    records.append(relationship)
         if any(key not in linked for group in resources.values() for key in group):
             raise XBRLError('xbrlxe:unlinkedFootnoteResource')
-    if not notes:
+    if not notes and not explanatory:
         return None
-    return {'schema': 'gig.sec.xml_plain_footnotes.v1', 'notes': notes, 'relationships': relationships,
-            'arcrole': FOOTNOTE_ARCROLE, 'link_role': FOOTNOTE_GROUP}
+    footprint = {'schema': 'gig.sec.xml_plain_footnotes.v1', 'notes': notes, 'relationships': relationships,
+                 'arcrole': FOOTNOTE_ARCROLE, 'link_role': FOOTNOTE_GROUP}
+    if explanatory:
+        footprint['explanatory_relationships'] = explanatory
+    return footprint
 
 
 def _append_footnotes(report, lineage, footprint):
     # xBRL-JSON §5.3 maps standard footnotes to xbrl:note facts. Even
     # plain source text must be escaped because the note value is XHTML.
     info = report['documentInfo']
-    info['namespaces']['xbrl'] = 'https://xbrl.org/2021'
-    info['linkTypes'] = {'footnote': footprint['arcrole']}
+    info['linkTypes'] = {}
+    if footprint['notes']:
+        info['namespaces']['xbrl'] = 'https://xbrl.org/2021'
+        info['linkTypes']['footnote'] = footprint['arcrole']
+    if 'explanatory_relationships' in footprint:
+        info['linkTypes']['explanatoryFact'] = EXPLANATORY_ARCROLE
     info['linkGroups'] = {'_': footprint['link_role']}
     facts = report['facts']
     fact_ids = {source: fact_id for fact_id, source in lineage.items()}
@@ -348,9 +393,23 @@ def _append_footnotes(report, lineage, footprint):
         dimensions = {'concept': 'xbrl:note', 'noteId': key, 'language': note['language'].lower()}
         facts[key] = {'value': escape(note['text'], quote=False).replace('\r', '&#13;'),
                       'dimensions': dimensions}
-    for relationship in footprint['relationships']:
-        fact = facts[fact_ids[relationship['source_fact_id']]]
-        fact.setdefault('links', {'footnote': {'_': []}})['footnote']['_'].append(relationship['footnote_id'])
+    link_types = (
+        ('footnote', footprint['relationships'], 'footnote_id', None),
+        ('explanatoryFact', footprint.get('explanatory_relationships', ()), 'target_fact_id', fact_ids),
+    )
+    ordered_xml = footprint['schema'] == 'gig.sec.xml_plain_footnotes.v1'
+    for alias, relationships, field, fact_targets in link_types:
+        target_groups = {}
+        for row in relationships:
+            target = row[field] if fact_targets is None else fact_targets[row[field]]
+            order = Decimal(row.get('order', '1')) if ordered_xml else 1
+            target_groups.setdefault(row['source_fact_id'], []).append((order, target))
+        for source_fact_id, targets in target_groups.items():
+            if ordered_xml:
+                # xBRL-XML §3.3 orders effective targets by order, then target ID.
+                targets.sort()
+            fact = facts[fact_ids[source_fact_id]]
+            fact.setdefault('links', {})[alias] = {'_': [target for _, target in targets]}
     if len(canonical(report)) > MAX_OUTPUT:
         raise XBRLError('oim_output_budget')
 
