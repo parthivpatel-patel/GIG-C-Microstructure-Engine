@@ -1,7 +1,7 @@
 """Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
-Original XML and Inline support bounded numeric and standard string facts.
+Original XML and Inline support bounded numeric and standard string-family facts.
 Original XML additionally supports standard Boolean, QName, binary and temporal items.
 Original XML and Inline also admit standard plain-text footnotes.
 """
@@ -14,7 +14,7 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, L, X, XL, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
-from .xbrl_typed_dimensions import BINARY_TYPES, TEMPORAL_TYPES, _binary_value, _qname_value, _temporal
+from .xbrl_typed_dimensions import BINARY_TYPES, TEMPORAL_TYPES, _binary_value, _qname_value, _string_value, _temporal
 from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
@@ -23,7 +23,11 @@ MAX_OUTPUT = 4 * 1024 * 1024
 XML = 'http://www.w3.org/XML/1998/namespace'
 XML_LANG = tag(XML, 'lang')
 LANGUAGE = re.compile(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8}){0,15}\Z')
-STRING_ITEM = tag(X, 'stringItemType')
+STRING_ITEMS = {tag(X, name + 'ItemType'): name for name in
+                ('string', 'normalizedString', 'token', 'language', 'Name', 'NCName')}
+# OIM 1.0 REC §3.3 excludes xs:language, xs:Name and their derived
+# types from text facts. XSD 1.0 derives NCName by restriction of Name.
+LANGUAGE_BEARING_ITEMS = {'string', 'normalizedString', 'token'}
 BOOLEAN_ITEM = tag(X, 'booleanItemType')
 QNAME_ITEM = tag(X, 'QNameItemType')
 BINARY_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in BINARY_TYPES.values()}
@@ -358,9 +362,10 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
     for fact in parsed['facts']:
         entry = dts['concepts'].get(fact['concept'])
         declared_type = entry['declaration']['type'] if entry is not None else None
-        text = xml_language is not None and declared_type == STRING_ITEM
+        string_kind = STRING_ITEMS.get(declared_type)
+        text = string_kind in LANGUAGE_BEARING_ITEMS
         scalar = source_nodes is not None and declared_type in SCALAR_ITEMS
-        if text or scalar:
+        if string_kind is not None or scalar:
             if set(fact['attributes']) - TEXT_FACT_ATTRIBUTES:
                 raise XBRLError('oim_text_fact_attributes_outside_profile' if text
                                 else 'oim_scalar_fact_attributes_outside_profile')
@@ -370,30 +375,30 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
         if dimensional_profile is None and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         unit = parsed['units'].get(fact['unit_ref'])
-        if entry is None or not (text or scalar) and unit is None:
+        if entry is None or string_kind is None and not scalar and unit is None:
             raise XBRLError('oim_numeric_declaration_required')
         declaration = entry['declaration']
         kind = context['period']['kind']
         period_type = 'duration' if kind == 'forever' else kind
         if (declaration['abstract'] or declaration['substitution_group'] != tag(X, 'item')
                 or declaration['period_type'] != period_type or fact['nil'] and not declaration['nillable']):
-            kind_label = 'text' if text else 'scalar' if scalar else 'numeric'
+            kind_label = 'text' if text else 'scalar' if scalar or string_kind is not None else 'numeric'
             raise XBRLError(f'oim_{kind_label}_declaration_mismatch')
         dims = {'concept': _label(fact['concept'], aliases),
                 'entity': 'cik:' + context['identifier_lexical']}
         period = _period(context['period'])
         if period is not None:
             dims['period'] = period
-        if text:
+        if string_kind is not None:
             lexical = fact['lexical_value']
             if fact['nil'] and lexical:
                 raise XBRLError('oim_nil_text_fact_content')
-            value = None if fact['nil'] else lexical
+            value = None if fact['nil'] else _string_value(lexical, string_kind)
             # xBRL-XML §3.2 uses the in-scope XML declaration. Supported
             # plain instance facts are direct children of the root, and Inline
             # virtual facts retain their original in-scope language.
             language = fact['attributes'].get(XML_LANG, xml_language)
-            if language:
+            if text and language:
                 if not LANGUAGE.fullmatch(language):
                     raise XBRLError('oim_text_language_outside_profile')
                 dims['language'] = language.lower()

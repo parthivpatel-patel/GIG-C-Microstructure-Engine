@@ -393,6 +393,42 @@ class OimJson(unittest.TestCase):
         with self.assertRaisesRegex(XBRLError, 'oim_text_language_outside_profile'):
             convert_inline(**items)
 
+    def test_standard_string_derivations_control_whitespace_and_language(self):
+        from .test_inline_set import batch, doc, html
+
+        cases = (
+            ('normalizedString', '  North&#x9;  America ', '  North   America ', 'en-us'),
+            ('token', '  North&#x9;  America ', 'North America', 'en-us'),
+            ('language', '  Fr-CA ', 'Fr-CA', None),
+            ('Name', '  p:Region ', 'p:Region', None),
+            ('NCName', '  Région ', 'Région', None),
+        )
+        for kind, lexical, expected, language in cases:
+            with self.subTest(kind=kind):
+                def with_declaration(schema, period):
+                    return schema.replace(b'</s:schema>', (
+                        f'<s:element name="Value" type="x:{kind}ItemType" x:periodType="{period}" '
+                        'substitutionGroup="x:item"/></s:schema>').encode())
+
+                raw = xml(f'<g:Value contextRef="I" id="value" xml:lang="EN-us">{lexical}</g:Value>')
+                report, _ = convert(**entry(raw, with_declaration(declaration(), 'instant')))
+                inline = html('<ix:nonNumeric name="g:Value" contextRef="D" id="value" '
+                              f'xml:lang="EN-us">{lexical}</ix:nonNumeric>', resources=True)
+                inputs = batch([doc('derived.xhtml', inline)])
+                document = inputs['taxonomy_documents'][0]
+                document['raw'] = with_declaration(document['raw'], 'duration')
+                document['sha256'] = hashlib.sha256(document['raw']).hexdigest()
+                inline_report, _ = convert_inline(**inputs)
+                for result in (report, inline_report):
+                    fact = result['facts']['value']
+                    self.assertEqual(fact['value'], expected)
+                    self.assertEqual(fact['dimensions'].get('language'), language)
+                invalid = {'language': 'en_US', 'Name': '1bad', 'NCName': 'bad:name'}.get(kind)
+                if invalid is not None:
+                    with self.assertRaisesRegex(XBRLError, 'lexical'):
+                        convert(**entry(raw.replace(lexical.encode(), invalid.encode()),
+                                        with_declaration(declaration(), 'instant')))
+
     def test_standard_boolean_and_qname_items_preserve_value_space(self):
         raw = xml('<g:Flag contextRef="I" id="flag"> 1 </g:Flag>'
                   '<g:Code contextRef="I" id="code" xmlns:d="urn:authored:code">d:North</g:Code>'
