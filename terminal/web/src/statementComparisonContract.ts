@@ -62,22 +62,31 @@ function classify(old:Packet,next:Packet,a:AccountingRow|undefined,b:AccountingR
  if(strict&&(!calculationRolesAvailable||[...ac,...bc].some(c=>c.calculation?.status!=='CALCULATION_COMPATIBLE')))return ['CALCULATION_COMPATIBILITY_NOT_ESTABLISHED',false];
  const x=numeric(a.value),y=numeric(b.value);return [x[0]*y[1]===y[0]*x[1]?'REPORTED_NUMERIC_VALUE_UNCHANGED':'REPORTED_NUMERIC_VALUE_CHANGED',true];
 }
+function verifyFilingReceipts(entries:Packet[]){
+ const selected=new Map<string,string>(),retained=new Map<string,string>();
+ for(const packet of entries){
+  if(!packet.source)continue;
+  const {source_filing:source,admitted_parsed_sha256:admitted,original_parsed_sha256:original,dts_sha256:dts}=packet.accounting;
+  if(!source)bad();
+  const accession=source.accession,identity=comparisonCanonical([source,admitted,original,dts]);
+  if(selected.has(accession)&&selected.get(accession)!==identity)bad();
+  selected.set(accession,identity);
+  retained.set(accession,comparisonCanonical([source,admitted]));
+ }
+ for(const packet of entries)for(const receipt of packet.accounting.lineage?.sources??[]){
+  const {source,parsed_sha256}=receipt,accession=source.accession;
+  const identity=comparisonCanonical([source,parsed_sha256]);
+  if(retained.has(accession)&&retained.get(accession)!==identity)bad();
+  retained.set(accession,identity);
+ }
+}
 function sourceRelation(a:Packet,b:Packet){
  if(!a.source||!b.source)return 'SELECTED_ORIGINAL_SOURCE_UNAVAILABLE';
- const before=a.accounting.source_filing!,after=b.accounting.source_filing!;
- if(before.accession===after.accession){
-  if(!same(before,after)||a.accounting.admitted_parsed_sha256!==b.accounting.admitted_parsed_sha256||
-     a.accounting.original_parsed_sha256!==b.accounting.original_parsed_sha256||
-     a.accounting.dts_sha256!==b.accounting.dts_sha256)bad();
-  return 'SAME_SELECTED_FILING';
- }
+ const before=a.accounting.source_filing!.accession,after=b.accounting.source_filing!.accession;
+ if(before===after)return 'SAME_SELECTED_FILING';
  const lineage=b.accounting.lineage;
- const ancestor=lineage?.sources.slice(1).find(entry=>entry.source.accession===before.accession);
- if(ancestor){
-  if(!same(ancestor.source,before)||ancestor.parsed_sha256!==a.accounting.admitted_parsed_sha256)bad();
-  if(lineage?.status==='SUPPLIED_CHAIN_RESOLVED')return 'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN';
- }
- return 'INDEPENDENT_SELECTED_FILINGS';
+ return lineage?.status==='SUPPLIED_CHAIN_RESOLVED'&&lineage.sources.slice(1).some(entry=>entry.source.accession===before)
+  ?'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN':'INDEPENDENT_SELECTED_FILINGS';
 }
 const role=(s:Section|undefined):Role=>s?{presentation_role:s.presentation_role,accounting_role:s.accounting_role,...(s.context_scope?{context_scope:s.context_scope}:{}),...(s.calculation_role?{calculation_role:s.calculation_role}:{}),...(s.calculation_fact_scope?{calculation_fact_scope:s.calculation_fact_scope}:{}),...(s.period_selection?{period_selection:s.period_selection}:{})}:null;
 export async function verifyStatementComparison(raw:unknown,symbol:string,cik:string|null):Promise<StatementComparisonPacket>{
@@ -86,6 +95,7 @@ export async function verifyStatementComparison(raw:unknown,symbol:string,cik:st
  const p=parseStatementComparisonJson(comparisonCanonical(raw)) as StatementComparisonPacket;
  if(p.schema!=='gig.backend.statement_vintage_comparison.v1'||!['ORIGINAL_SOURCE_ADJACENT_VINTAGES_V1','ORIGINAL_SOURCE_CALCULATION_COMPATIBLE_VINTAGES_V2'].includes(p.profile)||p.instrument?.symbol!==symbol||!cik||p.instrument.cik!==cik||!['10-K','10-Q'].includes(p.form_family)||!Array.isArray(p.entries)||p.entries.length<1||p.entries.length>8||!Array.isArray(p.comparisons)||p.comparisons.length!==p.entries.length-1)bad();
  const entries:Packet[]=[];for(const value of p.entries){const packet=await verifySourceAccounting(value,symbol,cik);if(packet.collection_sha256!==p.collection_sha256||packet.accounting.form_family!==p.form_family||entries.length&&BigInt(packet.cutoff_ns)<=BigInt(entries.at(-1)!.cutoff_ns))bad();entries.push(packet)}
+ verifyFilingReceipts(entries);
  const comparisons:Comparison[]=[];let count=0;
  for(let index=0;index<entries.length-1;index++){const a=entries[index],b=entries[index+1],sections={} as Comparison['statements'];for(const kind of KINDS){const before=a.accounting.statements[kind],after=b.accounting.statements[kind],section:ComparisonSection={previous_status:before?.status??null,current_status:after?.status??null,previous_reason:before?before.reason:a.reason,current_reason:after?after.reason:b.reason,previous_role_binding:role(before),current_role_binding:role(after),status:'UNAVAILABLE_ADJACENT_VIEW',rows:[]};
  if(before&&after&&before.status==='AVAILABLE'&&after.status==='AVAILABLE'){section.status='ANALYZED_SOURCE_ROWS';const left=rows(before),right=rows(after),ac=calculations(before,a),bc=calculations(after,b),keys=[...new Set([...left.keys(),...right.keys()])].sort((x,y)=>{const xx=left.get(x)??right.get(x)!,yy=left.get(y)??right.get(y)!;return order(yy.end,xx.end)||order(yy.start??'',xx.start??'')||order(yy.row.concept,xx.row.concept)});
