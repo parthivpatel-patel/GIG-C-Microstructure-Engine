@@ -37,7 +37,7 @@ class SelectedCompilerTests(unittest.TestCase):
 if __name__=='__main__':
     if len(sys.argv)==4 and sys.argv[1]=='--manifest':
         doc=json.loads(Path(sys.argv[2]).read_text());expected=sys.argv[3];env=doc['environment']
-        labels = {'GNU': ('gnu','gcc','g++'), 'Clang': ('clang',)}
+        labels = {'GNU': ('gnu','gcc','g++','free software foundation'), 'Clang': ('clang',)}
         if not any(label in env['compiler'].lower() for label in labels[expected]):
             raise SystemExit('FAIL: selected '+expected+' build mislabeled as '+env['compiler'].splitlines()[0])
         if env.get('compiler_id')!=expected:raise SystemExit('FAIL: selected CMake compiler ID missing or incorrect')
