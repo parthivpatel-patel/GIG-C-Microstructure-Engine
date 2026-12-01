@@ -155,12 +155,20 @@ def _classify(old,new,left,right,roles_equal,left_calcs,right_calcs,
 def _source_relation(old,new):
  a=old['accounting'];b=new['accounting']
  if old['source']is None or new['source']is None:return 'SELECTED_ORIGINAL_SOURCE_UNAVAILABLE'
- before=a['source_filing']['accession'];after=b['source_filing']['accession']
- if before==after:return 'SAME_SELECTED_FILING'
+ before=a['source_filing']
+ after=b['source_filing']
+ if before['accession']==after['accession']:
+  if before!=after or any(a[key]!=b[key] for key in
+      ('admitted_parsed_sha256','original_parsed_sha256','dts_sha256')):
+   raise XBRLError('statement_comparison_conflicting_filing_identity')
+  return 'SAME_SELECTED_FILING'
  lineage=b['lineage']
- if lineage and lineage['status']=='SUPPLIED_CHAIN_RESOLVED'and any(
-    r['source']['accession']==before for r in lineage['sources'][1:]):
-  return 'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN'
+ if lineage:
+  for ancestor in lineage['sources'][1:]:
+   if ancestor['source']['accession']==before['accession']:
+    if ancestor['source']!=before or ancestor['parsed_sha256']!=a['admitted_parsed_sha256']:
+     raise XBRLError('statement_comparison_conflicting_ancestor_identity')
+    if lineage['status']=='SUPPLIED_CHAIN_RESOLVED':return 'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN'
  return 'INDEPENDENT_SELECTED_FILINGS'
 
 

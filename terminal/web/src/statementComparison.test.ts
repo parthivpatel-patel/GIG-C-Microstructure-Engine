@@ -15,7 +15,7 @@ const compiled=jsx.replace(/from (["'])([^"']+)\1/g,(_,_q:string,name:string)=>`
 const {StatementComparison,StatementComparisonView,readStatementComparison}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const generated=JSON.parse(execFileSync(process.env.GIG_TEST_PYTHON||'python3',[fileURLToPath(new URL('../../tests/statement_comparison_ui_fixtures.py',import.meta.url))],{encoding:'utf8',timeout:60000,maxBuffer:16*1024*1024})) as [string,StatementComparisonPacket][];
 const base=generated.find(([name])=>name==='changed')![1];
-async function resign(p:StatementComparisonPacket){const {sha256,...body}=p;void sha256;p.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(comparisonCanonical(body)))),b=>b.toString(16).padStart(2,'0')).join('');return p}
+async function resign<T extends {sha256:string}>(p:T){const {sha256,...body}=p;void sha256;p.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(comparisonCanonical(body)))),b=>b.toString(16).padStart(2,'0')).join('');return p}
 for(const [name,raw]of generated)test(`actual Python comparison -> strict admission -> React source table: ${name}`,async()=>{
  const packet:StatementComparisonPacket=await readStatementComparison(new Blob([JSON.stringify(raw)]),'AAPL','0000320193');const html=renderToStaticMarkup(createElement(StatementComparisonView,{packet}));assert.match(html,/aria-label="Admitted statement-vintage comparison"/);assert.match(html,/restatements are not established/);assert.match(html,/do not independently authenticate the issuer/);assert.ok(html.includes(packet.sha256));for(const entry of packet.entries){assert.ok(html.includes(entry.cutoff_ns));assert.ok(html.includes(entry.sha256));if(entry.accounting.source_filing)assert.ok(html.includes(entry.accounting.source_filing.origin))}for(const comparison of packet.comparisons.slice(0,1))for(const section of Object.values(comparison.statements))for(const row of section.rows){assert.ok(html.includes(row.status));for(const side of [row.previous,row.current])if(side){assert.ok(html.includes(side.source_sha256));assert.ok(html.includes(side.row_sha256))}}if(packet.comparisons.slice(0,1).some(c=>Object.values(c.statements).some(s=>s.rows.length))){assert.match(html,/scope="col"/);assert.match(html,/scope="row"/);assert.match(html,/tabindex="0"/)}
 });
@@ -29,6 +29,20 @@ test(`strict historical comparison rejects a re-signed value claim: ${scenario}`
  assert.equal(row.current?.reported_value,'30');
  row.status='REPORTED_NUMERIC_VALUE_UNCHANGED';
  row.reported_values_comparable=true;
+ await assert.rejects(verifyStatementComparison(await resign(packet),'AAPL','0000320193'));
+});
+test('individually admitted packets cannot disagree on the original ancestor identity',async()=>{
+ const packet=structuredClone(base);
+ const latest=packet.entries[1],lineage=latest.accounting.lineage!;
+ lineage.sources[1].parsed_sha256='0'.repeat(64);
+ await resign(lineage);
+ await resign(latest.accounting);
+ await resign(latest);
+ for(const section of Object.values(packet.comparisons[0].statements))for(const row of section.rows){
+  if(row.current)row.current.source_packet_sha256=latest.sha256;
+ }
+ const {verifySourceAccounting}=await import('./financialSourceContract.ts');
+ await verifySourceAccounting(latest,'AAPL','0000320193');
  await assert.rejects(verifyStatementComparison(await resign(packet),'AAPL','0000320193'));
 });
 test('unadmitted actual panel exposes accessible bounded control without invented rows',()=>{for(const cik of ['0000320193',null]){const html=renderToStaticMarkup(createElement(StatementComparison,{symbol:'AAPL',cik}));assert.match(html,/Open statement-vintage comparison export/);assert.match(html,/4 MiB/);assert.match(html,/aria-busy="false"/);assert.doesNotMatch(html,/<table/);if(!cik)assert.match(html,/disabled=""/);else assert.doesNotMatch(html,/disabled=""/)}});

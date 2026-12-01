@@ -421,6 +421,31 @@ class OimJson(unittest.TestCase):
             with self.subTest(error=error), self.assertRaisesRegex(XBRLError, error):
                 convert(**entry(raw.replace(text, replacement), schema))
 
+    def test_standard_binary_and_temporal_facts_validate_source_lexical_values(self):
+        cases = (
+            ('base64Binary', ' Y W E= ', 'YWE=', 'YWG=', 'typed_base64_binary_padding'),
+            ('hexBinary', ' aF00 ', 'aF00', 'aF0', 'typed_hex_binary_lexical'),
+            ('dateTime', ' 2024-02-29T24:00:00+14:00 ', '2024-02-29T24:00:00+14:00',
+             '2023-02-29T00:00:00', 'typed_temporal_calendar'),
+            ('duration', ' -P2Y5M3DT7.5S ', '-P2Y5M3DT7.5S', 'P2YT', 'typed_duration_lexical_subset'),
+        )
+        for kind, lexical, expected, invalid, diagnostic in cases:
+            with self.subTest(kind=kind):
+                schema = declaration().replace(b'</s:schema>', (
+                    f'<s:element name="Value" type="x:{kind}ItemType" x:periodType="instant" '
+                    'substitutionGroup="x:item" nillable="true"/></s:schema>').encode())
+                raw = xml(f'<g:Value contextRef="I" id="value">{lexical}</g:Value>'
+                          '<g:Value contextRef="I" id="nil" xsi:nil="true"/>')
+                report, receipt = convert(**entry(raw, schema))
+                row = report['facts']['value']
+                self.assertEqual(row['value'], expected)
+                self.assertIsNone(report['facts']['nil']['value'])
+                self.assertNotIn('unit', row['dimensions'])
+                self.assertNotIn('decimals', row)
+                self.assertEqual(set(receipt['fact_source_ids']), {'value', 'nil'})
+                with self.assertRaisesRegex(XBRLError, diagnostic):
+                    convert(**entry(raw.replace(lexical.encode(), invalid.encode()), schema))
+
     def test_original_xml_footnotes_keep_position_identity_language_and_links(self):
         candidate = xml_footnote_filing()
         report, receipt = convert(**candidate)
