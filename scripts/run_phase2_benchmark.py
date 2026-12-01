@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+from run_engine_baseline import compiler_metadata
+
 ROOT=Path(__file__).resolve().parents[1]
 
 def command(*args):
@@ -83,8 +85,8 @@ def main():
         commands=json.loads((build/'compile_commands.json').read_text())
         flags={k:v for k,v in cache.items() if k.startswith(('CMAKE_CXX_FLAGS','CMAKE_EXE_LINKER_FLAGS','GIG_'))}
         compiled=' '.join(x['command'] for x in commands)+' '+' '.join(flags.values())
-        if '-flto' in compiled or '-fsanitize' in compiled:
-            raise RuntimeError('timing build must exclude LTO and sanitizers')
+        if any(option in compiled for option in ('-flto', '-fsanitize', ' -pg')):
+            raise RuntimeError('timing build must exclude LTO, sanitizers and profiling instrumentation')
         exe=build/'benchmarks/gig_book_benchmark'
         raw=subprocess.run([str(exe),str(args.orders),str(args.repetitions),str(args.warmup),str(args.seed),str(output)],
                            cwd=ROOT,text=True,capture_output=True,check=True)
@@ -124,7 +126,7 @@ def main():
             'artifacts':artifacts,'raw_result_sha256':hashlib.sha256(body).hexdigest(),
             'environment':{'cpu':cpu,'architecture':platform.machine(),'kernel':platform.release(),'os_release':Path('/etc/os-release').read_text(),
                 'logical_cpus':os.cpu_count(),'affinity':sorted(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else None,
-                'compiler':command(cache['CMAKE_CXX_COMPILER'],'--version'),'cmake':command('cmake','--version'),
+                **compiler_metadata(build),'cmake':command('cmake','--version'),
                 'generator':cache.get('CMAKE_GENERATOR'),'build_type':cache['CMAKE_BUILD_TYPE'],'flags':flags,'compile_commands':commands,
                 'isolation':'shared cloud; uncontrolled scheduling/frequency','clock':'std::chrono::steady_clock','thread_count':1},
             'methodology':{'latency':'separate serial operation-wrapper service-time pass; timer/error/checksum/lifecycle overhead included; no arrival queue',
