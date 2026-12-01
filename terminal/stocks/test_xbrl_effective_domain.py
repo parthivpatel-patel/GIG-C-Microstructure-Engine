@@ -4,6 +4,7 @@ import unittest
 from .service import StockWorkspace
 from .test_xbrl_cross_role import ROLES, edited, fixture, inputs, proof, rehash
 from .test_xbrl_dimensions import arc
+from .test_xbrl_instance import NS
 from .xbrl_collection import FilingCollection
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, EMPTY_CUBE_PROFILE, corroborate
 from .xbrl_instance import XBRLError, selected_financials
@@ -99,8 +100,6 @@ class EffectiveDomain(unittest.TestCase):
 
     def test_converging_inheritance_respects_consecutive_role_states(self):
         from .test_xbrl_inherited_cross_role import fixture as inherited_fixture
-        from .test_xbrl_instance import NS
-
         entry = inherited_fixture(cubes=1, diamond=True)
         raw = entry['documents'][1]['raw']
         peer_to_assets = arc('domain-member', 'peer', 'assets').encode()
@@ -145,6 +144,54 @@ class EffectiveDomain(unittest.TestCase):
         edited(entry, 1, full.replace(prefix + locators, prefix + locators + peer_locator + recurring))
         with self.assertRaisesRegex(XBRLError, 'primary_cycle'):
             derive(entry)
+
+    def test_named_atomic_restrictions_are_replayed_from_original_schema(self):
+        from .test_xbrl_typed_hypercubes import fixture as typed_fixture
+
+        def original(base, lexical, attributes='', facet=''):
+            declarations = (
+                f'<s:simpleType name="CodeBase"><s:restriction base="s:{base}">'
+                f'{facet}</s:restriction></s:simpleType>'
+                '<s:simpleType name="CodeChild"><s:restriction base="g:CodeBase"/></s:simpleType>')
+            entry = typed_fixture(lexical, 'g:CodeChild', member_attrs=attributes, extra_types=declarations)
+            edited(entry, 0, entry['documents'][0]['raw'].replace(
+                b'<s:schema ', f'<s:schema xmlns:g="{NS}" '.encode(), 1))
+            edited(entry, 1, entry['documents'][1]['raw'].replace(
+                b'urn:authored:closed', b'http://www.xbrl.org/2003/role/link'))
+            return entry
+
+        cases = (
+            ('boolean', ' 1 ', '', 'BOOLEAN_LEXICAL_VALIDATED'),
+            ('QName', 'p:North', 'xmlns:p="urn:desk"', 'QNAME_LEXICAL_VALIDATED'),
+            ('hexBinary', '00ff', '', 'BINARY_LEXICAL_VALIDATED'),
+            ('date', '2024-02-29Z', '', 'TEMPORAL_LEXICAL_VALIDATED'),
+        )
+        for base, lexical, attributes, expected in cases:
+            with self.subTest(base=base):
+                entry = original(base, lexical, attributes, '<s:whiteSpace value="collapse"/>')
+                result = derive(entry)
+                receipt = proof(result)['facts'][0]['typed_members'][0]
+                validation = receipt['scalar_validation']
+                self.assertEqual(validation['validation'], expected)
+                self.assertTrue(validation['resolved_type'].endswith('}' + base))
+                self.assertEqual([part['type'].split('}')[1] for part in validation['restrictions']],
+                                 ['CodeChild', 'CodeBase'])
+                self.assertFalse(selected_financials(result)['history']['assets'])
+                validation['restrictions'].pop()
+                rehash(result)
+                with self.assertRaisesRegex(XBRLError, 'dimensional_result_contract'):
+                    selected_financials(result)
+
+        for base, lexical, facet, expected in (
+            ('boolean', 'true', '<s:whiteSpace value="replace"/>', 'whitespace_inheritance'),
+            ('boolean', 'TRUE', '', 'boolean_lexical'),
+            ('QName', 'unbound:North', '', 'qname_unbound_prefix'),
+            ('hexBinary', '0', '', 'hex_binary_lexical'),
+            ('date', '2023-02-29', '', 'temporal'),
+            ('boolean', 'false', '<s:pattern value="false"/>', 'scalar_semantics_unsupported'),
+        ):
+            with self.subTest(base=base, lexical=lexical, facet=facet), self.assertRaisesRegex(XBRLError, expected):
+                derive(original(base, lexical, facet=facet))
 
     def test_collection_admission_and_retained_proof_validation(self):
         entry = overlapping_domains()

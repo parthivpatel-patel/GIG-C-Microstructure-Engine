@@ -227,6 +227,30 @@ def _named_string(declared,definitions,types):
  return current,path,whitespace,minimum,highest
 
 
+# XML Schema Part 2 §§3.2.2, 3.2.7–3.2.17, 4.3.6: these atomic
+# datatypes have fixed collapse whitespace. Retain every named restriction
+# and fail closed on facets whose value-space rules are outside this profile.
+COLLAPSED_SCALARS = {*TEMPORAL_TYPES, *BINARY_TYPES, tag(XS, 'boolean'), tag(XS, 'QName')}
+
+
+def _named_collapsed_scalar(declared, definitions, types):
+ current=declared;path=[];seen=set()
+ while current not in COLLAPSED_SCALARS:
+  if current in seen or len(path)>=8:return None
+  seen.add(current)
+  entry=definitions.get(current)
+  if (entry is None or set(types.get(current,()))!={tag(XS,'simpleType')}
+      or entry['declaration']['unsupported'] or 'derivation'in entry['declaration']):
+   return None
+  record=entry['declaration']
+  if record['base'] is None or any(f['kind']!='whiteSpace' for f in record['facets']):return None
+  path.append({'type':current,**entry});current=record['base']
+ if not path:return None
+ if any(f['value']!='collapse' for row in path for f in row['declaration']['facets']):
+  raise XBRLError('typed_scalar_whitespace_inheritance')
+ return current,path
+
+
 def _scalar(member,domain,dts,types,*,profile=PROFILE):
  if type(member)is not dict or set(member)-{'name','attributes','namespaces','text','children','content_order'}or not {'name','attributes','namespaces','text','children'}<=set(member):raise XBRLError('typed_member_tree_contract')
  if type(member['name'])is not str or type(member['attributes'])is not dict or type(member['namespaces'])is not dict or type(member['text'])is not str or type(member['children'])is not list:raise XBRLError('typed_member_tree_contract')
@@ -256,6 +280,12 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
  if declared==tag(XS,'string'):return None,{'resolved_type':declared,'validation':'STRING_LEXICAL_RETAINED'}
  lexical=text.strip(' \t\r\n')
  if profile==TEMPORAL_PROFILE:
+  derived=_named_collapsed_scalar(declared,dts.get('type_declarations',{}),types)
+  if derived is not None:
+   base,path=derived
+   # Reuse the built-in lexical check after proving the restriction chain.
+   _,validation=_scalar(member,{**domain,'type':base},dts,types,profile=profile)
+   return None,{**validation,'declared_type':declared,'restrictions':path}
   if declared in TEMPORAL_TYPES:
    return None,{'resolved_type':declared,**_temporal(lexical,TEMPORAL_TYPES[declared])}
   if declared in BINARY_TYPES:
