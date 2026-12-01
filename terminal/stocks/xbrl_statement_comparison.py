@@ -152,23 +152,38 @@ def _classify(old,new,left,right,roles_equal,left_calcs,right_calcs,
          else'REPORTED_NUMERIC_VALUE_CHANGED'),True
 
 
-def _source_relation(old,new):
- a=old['accounting'];b=new['accounting']
- if old['source']is None or new['source']is None:return 'SELECTED_ORIGINAL_SOURCE_UNAVAILABLE'
- before=a['source_filing']
- after=b['source_filing']
- if before['accession']==after['accession']:
-  if before!=after or any(a[key]!=b[key] for key in
-      ('admitted_parsed_sha256','original_parsed_sha256','dts_sha256')):
+def _verify_filing_receipts(entries):
+ selected={}
+ retained={}
+ for packet in entries:
+  if packet['source'] is None:continue
+  accounting=packet['accounting']
+  source=accounting['source_filing']
+  accession=source['accession']
+  identity=(source,accounting['admitted_parsed_sha256'],accounting['original_parsed_sha256'],
+            accounting['dts_sha256'])
+  if selected.setdefault(accession,identity)!=identity:
    raise XBRLError('statement_comparison_conflicting_filing_identity')
-  return 'SAME_SELECTED_FILING'
- lineage=b['lineage']
- if lineage:
-  for ancestor in lineage['sources'][1:]:
-   if ancestor['source']['accession']==before['accession']:
-    if ancestor['source']!=before or ancestor['parsed_sha256']!=a['admitted_parsed_sha256']:
-     raise XBRLError('statement_comparison_conflicting_ancestor_identity')
-    if lineage['status']=='SUPPLIED_CHAIN_RESOLVED':return 'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN'
+  retained[accession]=identity[:2]
+ for packet in entries:
+  lineage=packet['accounting']['lineage']
+  if lineage is None:continue
+  for receipt in lineage['sources']:
+   source=receipt['source']
+   identity=(source,receipt['parsed_sha256'])
+   if retained.setdefault(source['accession'],identity)!=identity:
+    raise XBRLError('statement_comparison_conflicting_ancestor_identity')
+
+
+def _source_relation(old,new):
+ if old['source'] is None or new['source'] is None:return 'SELECTED_ORIGINAL_SOURCE_UNAVAILABLE'
+ before=old['accounting']['source_filing']['accession']
+ after=new['accounting']['source_filing']['accession']
+ if before==after:return 'SAME_SELECTED_FILING'
+ lineage=new['accounting']['lineage']
+ if lineage and lineage['status']=='SUPPLIED_CHAIN_RESOLVED' and any(
+    ancestor['source']['accession']==before for ancestor in lineage['sources'][1:]):
+  return 'EXPLICIT_SUPPLIED_AMENDMENT_CHAIN'
  return 'INDEPENDENT_SELECTED_FILINGS'
 
 
@@ -195,6 +210,7 @@ def company_statement_vintage_comparison(workspace,symbol,cutoffs,source_inputs,
    raise XBRLError('statement_comparison_instrument_changed')
   entries.append(packet)
   if len(canonical(entries))>MAX_OUTPUT:raise XBRLError('statement_comparison_output_budget')
+ _verify_filing_receipts(entries)
  comparisons=[];count=0;used_bytes=len(canonical(entries))
  for index,(old,new)in enumerate(zip(entries,entries[1:])):
   sections={}

@@ -31,14 +31,15 @@ test(`strict historical comparison rejects a re-signed value claim: ${scenario}`
  row.reported_values_comparable=true;
  await assert.rejects(verifyStatementComparison(await resign(packet),'AAPL','0000320193'));
 });
-test('individually admitted packets cannot disagree on the original ancestor identity',async()=>{
- const packet=structuredClone(base);
- const latest=packet.entries[1],lineage=latest.accounting.lineage!;
+for(const fixture of ['changed','sibling_amendments'])
+test(`individually admitted packets cannot disagree on original ancestor identity: ${fixture}`,async()=>{
+ const packet=structuredClone(generated.find(([name])=>name===fixture)![1]);
+ const latest=packet.entries.at(-1)!,lineage=latest.accounting.lineage!;
  lineage.sources[1].parsed_sha256='0'.repeat(64);
  await resign(lineage);
  await resign(latest.accounting);
  await resign(latest);
- for(const section of Object.values(packet.comparisons[0].statements))for(const row of section.rows){
+ for(const section of Object.values(packet.comparisons.at(-1)!.statements))for(const row of section.rows){
   if(row.current)row.current.source_packet_sha256=latest.sha256;
  }
  const {verifySourceAccounting}=await import('./financialSourceContract.ts');

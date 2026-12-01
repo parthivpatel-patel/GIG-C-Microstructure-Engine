@@ -33,6 +33,9 @@ def distinct_presentation_roles():
 def compare(*entries,cutoffs=None,inputs=None,bindings=None,**kw):
  w,i,b=prepared(*(entries or(recipe(),amendment())))
  return company_statement_vintage_comparison(w,'AAPL',cutoffs or[EARLY,LATE],i if inputs is None else inputs,b if bindings is None else bindings,**kw)
+def sibling_amendments():
+ return recipe(), amendment(), recipe(accession=C,form='10-K/A',filed='2024-03-01',
+                                      accepted_at=LATEST,amends_accession=A)
 def changes(result,kind='income_statement',transition=0):return result['comparisons'][transition]['statements'][kind]['rows']
 def change(result,concept='IssuerProfit',kind='income_statement',transition=0):
  return next(r for r in changes(result,kind,transition)if r['concept']=='{'+EXT+'}'+concept)
@@ -63,6 +66,26 @@ class StatementVintageComparison(unittest.TestCase):
   with patch(MODULE+'company_source_accounting', side_effect=conflicting):
    with self.assertRaisesRegex(XBRLError, 'statement_comparison_conflicting_ancestor_identity'):
     company_statement_vintage_comparison(workspace, 'AAPL', [EARLY, LATE], originals, bindings)
+
+ def test_nonadjacent_cutoffs_cannot_disagree_on_a_shared_ancestor_receipt(self):
+  from . import xbrl_statement_comparison as comparison
+  actual = comparison.company_source_accounting
+  cutoffs = [EARLY, LATE, LATEST]
+  result = compare(*sibling_amendments(), cutoffs=cutoffs)
+  self.assertEqual([v['source_relation'] for v in result['comparisons']],
+                   ['EXPLICIT_SUPPLIED_AMENDMENT_CHAIN', 'INDEPENDENT_SELECTED_FILINGS'])
+
+  def conflicting(*args, **kwargs):
+   packet = actual(*args, **kwargs)
+   if packet['accounting']['source_filing']['accession'] == C:
+    packet['accounting']['lineage']['sources'][1]['parsed_sha256'] = '0' * 64
+   return packet
+
+  with patch(MODULE+'company_source_accounting', side_effect=conflicting):
+   for selected_cutoffs in (cutoffs, cutoffs[1:]):
+    with self.subTest(cutoffs=selected_cutoffs):
+     with self.assertRaisesRegex(XBRLError, 'statement_comparison_conflicting_ancestor_identity'):
+      compare(*sibling_amendments(), cutoffs=selected_cutoffs)
 
  def test_same_accession_cannot_switch_original_identity_between_cutoffs(self):
   from . import xbrl_statement_comparison as comparison
