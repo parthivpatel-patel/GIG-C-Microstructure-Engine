@@ -206,7 +206,8 @@ class LiveIEX:
         return returned
     def symbol_limit(self):
         value=self.workspace.environment.get('GIG_ALPACA_LIVE_MAX_SYMBOLS','4')
-        if value not in ('1','2','3','4'):raise ValueError('live_invalid_symbol_limit')
+        if value not in tuple(str(i) for i in range(1,31)):
+            raise ValueError('live_invalid_symbol_limit')
         return int(value)
     def require(self):
         self.symbol_limit()
