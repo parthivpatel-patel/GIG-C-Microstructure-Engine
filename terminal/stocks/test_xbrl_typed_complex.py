@@ -293,6 +293,57 @@ class ComplexTypedAndV24Tests(unittest.TestCase):
                 allow_unusable=True, allow_negative_only=True, complex_typed=True,
             )
 
+    def test_v24_collection_ingestion_and_selected_financials_consumer_replay(self):
+        from .xbrl_collection import FilingCollection
+        from .xbrl_dimensions import COMPLEX_TYPED_CROSS_PLACEMENT_PROFILE as V24_PROFILE
+        from .xbrl_instance import selected_financials
+        schema = _build_schema(
+            linkbase_href='complex_def.xml',
+            extra_types=(
+                '<xs:complexType name="TrancheType"><xs:sequence>'
+                '<xs:element name="Series" type="xs:string"/>'
+                '<xs:element name="Rank" type="xs:integer"/>'
+                '</xs:sequence></xs:complexType>'
+            ),
+            extra_elements=(
+                '<xs:element name="Tranche" id="tranche" type="g:TrancheType"/>'
+                '<xs:element name="TrancheAxis" id="tranche_axis" abstract="true" '
+                'substitutionGroup="xbrldt:dimensionItem" xbrli:periodType="duration" '
+                'xbrldt:typedDomainRef="#tranche"/>'
+                '<xs:element name="CubeB" id="cube_b" abstract="true" '
+                'substitutionGroup="xbrldt:hypercubeItem" xbrli:periodType="duration"/>'
+            ),
+        )
+        def_lb = (
+            f'<link:linkbase xmlns:link="{L}" xmlns:xlink="{XL}" xmlns:xbrldt="{D}">'
+            f'<link:roleRef roleURI="{ROLE_B}" xlink:type="simple" xlink:href="complex.xsd#roleB"/>'
+            f'<link:definitionLink xlink:type="extended" xlink:role="{ROLE_B}">'
+            f'<link:loc xlink:type="locator" xlink:href="complex.xsd#rev" xlink:label="rev"/>'
+            f'<link:loc xlink:type="locator" xlink:href="complex.xsd#cube_b" xlink:label="cb"/>'
+            f'<link:loc xlink:type="locator" xlink:href="complex.xsd#tranche_axis" xlink:label="ta"/>'
+            f'<link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/all" xlink:from="rev" xlink:to="cb" xbrldt:closed="true" xbrldt:contextElement="segment"/>'
+            f'<link:definitionArc xlink:type="arc" xlink:arcrole="http://xbrl.org/int/dim/arcrole/hypercube-dimension" xlink:from="cb" xlink:to="ta"/>'
+            f'</link:definitionLink></link:linkbase>'
+        ).encode('utf-8')
+        raw = _build_instance(
+            '<xbrli:context id="C1"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier>'
+            '<xbrli:segment><xbrldi:typedMember dimension="g:TrancheAxis"><g:Tranche><g:Series>A</g:Series><g:Rank>1</g:Rank></g:Tranche></xbrldi:typedMember></xbrli:segment></xbrli:entity>'
+            '<xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>',
+            '<g:Revenues contextRef="C1" unitRef="USD" decimals="0">200</g:Revenues>',
+        )
+        col = FilingCollection('0000320193')
+        col.ingest_dts_batch(
+            [{'raw': raw, 'manifest': manifest(raw), 'concepts': selected_concepts(NS),
+              'instance_uri': INSTANCE_URI, 'documents': [doc(SCHEMA_URI, schema), doc(DEF_URI, def_lb)]}],
+            dimensional_profile=V24_PROFILE,
+        )
+        stored = next(iter(col._filings.values()))
+        self.assertEqual(stored['schema'], 'gig.sec.xbrl.dimensional_instance.v24')
+        self.assertEqual(stored['dts_corroboration']['dimensional_validation']['profile'], V24_PROFILE)
+        # Consumer-side selected_financials replays V24 validation without raw schema bytes!
+        fin = selected_financials(stored)
+        self.assertEqual(fin['xbrl_coverage']['dts_corroboration']['dimensional_validation']['profile'], V24_PROFILE)
+
 
 if __name__ == '__main__':
     unittest.main()

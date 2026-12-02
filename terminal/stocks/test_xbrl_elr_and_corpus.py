@@ -182,6 +182,37 @@ class ElrAndCorpusTests(unittest.TestCase):
         self.assertFalse(rep_b['corpus_complete_for_supplied_metadata'])
         self.assertEqual(rep_b['ambiguous_accessions'], ['0000320193-25-000010'])
 
+    def test_product_layer_corpus_completeness_and_analyze_dispatch(self):
+        from .service import StockWorkspace
+        from .financial_intelligence_product import company_corpus_completeness, admitted_filing_analysis
+        raw = (
+            f'<xbrli:xbrl xmlns:xbrli="{X}" xmlns:link="{L}" xmlns:xlink="{XL}" '
+            f'xmlns:xsi="{I}" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:g="{NS}">'
+            f'<link:schemaRef xlink:type="simple" xlink:href="{SCHEMA_URI}"/>'
+            f'<xbrli:context id="D24"><xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0000320193</xbrli:identifier></xbrli:entity>'
+            f'<xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>'
+            f'<xbrli:unit id="USD"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+            f'<g:Revenues contextRef="D24" unitRef="USD" decimals="0">1000</g:Revenues>'
+            f'</xbrli:xbrl>'
+        ).encode('utf-8')
+        ws = StockWorkspace()
+        col = FilingCollection('0000320193')
+        col.ingest_batch([{'raw': raw, 'manifest': manifest(raw, accession='0000320193-25-000010', form='10-K', filed='2025-02-01', accepted_at='2025-02-01T16:30:00Z'), 'concepts': selected_concepts(NS)}])
+        ws.xbrl_collections['AAPL'] = col
+        col_sha = col.page()['collection_sha256']
+        meta = {
+            'cik': '0000320193',
+            'receipt_sha256': 'b' * 64,
+            'filings': [{'accession': '0000320193-25-000010', 'form': '10-K', 'filed': '2025-02-01', 'accepted_at': '2025-02-01T16:30:00Z'}],
+        }
+        rep = company_corpus_completeness(ws, 'AAPL', meta, form_family='10-K', expected_collection_sha256=col_sha)
+        self.assertTrue(rep['corpus_complete_for_supplied_metadata'])
+        via_analyze = admitted_filing_analysis(
+            ws, 'AAPL', None, '10-K', 'corpus',
+            expected_collection_sha256=col_sha, submissions_metadata=meta, form_family='10-K',
+        )
+        self.assertEqual(via_analyze['sha256'], rep['sha256'])
+
 
 if __name__ == '__main__':
     unittest.main()
