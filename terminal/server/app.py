@@ -1041,10 +1041,11 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                 if native.itch_session is not None:raise ControlError('ITCH_SESSION_CONTROL','Select a non-ITCH dataset before connecting any source')
                 from terminal.providers.kraken import ProviderError
                 if value in (None,'kraken'):value={'provider':'kraken','instrument':'BTC/USD','depth':10}
+                allowed_depths=(10,25,100,500,1000) if isinstance(value,dict) and value.get('provider')=='kraken' else (10,)
                 if (type(value) is not dict or set(value)!={'provider','instrument','depth'}
                         or value['provider'] not in ('kraken','coinbase') or value['instrument'] not in ('BTC/USD','ETH/USD')
-                        or type(value['depth']) is not int or value['depth']!=10):
-                    raise ControlError('INVALID_PROVIDER','expected configured Kraken/Coinbase BTC/USD or ETH/USD display depth10; no URLs')
+                        or type(value['depth']) is not int or value['depth'] not in allowed_depths):
+                    raise ControlError('INVALID_PROVIDER','expected configured Kraken/Coinbase BTC/USD or ETH/USD supported depth; no URLs')
                 native.mode='LIVE';native.playing=False
                 try:await feed.start(value['instrument'],provider=value['provider'])
                 except ProviderError:

@@ -86,6 +86,12 @@ class Semantics(unittest.TestCase):
    with self.assertRaises(ValueError):await c.start(['AAPL','NVDA'])
    with self.assertRaises(ValueError):await c.start(['AAPL'],['paid_sip'])
    with self.assertRaises(ValueError):await c.start(['AAPL'],['bars'])
+   c.workspace.environment['GIG_ALPACA_LIVE_MAX_SYMBOLS']='30'
+   self.assertEqual(c.symbol_limit(),30)
+   for bad in ('0','31','abc'):
+    c.workspace.environment['GIG_ALPACA_LIVE_MAX_SYMBOLS']=bad
+    with self.assertRaises(ValueError):c.symbol_limit()
+   c.workspace.environment['GIG_ALPACA_LIVE_MAX_SYMBOLS']='1'
    self.assertIsNone(c.task)
   asyncio.run(run())
  def test_source_timestamp_receive_time_and_clock_warning(self):
