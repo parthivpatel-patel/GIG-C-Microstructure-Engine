@@ -490,6 +490,8 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
             require_observed_provenance=False,
         )
         self.assertTrue(cb['qualified'])
+        self.assertTrue(cb['acquisition']['passed'])
+        self.assertTrue(cb['shutdown']['clean'])
         self.assertEqual(cb['deployment_scope'], 'local')
         self.assertGreaterEqual(cb['snapshots'], 1)
         self.assertGreaterEqual(cb['updates'], 1)
@@ -497,6 +499,211 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cb['has_midprice'])
         self.assertFalse(cb['recording_enabled'])
         self.assertFalse(cb['raw_provider_data_emitted'])
+
+    async def test_websocket_close_delay_aborts_transport_within_bounded_time(self):
+        from unittest.mock import patch
+        from .kraken import _close_websocket, live_messages as kraken_live
+        from .coinbase_transport import live_messages as coinbase_live
+
+        class FakeTransport:
+            def __init__(self):
+                self.aborted = False
+
+            def abort(self):
+                self.aborted = True
+
+        class HungCloseWS:
+            def __init__(self):
+                self.transport = FakeTransport()
+                self.close_called = False
+
+            async def close(self):
+                self.close_called = True
+                await asyncio.Event().wait()
+
+        ws = HungCloseWS()
+        started = asyncio.get_running_loop().time()
+        await _close_websocket(ws, timeout=0.05)
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertTrue(ws.close_called)
+        self.assertTrue(ws.transport.aborted)
+        self.assertLess(elapsed, 0.5)
+
+        # Verify both Kraken and Coinbase live_messages configure close_timeout=1.
+        recorded_kwargs = []
+
+        class RecordingConnector:
+            def __init__(self, *args, **kwargs):
+                recorded_kwargs.append(kwargs)
+                self.transport = FakeTransport()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def send(self, value):
+                return None
+
+            async def recv(self):
+                return '{"channel":"heartbeat"}'
+
+            async def close(self):
+                return None
+
+        perm = Permission(
+            docs_reviewed=True,
+            private_display_approved=True,
+            local_processing_approved=True,
+            deployment_scope='local',
+            evidence_reference='local-test',
+        )
+        with patch('websockets.asyncio.client.connect', RecordingConnector):
+            ks = kraken_live(perm, stop=asyncio.Event(), symbol='BTC/USD')
+            await anext(ks)
+            await ks.aclose()
+            cs = coinbase_live(perm, stop=asyncio.Event(), symbol='BTC/USD')
+            await anext(cs)
+            await cs.aclose()
+        self.assertEqual([kw['close_timeout'] for kw in recorded_kwargs], [1, 1])
+
+    async def test_cancellation_during_active_reception_retires_worker_cleanly(self):
+        closed = asyncio.Event()
+
+        async def active_stream(*args, **kwargs):
+            try:
+                yield book()
+                while True:
+                    await asyncio.sleep(0.01)
+                    yield book([('100', '3')], [('101', '2')], kind='update')
+            finally:
+                closed.set()
+
+        feed = FeedSupervisor(environment=LOCAL_KRAKEN_ENV, transport=active_stream, shutdown_seconds=1.0)
+        await feed.start(provider='kraken')
+        for _ in range(100):
+            if feed.messages >= 2:
+                break
+            await asyncio.sleep(0.01)
+        self.assertGreaterEqual(feed.messages, 2)
+        await feed.close()
+        self.assertTrue(closed.is_set())
+        self.assertIsNone(feed.retired)
+        self.assertFalse(feed.view()['feed']['retired_worker_pending'])
+
+    async def test_worker_shutdown_failure_preserves_acquisition_and_fails_qualification(self):
+        release = asyncio.Event()
+
+        async def hung_cleanup_stream(*args, **kwargs):
+            try:
+                yield book()
+                yield book([('100', '3')], [('101', '2')], kind='update')
+                await asyncio.Event().wait()
+            finally:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        continue
+
+        try:
+            res = await qualify_provider(
+                'kraken',
+                seconds=1.0,
+                execute=True,
+                environment=LOCAL_KRAKEN_ENV,
+                transport=hung_cleanup_stream,
+                require_observed_provenance=False,
+                shutdown_seconds=0.05,
+            )
+            self.assertFalse(res['qualified'])
+            self.assertTrue(res['acquisition']['passed'])
+            self.assertGreaterEqual(res['acquisition']['snapshots'], 1)
+            self.assertGreaterEqual(res['acquisition']['updates'], 1)
+            self.assertTrue(res['acquisition']['has_spread'])
+            self.assertTrue(res['acquisition']['has_midprice'])
+            self.assertFalse(res['shutdown']['clean'])
+            self.assertEqual(res['shutdown']['reason'], 'worker_shutdown_pending')
+            self.assertTrue(res['shutdown']['retired_worker_pending'])
+            self.assertEqual(res['diagnostic_category'], 'worker_shutdown_pending')
+            self.assertFalse(res['raw_provider_data_emitted'])
+        finally:
+            release.set()
+            await asyncio.sleep(0.02)
+
+    async def test_provider_failure_with_clean_shutdown_still_tests_second_provider(self):
+        async def bad_kraken(*args, **kwargs):
+            yield json.dumps({
+                'channel': 'status',
+                'type': 'update',
+                'data': [{'api_version': 'v2', 'connection_id': 1, 'system': 'online', 'version': '2.0.0', 'bad': 'x'}],
+            })
+
+        async def good_coinbase(*args, **kwargs):
+            yield json.dumps(SNAP)
+            yield json.dumps(UPDATE)
+            await asyncio.Event().wait()
+
+        env = {**LOCAL_KRAKEN_ENV, **LOCAL_COINBASE_ENV}
+        report = await run_qualification(
+            ('kraken', 'coinbase'),
+            seconds=2.0,
+            execute=True,
+            environment=env,
+            transports={'kraken': bad_kraken, 'coinbase': good_coinbase},
+            require_observed_provenance=False,
+        )
+        self.assertFalse(report['all_qualified'])
+        kr, cb = report['results']
+        self.assertFalse(kr['qualified'])
+        self.assertFalse(kr['acquisition']['passed'])
+        self.assertTrue(kr['shutdown']['clean'])
+        self.assertFalse(kr['shutdown']['retired_worker_pending'])
+        self.assertTrue(cb['qualified'])
+        self.assertTrue(cb['acquisition']['passed'])
+        self.assertTrue(cb['shutdown']['clean'])
+
+    async def test_unconfirmed_prior_cleanup_skips_second_provider_safely(self):
+        release = asyncio.Event()
+        coinbase_called = []
+
+        async def hung_kraken(*args, **kwargs):
+            try:
+                yield book()
+                yield book([('100', '3')], [('101', '2')], kind='update')
+                await asyncio.Event().wait()
+            finally:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        continue
+
+        async def coinbase_should_not_run(*args, **kwargs):
+            coinbase_called.append(1)
+            yield json.dumps(SNAP)
+
+        env = {**LOCAL_KRAKEN_ENV, **LOCAL_COINBASE_ENV}
+        try:
+            report = await run_qualification(
+                ('kraken', 'coinbase'),
+                seconds=1.0,
+                execute=True,
+                environment=env,
+                transports={'kraken': hung_kraken, 'coinbase': coinbase_should_not_run},
+                require_observed_provenance=False,
+                shutdown_seconds=0.05,
+            )
+            self.assertFalse(report['all_qualified'])
+            kr, cb = report['results']
+            self.assertTrue(kr['shutdown']['retired_worker_pending'])
+            self.assertEqual(coinbase_called, [])
+            self.assertFalse(cb['qualified'])
+            self.assertEqual(cb['diagnostic_category'], 'skipped_prior_provider_cleanup_unconfirmed')
+        finally:
+            release.set()
+            await asyncio.sleep(0.02)
 
 
 if __name__ == '__main__':
