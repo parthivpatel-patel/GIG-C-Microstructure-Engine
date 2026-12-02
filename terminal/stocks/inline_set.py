@@ -313,40 +313,63 @@ def _value_chain(node,location,continuations,used,*,nonnumeric,plain=False):
  return text,segments
 
 
-def _footnote_relationships(footnotes,relationships,source_facts,selected_facts):
+EXPLANATORY_ARCROLE='http://www.xbrl.org/2009/arcrole/fact-explanatoryFact'
+
+
+def _footnote_relationships(footnotes,relationships,source_facts,selected_facts,*,explanatory_facts=False):
  # Inline XBRL 1.1 §§6 and 13.2: the fact's target determines which
  # XBRL instance gets the footnote resource. Validate the whole IXDS first.
  notes={note['id']:note for note in footnotes}
- linked=set();selected_notes=set();arcs=[];seen=set()
+ linked=set();selected_notes=set();arcs=[];explanatory=[];seen=set();explanatory_seen=set()
+ components={}
+ def component(fact):
+  while fact in components:fact=components[fact]
+  return fact
+ allowed_arcroles=(FOOTNOTE_ARCROLE,EXPLANATORY_ARCROLE) if explanatory_facts else (FOOTNOTE_ARCROLE,)
  for node,location in relationships:
   attrs=node.attrs
+  arcrole=attrs.get('arcrole',FOOTNOTE_ARCROLE)
   if (set(attrs)-{'fromRefs','toRefs','arcrole','linkRole','order'} or node.children or node.text().strip() or
-      attrs.get('arcrole',FOOTNOTE_ARCROLE)!=FOOTNOTE_ARCROLE or
+      arcrole not in allowed_arcroles or
       attrs.get('linkRole',FOOTNOTE_LINK_ROLE)!=FOOTNOTE_LINK_ROLE):
    raise XBRLError('inline_set_footnote_relationship_profile')
+  is_note=arcrole==FOOTNOTE_ARCROLE
   sources=re.split(r'[ \t\r\n]+',attrs.get('fromRefs','').strip(' \t\r\n'))
   targets=re.split(r'[ \t\r\n]+',attrs.get('toRefs','').strip(' \t\r\n'))
   order=attrs.get('order')
   if order is not None and not re.fullmatch(r'[+-]?(?:[0-9]{1,24}(?:\.[0-9]{0,12})?|\.[0-9]{1,12})',order):
    raise XBRLError('inline_set_footnote_relationship_order')
+  allowed_targets=notes if is_note else source_facts
   if (not 1<=len(sources)<=32 or len(set(sources))!=len(sources) or
       any(not NCNAME.fullmatch(key) or key not in source_facts for key in sources) or
-      not 1<=len(targets)<=32 or len(set(targets))!=len(targets) or any(key not in notes for key in targets)):
+      not 1<=len(targets)<=32 or len(set(targets))!=len(targets) or
+      any(not NCNAME.fullmatch(key) or key not in allowed_targets for key in targets)):
    raise XBRLError('inline_set_footnote_relationship_endpoints')
   for source in sources:
    for target in targets:
     key=(source,target)
-    if key in seen:raise XBRLError('inline_set_footnote_relationship_duplicate')
-    seen.add(key);linked.add(target)
-    if len(seen)>256:raise XBRLError('inline_set_footnote_relationship_budget')
-    if source in selected_facts:
+    pairs=seen if is_note else explanatory_seen
+    if key in pairs:raise XBRLError('inline_set_footnote_relationship_duplicate')
+    if not is_note:
+     start,end=component(source),component(target)
+     if start==end:raise XBRLError('inline_set_explanatory_fact_cycle')
+     components[start]=end
+    pairs.add(key)
+    if is_note:linked.add(target)
+    if len(seen)+len(explanatory_seen)>256:raise XBRLError('inline_set_footnote_relationship_budget')
+    if is_note and source in selected_facts:
      arcs.append({'source_fact_id':selected_facts[source],'footnote_id':target,'order':order,'source':location})
      selected_notes.add(target)
+    elif not is_note and (source in selected_facts or target in selected_facts):
+     if source not in selected_facts or target not in selected_facts:
+      raise XBRLError('inline_set_explanatory_fact_cross_target')
+     explanatory.append({'source_fact_id':selected_facts[source],'target_fact_id':selected_facts[target],'order':order,'source':location})
  if notes.keys()!=linked:raise XBRLError('inline_set_unlinked_footnote_unsupported')
- if not arcs:return None
+ if not arcs and not explanatory:return None
  core={'schema':'gig.sec.inline_text_footnotes.v1','arcrole':FOOTNOTE_ARCROLE,
        'link_role':FOOTNOTE_LINK_ROLE,'notes':[n for n in footnotes if n['id'] in selected_notes],
        'relationships':arcs}
+ if explanatory:core['explanatory_relationships']=explanatory
  return {**core,'sha256':digest(core)}
 
 
@@ -416,7 +439,7 @@ def _target_reference_blocks(blocks):
  return root_id
 
 
-def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None,plain_footnotes=False,preserve_text_language=False):
+def parse_document_set(documents,concepts,*,allow_observed=False,transformation_profile=None,target_name=None,plain_footnotes=False,preserve_text_language=False,explanatory_facts=False,preserve_fact_namespaces=False):
  # None retains the legacy default-only profile. An explicit empty string selects
  # the default target of a multi-target set, while an NCName selects a named target.
  if target_name is not None and (type(target_name)is not str or target_name and not NCNAME.fullmatch(target_name)):
@@ -637,7 +660,7 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
                   for fact in result['facts'] if 'id'in fact['attributes']}
   selected_facts.update({row['source']['id']:row['source_fact_id']
                          for row in fractions if row['source']['id'] is not None})
-  footprint=_footnote_relationships(footnotes,relationship_nodes,source_facts,selected_facts)
+  footprint=_footnote_relationships(footnotes,relationship_nodes,source_facts,selected_facts,explanatory_facts=explanatory_facts)
   if footprint is not None:result['document_set']['footnotes']=footprint
  if transformation_profile is not None:
   result['document_set']['transformation_profile']=transformation_profile
@@ -649,4 +672,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    'Bounded Registry3 numeric functions only;not complete registry conformance')
  result['completeness']='BOUNDED_SUPPLIED_INLINE_SET_NOT_COMPLETE_SCHEMA_DRS_STATEMENTS_OR_HISTORY'
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('inline_set_output_budget')
- result['canonical_sha256']=digest(result);return result
+ result['canonical_sha256']=digest(result)
+ if preserve_fact_namespaces:
+  fact_namespaces={fact['source_fact_id']:{k or '':v for k,v in virtual.children[fact['ordinal']].ns}for fact in result['facts']}
+  return result,fact_namespaces
+ return result

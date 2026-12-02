@@ -1,10 +1,10 @@
 """Bounded private XBRL-XML to xBRL-JSON conversion over original bytes.
 
 XBRL-XML §§2–3 and xBRL-JSON §§4–5, 2021 recommendations corrected 2023-04-19.
-Original XML and Inline support bounded numeric and standard string-family facts.
-Original XML additionally supports standard Boolean, QName, binary and temporal items.
-Original XML and Inline also admit standard plain-text footnotes.
-Original XML admits same-document explanatory fact links.
+Original XML and Inline support bounded numeric, standard string-family, Boolean,
+QName, SQName, anyURI, binary and temporal facts, including named simpleContent
+restrictions and OIM-supported DTR item types. Original XML and Inline also admit
+standard plain-text footnotes and same-target explanatory fact links.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -15,8 +15,11 @@ from .xbrl_binding import bind_declarations
 from .xbrl_dimensions import EFFECTIVE_DOMAIN_PROFILE, corroborate
 from .xbrl_dts import discover, discover_inline_set
 from .xbrl_instance import I, ISO, L, X, XL, XBRLError, _interpret_instance, canonical, digest, parse_xml, tag, validate_manifest
-from .xbrl_typed_dimensions import BINARY_TYPES, TEMPORAL_TYPES, _binary_value, _qname_value, _string_value, _temporal
-from .xbrl_types import BOUNDS_PROFILE, INTEGER_BOUNDS, XS, _numeric_unit_check, _resolve, _value_check
+from .xbrl_typed_dimensions import (
+    ANY_URI_TYPE, BINARY_TYPES, DATE_UNION_TYPE, TEMPORAL_TYPES, _any_uri_value,
+    _binary_value, _date_union, _qname_value, _source_type_facets, _string_value, _temporal, _xsd_pattern,
+)
+from .xbrl_types import BOUNDS_PROFILE, FRACTION_TYPE, INTEGER_BOUNDS, LENGTH_FACETS, XS, _numeric_unit_check, _resolve, _value_check, fraction_type_path
 
 DOCUMENT_TYPE = 'https://xbrl.org/2021/xbrl-json'
 CIK_SCHEME = 'http://www.sec.gov/CIK'
@@ -29,11 +32,16 @@ STRING_ITEMS = {tag(X, name + 'ItemType'): name for name in
 # OIM 1.0 REC §3.3 excludes xs:language, xs:Name and their derived
 # types from text facts. XSD 1.0 derives NCName by restriction of Name.
 LANGUAGE_BEARING_ITEMS = {'string', 'normalizedString', 'token'}
+DTR_NAMESPACE = re.compile(r'https?://www\.xbrl\.org/dtr/type/.+\Z')
+DTR_NO_LANG_ITEMS = {'domainItemType': 'string', 'noLangStringItemType': 'string', 'noLangTokenItemType': 'token'}
+DTR_SQNAME_ITEMS = {'SQNameItemType': False, 'SQNamesItemType': True}
 BOOLEAN_ITEM = tag(X, 'booleanItemType')
 QNAME_ITEM = tag(X, 'QNameItemType')
+ANY_URI_ITEM = tag(X, 'anyURIItemType')
+DATETIME_UNION_ITEM = tag(X, 'dateTimeItemType')
 BINARY_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in BINARY_TYPES.values()}
-TEMPORAL_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in TEMPORAL_TYPES.values()}
-SCALAR_ITEMS = {BOOLEAN_ITEM, QNAME_ITEM} | BINARY_ITEMS.keys() | TEMPORAL_ITEMS.keys()
+TEMPORAL_ITEMS = {tag(X, kind + 'ItemType'): kind for kind in TEMPORAL_TYPES.values() if kind != 'dateTime'}
+SCALAR_ITEMS = {BOOLEAN_ITEM, QNAME_ITEM, ANY_URI_ITEM, DATETIME_UNION_ITEM} | BINARY_ITEMS.keys() | TEMPORAL_ITEMS.keys()
 FOOTNOTE_LINK = tag(L, 'footnoteLink')
 ARCROLE_REF = tag(L, 'arcroleRef')
 FOOTNOTE_ROLE = 'http://www.xbrl.org/2003/role/footnote'
@@ -52,8 +60,242 @@ TEXT_FACT_ATTRIBUTES = {'id', 'contextRef', XML_LANG, tag(I, 'nil')}
 OIM_STRING_TYPES = {tag(XS, name) for name in ('normalizedString', 'token', 'language', 'Name', 'NCName')}
 OIM_BINARY_TYPES = {tag(XS, name) for name in ('hexBinary', 'base64Binary')}
 OIM_NIL_TYPES = OIM_STRING_TYPES | OIM_BINARY_TYPES | set(TEMPORAL_TYPES) | {
-    tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}
+    ANY_URI_TYPE, DATE_UNION_TYPE,
+    *(tag(XS, name) for name in INTEGER_BOUNDS.keys() | {'decimal', 'string', 'boolean', 'QName'}),
 }
+
+
+def _dtr_local(type_name):
+    if type(type_name) is not str or not type_name.startswith('{'):
+        return None
+    namespace, local = type_name[1:].split('}', 1)
+    return local if DTR_NAMESPACE.fullmatch(namespace) else None
+
+
+def _sqname_token(token, namespaces, aliases):
+    # OIM Common §3.1: prefix:localname separated at first colon; prefix is NCName
+    # bound in in-scope namespaces, localname is any non-whitespace string (may be empty).
+    if not token or ':' not in token or any(ch in ' \t\r\n' for ch in token):
+        raise XBRLError('oimce:invalidSQName')
+    prefix, local = token.split(':', 1)
+    if not NCNAME.fullmatch(prefix):
+        raise XBRLError('oimce:invalidSQName')
+    namespace = XML if prefix == 'xml' else namespaces.get(prefix)
+    if not namespace or prefix == 'xmlns':
+        raise XBRLError('oimce:unboundPrefix')
+    if not NAMESPACE_URI.fullmatch(namespace):
+        raise XBRLError('oim_qname_outside_profile')
+    alias = aliases.setdefault(namespace, RESERVED.get(namespace, f'ns{len(aliases) + 1}'))
+    return alias + ':' + local
+
+
+def _sqname_value(lexical, namespaces, aliases, *, multi):
+    collapsed = re.sub(r'[ \t\r\n]+', ' ', lexical).strip(' ')
+    if multi:
+        if not collapsed:
+            return ''
+        return ' '.join(_sqname_token(part, namespaces, aliases) for part in collapsed.split(' '))
+    if ' ' in collapsed:
+        raise XBRLError('oimce:invalidSQName')
+    return _sqname_token(collapsed, namespaces, aliases)
+
+
+def _resolve_nonnumeric_type(declared_type, source_facets):
+    """Resolve standard, DTR or simpleContent-restricted non-numeric item types."""
+    current = declared_type
+    chain = []
+    seen = set()
+    exclude_language = False
+    while True:
+        if type(current) is not str or current in seen or len(chain) >= 8:
+            return None
+        seen.add(current)
+        dtr = _dtr_local(current)
+        if dtr in DTR_NO_LANG_ITEMS:
+            exclude_language = True
+            entry = source_facets.get(current)
+            if entry is None:
+                return {'family': 'string', 'kind': DTR_NO_LANG_ITEMS[dtr], 'text': False, 'chain': chain}
+            if entry['kind'] != 'simpleContent':
+                return None
+            chain.append(entry)
+            current = entry['base']
+            continue
+        if dtr in DTR_SQNAME_ITEMS:
+            return {'family': 'sqname', 'multi': DTR_SQNAME_ITEMS[dtr], 'text': False, 'chain': chain}
+        if dtr == 'dateTimeItemType':
+            return {'family': 'temporal', 'kind': 'dateTime', 'text': False, 'chain': chain}
+        if dtr in ('prefixedContentItemType', 'PrefixedContentItemType'):
+            raise XBRLError('oime:unsupportedConceptDataType')
+        if current in STRING_ITEMS:
+            kind = STRING_ITEMS[current]
+            return {'family': 'string', 'kind': kind,
+                    'text': kind in LANGUAGE_BEARING_ITEMS and not exclude_language, 'chain': chain}
+        if current == BOOLEAN_ITEM:
+            return {'family': 'boolean', 'text': False, 'chain': chain}
+        if current == QNAME_ITEM:
+            return {'family': 'qname', 'text': False, 'chain': chain}
+        if current == ANY_URI_ITEM:
+            return {'family': 'anyURI', 'text': False, 'chain': chain}
+        if current == DATETIME_UNION_ITEM:
+            return {'family': 'dateUnion', 'text': False, 'chain': chain}
+        if current in BINARY_ITEMS:
+            return {'family': 'binary', 'kind': BINARY_ITEMS[current], 'text': False, 'chain': chain}
+        if current in TEMPORAL_ITEMS:
+            return {'family': 'temporal', 'kind': TEMPORAL_ITEMS[current], 'text': False, 'chain': chain}
+        entry = source_facets.get(current)
+        if entry is None or entry['kind'] != 'simpleContent':
+            return None
+        chain.append(entry)
+        current = entry['base']
+
+
+def _apply_nonnumeric_facets(lexical, resolved, namespaces):
+    """Apply inherited XSD whiteSpace, length, pattern and enumeration facets (base-to-derived)."""
+    family = resolved['family']
+    chain = resolved['chain']
+    ranks = {'preserve': 0, 'replace': 1, 'collapse': 2}
+    if family == 'string':
+        kind = resolved['kind']
+        whitespace = {'string': 'preserve', 'normalizedString': 'replace'}.get(kind, 'collapse')
+        fixed_ws = kind not in ('string', 'normalizedString')
+    else:
+        whitespace = 'collapse'
+        fixed_ws = True
+    lengths = {}
+    fixed_lengths = {}
+    minimum, highest = 0, None
+    patterns = []
+    enum_sets = []
+    for step in reversed(chain):
+        facets = step['facets']
+        kinds = {f['kind'] for f in facets}
+        if 'length' in kinds and kinds & {'minLength', 'maxLength'}:
+            raise XBRLError('oim_derived_length_facet_combination')
+        step_patterns = []
+        step_enums = []
+        for facet in facets:
+            fkind = facet['kind']
+            fval = facet['value']
+            if fkind == 'whiteSpace':
+                if fval not in ranks or ranks[fval] < ranks[whitespace] or fixed_ws and fval != whitespace:
+                    raise XBRLError('oim_derived_whitespace_inheritance')
+                whitespace = fval
+                fixed_ws = fixed_ws or facet.get('fixed', False)
+            elif fkind in LENGTH_FACETS:
+                if family == 'qname':
+                    raise XBRLError('oim_qname_length_facet_outside_profile')
+                token = fval.strip(' \t\r\n')
+                if not re.fullmatch(r'\+?[0-9]{1,7}', token):
+                    raise XBRLError('oim_derived_length_facet')
+                bound = int(token)
+                if ((fkind in fixed_lengths and fixed_lengths[fkind] != bound) or
+                        (fkind == 'length' and fkind in lengths and lengths[fkind] != bound) or
+                        (fkind == 'minLength' and bound < lengths.get(fkind, 0)) or
+                        (fkind == 'maxLength' and bound > lengths.get(fkind, bound))):
+                    raise XBRLError('oim_derived_length_inheritance')
+                lengths[fkind] = bound
+                if facet.get('fixed'):
+                    fixed_lengths[fkind] = bound
+            elif fkind == 'pattern':
+                step_patterns.append(_xsd_pattern(fval))
+            elif fkind == 'enumeration':
+                step_enums.append((fval, facet['namespaces']))
+        minimum = max(0, lengths.get('minLength', 0), lengths.get('length', 0))
+        ceilings = [lengths[k] for k in ('maxLength', 'length') if k in lengths]
+        highest = min(ceilings) if ceilings else None
+        if highest is not None and minimum > highest:
+            raise XBRLError('oim_derived_length_inheritance')
+        if step_patterns:
+            patterns.append(step_patterns)
+        if step_enums:
+            enum_sets.append(step_enums)
+
+    if whitespace == 'collapse':
+        normalized = re.sub(r'[ \t\r\n]+', ' ', lexical).strip(' ')
+    elif whitespace == 'replace':
+        normalized = re.sub(r'[\t\r\n]', ' ', lexical)
+    else:
+        normalized = lexical
+
+    for branch_group in patterns:
+        if not any(regex.fullmatch(normalized) for regex in branch_group):
+            raise XBRLError('oim_derived_pattern_violation')
+
+    if family == 'string':
+        value = _string_value(lexical, resolved['kind'], whitespace)
+        measured = len(value)
+    elif family == 'boolean':
+        if normalized not in ('true', 'false', '1', '0'):
+            raise XBRLError('oim_boolean_lexical')
+        value = normalized
+        measured = len(value)
+    elif family == 'anyURI':
+        value = _any_uri_value(lexical)
+        measured = len(value)
+    elif family == 'dateUnion':
+        _date_union(normalized)
+        value = normalized
+        measured = len(value)
+    elif family == 'temporal':
+        _temporal(normalized, resolved['kind'])
+        value = normalized
+        measured = len(value)
+    elif family == 'binary':
+        info = _binary_value(lexical, resolved['kind'])
+        value = re.sub(r'[ \t\r\n]+', '', lexical) if resolved['kind'] == 'base64Binary' else normalized
+        measured = info['decoded_bytes']
+    elif family == 'qname':
+        value = _qname_value(normalized, namespaces)
+        measured = None
+    else:
+        value = normalized
+        measured = len(value)
+
+    if measured is not None and (measured < minimum or highest is not None and measured > highest):
+        raise XBRLError('oim_derived_length_violation')
+
+    for enum_group in enum_sets:
+        if family == 'boolean':
+            canonical_bool = value in ('true', '1')
+            allowed = set()
+            for raw_enum, _ in enum_group:
+                tok = raw_enum.strip(' \t\r\n')
+                if tok not in ('true', 'false', '1', '0'):
+                    raise XBRLError('oim_derived_enumeration_lexical')
+                allowed.add(tok in ('true', '1'))
+            if canonical_bool not in allowed:
+                raise XBRLError('oim_derived_enumeration_violation')
+        elif family == 'qname':
+            allowed = set()
+            for raw_enum, enum_ns in enum_group:
+                exp = _qname_value(raw_enum.strip(' \t\r\n'), enum_ns)
+                if exp['namespace'] is None:
+                    raise XBRLError('oim_fact_qname_namespace_required')
+                allowed.add((exp['namespace'], exp['local_name']))
+            if (value['namespace'], value['local_name']) not in allowed:
+                raise XBRLError('oim_derived_enumeration_violation')
+        elif family == 'binary':
+            actual_bytes = bytes.fromhex(value) if resolved['kind'] == 'hexBinary' else __import__('base64').b64decode(value)
+            allowed = set()
+            for raw_enum, _ in enum_group:
+                _binary_value(raw_enum, resolved['kind'])
+                cleaned = re.sub(r'[ \t\r\n]+', '', raw_enum) if resolved['kind'] == 'base64Binary' else raw_enum.strip(' \t\r\n')
+                allowed.add(bytes.fromhex(cleaned) if resolved['kind'] == 'hexBinary' else __import__('base64').b64decode(cleaned))
+            if actual_bytes not in allowed:
+                raise XBRLError('oim_derived_enumeration_violation')
+        else:
+            allowed = set()
+            for raw_enum, _ in enum_group:
+                if whitespace == 'collapse':
+                    allowed.add(re.sub(r'[ \t\r\n]+', ' ', raw_enum).strip(' '))
+                elif whitespace == 'replace':
+                    allowed.add(re.sub(r'[\t\r\n]', ' ', raw_enum))
+                else:
+                    allowed.add(raw_enum)
+            if value not in allowed:
+                raise XBRLError('oim_derived_enumeration_violation')
+    return value
 
 
 def _period(period):
@@ -162,15 +404,27 @@ def _typed_value(dimension, proof, aliases):
         return member['text'].strip(' \t\r\n')
     if validation == 'QNAME_LEXICAL_VALIDATED':
         return _serialize_qname(scalar['expanded_value'], aliases, 'oim_typed_qname_namespace_required')
+    if validation == 'ANY_URI_LEXICAL_VALIDATED':
+        return scalar['normalized_value']
     if validation == 'XML_WHITESPACE_NORMALIZED' and scalar['resolved_type'] in OIM_STRING_TYPES:
         return scalar['normalized_value']
     if validation == 'BINARY_LEXICAL_VALIDATED' and scalar['resolved_type'] in OIM_BINARY_TYPES:
-        return re.sub(r'[ \t\r\n]+', '', member['text'])
+        return re.sub(r'[ \t\r\n]+', '', member['text']) if scalar['resolved_type'] == tag(XS, 'base64Binary') else member['text'].strip(' \t\r\n')
     if validation in ('TEMPORAL_LEXICAL_VALIDATED', 'DURATION_LEXICAL_VALIDATED'):
         return member['text'].strip(' \t\r\n')
     if validation == 'DECLARED_NIL_TYPED_SCALAR' and scalar['resolved_type'] in OIM_NIL_TYPES:
         return None
     raise XBRLError('oim_typed_dimension_type_outside_profile')
+
+
+def _check_fraction_concept(declared_type, dts, entry):
+    if declared_type == FRACTION_TYPE:
+        raise XBRLError('xbrlxe:unsupportedFraction')
+    type_decls = dts.get('type_declarations', {})
+    if declared_type in type_decls and type_decls[declared_type]['declaration'].get('derivation') == 'FRACTION_COMPLEX_CONTENT_RESTRICTION':
+        fraction_type_path(declared_type, type_decls, dts.get('namespace_import_locations', {}),
+                           entry['declaration']['concept'], entry['source_documents'])
+        raise XBRLError('xbrlxe:unsupportedFraction')
 
 
 def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=False,
@@ -183,9 +437,17 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
     if source.get('source_url') not in (None, instance_uri):
         raise XBRLError('oim_instance_uri_mismatch')
     root = parse_xml(raw)
+    for child in root.children:
+        if (child.name not in (tag(X, 'context'), tag(X, 'unit'), tag(L, 'schemaRef'), tag(L, 'linkbaseRef'),
+                               FOOTNOTE_LINK, ARCROLE_REF)
+                and 'contextRef' in child.attrs and child.children):
+            # xBRL-XML §2.1.5: fraction concepts fail with xbrlxe:unsupportedFraction before generic child checks.
+            if {c.name for c in child.children} <= {tag(X, 'numerator'), tag(X, 'denominator')}:
+                raise XBRLError('xbrlxe:unsupportedFraction')
     parsed = _interpret_instance(root, source, concepts)
-    if (any(node['name'] not in (FOOTNOTE_LINK, ARCROLE_REF) for node in parsed['unsupported_nodes'])
-            or parsed.get('linkbase_references')):
+    if parsed.get('linkbase_references'):
+        raise XBRLError('xbrlxe:unsupportedLinkbaseReference')
+    if any(node['name'] not in (FOOTNOTE_LINK, ARCROLE_REF) for node in parsed['unsupported_nodes']):
         raise XBRLError('oim_instance_nodes_outside_profile')
     ids = _xml_ids(root, dimensional_conversion=dimensional_conversion)
     dts = discover(raw, instance_uri, source['source_sha256'], documents,
@@ -193,12 +455,16 @@ def convert(raw, manifest, concepts, *, instance_uri, documents, allow_observed=
                    allow_observed=allow_observed)
     if not dts['structural_closure'] or not parsed['facts']:
         raise XBRLError('oim_taxonomy_or_fact_scope')
+    source_facets = _source_type_facets(dts, documents)
     proof_hash, dimensional_records = (None, {})
     if dimensional_conversion:
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, documents, instance_uri, allow_observed)
     footprint = _xml_footnotes(root, parsed['facts'], ids)
+    fact_namespaces = {fact['source_fact_id']: {k or '': v for k, v in root.children[fact['ordinal']].ns}
+                       for fact in parsed['facts']}
     report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
-                              xml_language=root.attrs.get(XML_LANG, ''), source_nodes=root.children)
+                              xml_language=root.attrs.get(XML_LANG, ''), fact_namespaces=fact_namespaces,
+                              source_facets=source_facets)
     if footprint is not None:
         _append_footnotes(report, receipt['fact_source_ids'], footprint)
         receipt['xml_footnote_scope_sha256'] = digest(footprint)
@@ -212,13 +478,18 @@ def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=Fa
 
     if dimensional_profile not in (None, EFFECTIVE_DOMAIN_PROFILE):
         raise XBRLError('oim_dimensional_profile_outside_scope')
-    parsed = parse_document_set(documents, concepts, allow_observed=allow_observed,
-                                transformation_profile=transformation_profile, target_name=target_name,
-                                plain_footnotes=True, preserve_text_language=True)
+    parsed, fact_namespaces = parse_document_set(
+        documents, concepts, allow_observed=allow_observed,
+        transformation_profile=transformation_profile, target_name=target_name,
+        plain_footnotes=True, preserve_text_language=True,
+        explanatory_facts=True, preserve_fact_namespaces=True,
+    )
     document_set = parsed['document_set']
     if 'fraction_scope' in document_set:
         raise XBRLError('xbrlxe:unsupportedFraction')
-    if parsed['unsupported_nodes'] or not parsed['facts'] or 'linkbase_references' in document_set:
+    if 'linkbase_references' in document_set:
+        raise XBRLError('xbrlxe:unsupportedLinkbaseReference')
+    if parsed['unsupported_nodes'] or not parsed['facts']:
         raise XBRLError('oim_inline_nodes_outside_profile')
     ids = {fact['attributes'].get('id') for fact in parsed['facts']}
     if (len(ids) != len(parsed['facts']) or
@@ -229,13 +500,14 @@ def convert_inline(documents, concepts, *, taxonomy_documents, allow_observed=Fa
                               permission_references=references)
     if not dts['structural_closure']:
         raise XBRLError('oim_taxonomy_or_fact_scope')
+    source_facets = _source_type_facets(dts, taxonomy_documents)
     proof_hash, dimensional_records = (None, {})
     if dimensional_profile is not None:
         proof_hash, dimensional_records = _dimension_proof(parsed, dts, taxonomy_documents, None, allow_observed)
     else:
         bind_declarations(parsed, dts)
     report, receipt = _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records,
-                              xml_language='')
+                              xml_language='', fact_namespaces=fact_namespaces, source_facets=source_facets)
     if 'footnotes' in document_set:
         footprint = document_set['footnotes']
         _append_footnotes(report, receipt['fact_source_ids'], footprint)
@@ -402,29 +674,34 @@ def _append_footnotes(report, lineage, footprint):
         target_groups = {}
         for row in relationships:
             target = row[field] if fact_targets is None else fact_targets[row[field]]
-            order = Decimal(row.get('order', '1')) if ordered_xml else 1
+            has_order = ordered_xml or (fact_targets is not None and row.get('order') is not None)
+            order = Decimal(row['order'] if row.get('order') is not None else '1') if has_order else None
             target_groups.setdefault(row['source_fact_id'], []).append((order, target))
         for source_fact_id, targets in target_groups.items():
-            if ordered_xml:
-                # xBRL-XML §3.3 orders effective targets by order, then target ID.
-                targets.sort()
+            if ordered_xml or (fact_targets is not None and any(order is not None for order, _ in targets)):
+                # xBRL-XML §3.3 / Inline XBRL 1.1 §13.2 order effective targets by @order, then target ID.
+                targets.sort(key=lambda pair: (Decimal('1') if pair[0] is None else pair[0], pair[1]))
             fact = facts[fact_ids[source_fact_id]]
             fact.setdefault('links', {})[alias] = {'_': [target for _, target in targets]}
     if len(canonical(report)) > MAX_OUTPUT:
         raise XBRLError('oim_output_budget')
 
 
-def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records, *, xml_language=None, source_nodes=None):
+def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_records, *,
+            xml_language=None, fact_namespaces=None, source_facets=None):
     aliases = {CIK_SCHEME: 'cik', X: 'xbrli', ISO: 'iso4217'}
     facts = {}
     lineage = {}
+    facets_by_type = source_facets or {}
+    ns_by_fact = fact_namespaces or {}
     for fact in parsed['facts']:
         entry = dts['concepts'].get(fact['concept'])
         declared_type = entry['declaration']['type'] if entry is not None else None
-        string_kind = STRING_ITEMS.get(declared_type)
-        text = string_kind in LANGUAGE_BEARING_ITEMS
-        scalar = source_nodes is not None and declared_type in SCALAR_ITEMS
-        if string_kind is not None or scalar:
+        if entry is not None and declared_type is not None:
+            _check_fraction_concept(declared_type, dts, entry)
+        nonnumeric = _resolve_nonnumeric_type(declared_type, facets_by_type) if entry is not None else None
+        text = bool(nonnumeric and nonnumeric['text'])
+        if nonnumeric is not None:
             if set(fact['attributes']) - TEXT_FACT_ATTRIBUTES:
                 raise XBRLError('oim_text_fact_attributes_outside_profile' if text
                                 else 'oim_scalar_fact_attributes_outside_profile')
@@ -434,25 +711,37 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
         if dimensional_profile is None and (context['dimensions'] or context['opaque_segment']):
             raise XBRLError('oim_dimension_outside_profile')
         unit = parsed['units'].get(fact['unit_ref'])
-        if entry is None or string_kind is None and not scalar and unit is None:
+        if entry is None or nonnumeric is None and unit is None:
             raise XBRLError('oim_numeric_declaration_required')
         declaration = entry['declaration']
         kind = context['period']['kind']
         period_type = 'duration' if kind == 'forever' else kind
         if (declaration['abstract'] or declaration['substitution_group'] != tag(X, 'item')
                 or declaration['period_type'] != period_type or fact['nil'] and not declaration['nillable']):
-            kind_label = 'text' if text else 'scalar' if scalar or string_kind is not None else 'numeric'
+            kind_label = 'text' if text else 'scalar' if nonnumeric is not None else 'numeric'
             raise XBRLError(f'oim_{kind_label}_declaration_mismatch')
         dims = {'concept': _label(fact['concept'], aliases),
                 'entity': 'cik:' + context['identifier_lexical']}
         period = _period(context['period'])
         if period is not None:
             dims['period'] = period
-        if string_kind is not None:
+        if nonnumeric is not None:
             lexical = fact['lexical_value']
-            if fact['nil'] and lexical:
-                raise XBRLError('oim_nil_text_fact_content')
-            value = None if fact['nil'] else _string_value(lexical, string_kind)
+            family = nonnumeric['family']
+            if fact['nil']:
+                if lexical:
+                    raise XBRLError('oim_nil_text_fact_content' if family == 'string' and not nonnumeric['chain'] and text
+                                    else 'oim_nil_scalar_fact_content')
+                value = None
+            else:
+                namespaces = ns_by_fact.get(fact['source_fact_id'], {})
+                checked = _apply_nonnumeric_facets(lexical, nonnumeric, namespaces)
+                if family == 'qname':
+                    value = _serialize_qname(checked, aliases, 'oim_fact_qname_namespace_required')
+                elif family == 'sqname':
+                    value = _sqname_value(checked, namespaces, aliases, multi=nonnumeric['multi'])
+                else:
+                    value = checked
             # xBRL-XML §3.2 uses the in-scope XML declaration. Supported
             # plain instance facts are direct children of the root, and Inline
             # virtual facts retain their original in-scope language.
@@ -461,29 +750,6 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
                 if not LANGUAGE.fullmatch(language):
                     raise XBRLError('oim_text_language_outside_profile')
                 dims['language'] = language.lower()
-            accuracy = None
-        elif scalar:
-            lexical = fact['lexical_value']
-            if fact['nil']:
-                if lexical:
-                    raise XBRLError('oim_nil_scalar_fact_content')
-                value = None
-            elif declared_type == BOOLEAN_ITEM:
-                value = lexical.strip(' \t\r\n')
-                if value not in ('true', 'false', '1', '0'):
-                    raise XBRLError('oim_boolean_lexical')
-            elif declared_type in BINARY_ITEMS:
-                kind = BINARY_ITEMS[declared_type]
-                _binary_value(lexical, kind)
-                value = (re.sub(r'[ \t\r\n]+', '', lexical) if kind == 'base64Binary'
-                         else lexical.strip(' \t\r\n'))
-            elif declared_type in TEMPORAL_ITEMS:
-                value = lexical.strip(' \t\r\n')
-                _temporal(value, TEMPORAL_ITEMS[declared_type])
-            else:
-                node = source_nodes[fact['ordinal']]
-                expanded = _qname_value(lexical.strip(' \t\r\n'), dict(node.ns))
-                value = _serialize_qname(expanded, aliases, 'oim_fact_qname_namespace_required')
             accuracy = None
         else:
             base, path = _resolve(declaration['type'], dts.get('type_declarations', {}), BOUNDS_PROFILE)
@@ -525,3 +791,4 @@ def _report(parsed, dts, ids, dimensional_profile, proof_hash, dimensional_recor
     if proof_hash is not None:
         receipt.update(dimensional_profile=dimensional_profile, dimensional_proof_sha256=proof_hash)
     return report, receipt
+

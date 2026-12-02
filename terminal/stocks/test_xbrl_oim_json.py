@@ -660,3 +660,224 @@ class OimJson(unittest.TestCase):
                                  convert(**candidate, dimensional_profile=profile)[0]['facts'])
                 self.assertEqual(output.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(json.loads(stdout.getvalue()).get('dimensional_profile'), profile)
+
+    def test_any_uri_date_union_and_typed_dimension_scalars(self):
+        from .test_xbrl_typed_hypercubes import fixture
+        from .test_xbrl_cross_role import edited
+        from .inline_set import SCALAR_TRANSFORMATION_PROFILE
+        from .test_inline_set import batch, doc, html
+
+        schema = declaration().replace(
+            b'</s:schema>',
+            b'<s:element name="Homepage" type="x:anyURIItemType" x:periodType="instant" '
+            b'substitutionGroup="x:item" nillable="true"/>'
+            b'<s:element name="EventTime" type="x:dateTimeItemType" x:periodType="instant" '
+            b'substitutionGroup="x:item"/></s:schema>')
+        raw = xml(
+            '<g:Homepage id="uri" contextRef="I" xml:lang="en">  https://example.com/ir?a=1&amp;b=%2F#top  </g:Homepage>'
+            '<g:Homepage id="urinil" contextRef="I" xsi:nil="true"/>'
+            '<g:EventTime id="dateOnly" contextRef="I"> 2024-02-29 </g:EventTime>'
+            '<g:EventTime id="dateTime" contextRef="I">2024-02-29T12:30:00Z</g:EventTime>'
+        )
+        report, _ = convert(**entry(raw, schema))
+        self.assertEqual(report['facts']['uri']['value'], 'https://example.com/ir?a=1&b=%2F#top')
+        self.assertNotIn('language', report['facts']['uri']['dimensions'])
+        self.assertIsNone(report['facts']['urinil']['value'])
+        self.assertEqual(report['facts']['dateOnly']['value'], '2024-02-29')
+        self.assertEqual(report['facts']['dateTime']['value'], '2024-02-29T12:30:00Z')
+        for bad_uri in ('https://example.com/%2G', 'https://example.com/a#b#c', 'https://[bad]/path'):
+            with self.subTest(bad_uri=bad_uri), self.assertRaisesRegex(XBRLError, 'typed_any_uri_lexical'):
+                convert(**entry(xml(f'<g:Homepage id="u" contextRef="I">{bad_uri}</g:Homepage>'), schema))
+
+        inline = html(
+            '<ix:nonNumeric name="g:Homepage" id="uri" contextRef="D"> https://example.com/report </ix:nonNumeric>'
+            '<ix:nonNumeric name="g:EventTime" id="dt" contextRef="D" '
+            'xmlns:ixt4="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12" '
+            'format="ixt4:date-monthname-day-year-en">February 29, 2024</ix:nonNumeric>',
+            resources=True,
+        )
+        inline_batch = batch([doc('uri.xhtml', inline)])
+        tax = inline_batch['taxonomy_documents'][0]
+        tax['raw'] = tax['raw'].replace(
+            b'</s:schema>',
+            b'<s:element name="Homepage" type="x:anyURIItemType" x:periodType="duration" substitutionGroup="x:item"/>'
+            b'<s:element name="EventTime" type="x:dateTimeItemType" x:periodType="duration" substitutionGroup="x:item"/>'
+            b'</s:schema>')
+        tax['sha256'] = hashlib.sha256(tax['raw']).hexdigest()
+        inline_report, _ = convert_inline(**inline_batch, transformation_profile=SCALAR_TRANSFORMATION_PROFILE)
+        self.assertEqual(inline_report['facts']['uri']['value'], 'https://example.com/report')
+        self.assertEqual(inline_report['facts']['dt']['value'], '2024-02-29')
+
+        for kind, raw_member, expected in (
+            ('s:anyURI', ' https://example.com/segment#a ', 'https://example.com/segment#a'),
+            ('x:dateUnion', ' 2024-02-29 ', '2024-02-29'),
+            ('x:dateUnion', '2024-02-29T08:00:00Z', '2024-02-29T08:00:00Z'),
+        ):
+            with self.subTest(typed_kind=kind):
+                item = fixture(raw_member, kind)
+                edited(item, 1, item['documents'][1]['raw'].replace(
+                    b'urn:authored:closed', b'http://www.xbrl.org/2003/role/link'))
+                item['raw'] = item['raw'].replace(b'<g:Assets ', b'<g:Assets decimals="INF" ')
+                item['manifest']['source_sha256'] = hashlib.sha256(item['raw']).hexdigest()
+                typed_report, _ = convert(**item, dimensional_profile=EFFECTIVE_DOMAIN_PROFILE)
+                fact, = typed_report['facts'].values()
+                self.assertEqual([v for k, v in fact['dimensions'].items() if k.endswith(':DeskAxis')], [expected])
+
+    def test_derived_nonnumeric_restrictions_and_dtr_types_in_xml_and_inline(self):
+        from .inline_set import SCALAR_TRANSFORMATION_PROFILE
+        from .test_inline_set import batch, doc, html
+
+        dtr = 'http://www.xbrl.org/dtr/type/2022-03-31'
+        dtr_xsd = (
+            f'<s:schema xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:x="http://www.xbrl.org/2003/instance" '
+            f'xmlns:dtr="{dtr}" targetNamespace="{dtr}" elementFormDefault="qualified">'
+            '<s:complexType name="domainItemType"><s:simpleContent><s:restriction base="x:stringItemType"/>'
+            '</s:simpleContent></s:complexType>'
+            '<s:complexType name="noLangTokenItemType"><s:simpleContent><s:restriction base="x:tokenItemType"/>'
+            '</s:simpleContent></s:complexType>'
+            '<s:complexType name="SQNameItemType"><s:simpleContent><s:restriction base="x:tokenItemType"/>'
+            '</s:simpleContent></s:complexType>'
+            '<s:complexType name="SQNamesItemType"><s:simpleContent><s:restriction base="x:tokenItemType"/>'
+            '</s:simpleContent></s:complexType>'
+            '<s:complexType name="prefixedContentItemType"><s:simpleContent><s:restriction base="x:tokenItemType"/>'
+            '</s:simpleContent></s:complexType></s:schema>'
+        ).encode()
+
+        ext_types = (
+            f'<s:import namespace="{dtr}" schemaLocation="dtr.xsd"/>'
+            '<s:complexType name="fiscalPeriodItemType"><s:simpleContent><s:restriction base="x:tokenItemType">'
+            '<s:enumeration value="FY"/><s:enumeration value="Q1"/><s:enumeration value="Q2"/>'
+            '</s:restriction></s:simpleContent></s:complexType>'
+            '<s:complexType name="cikItemType"><s:simpleContent><s:restriction base="dtr:noLangTokenItemType">'
+            '<s:pattern value="[0-9]{10}"/><s:length value="10"/>'
+            '</s:restriction></s:simpleContent></s:complexType>'
+            '<s:complexType name="textBlockItemType"><s:simpleContent><s:restriction base="x:stringItemType">'
+            '<s:minLength value="2"/>'
+            '</s:restriction></s:simpleContent></s:complexType>'
+            '<s:complexType name="codeRestrictionItemType"><s:simpleContent>'
+            '<s:restriction base="x:QNameItemType" xmlns:k="urn:authored:code">'
+            '<s:enumeration value="k:North"/><s:enumeration value="k:South"/>'
+            '</s:restriction></s:simpleContent></s:complexType>'
+        ).encode()
+
+        def build_schema(period):
+            base_schema = declaration(period=period).replace(
+                b'<s:schema ', f'<s:schema xmlns:g="{NS}" xmlns:dtr="{dtr}" '.encode(), 1)
+            elements = (
+                f'<s:element name="FiscalPeriod" type="g:fiscalPeriodItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="EntityCIK" type="g:cikItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="PolicyBlock" type="g:textBlockItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="DomainLabel" type="dtr:domainItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="DeskCode" type="g:codeRestrictionItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="SchemeRef" type="dtr:SQNameItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="SchemeRefs" type="dtr:SQNamesItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+                f'<s:element name="UnsupportedPrefixed" type="dtr:prefixedContentItemType" x:periodType="{period}" substitutionGroup="x:item"/>'
+            ).encode()
+            return base_schema.replace(b'</s:schema>', ext_types + elements + b'</s:schema>')
+
+        raw = xml(
+            '<g:FiscalPeriod id="fp" contextRef="I">  Q1  </g:FiscalPeriod>'
+            '<g:EntityCIK id="cik" contextRef="I"> 0000320193 </g:EntityCIK>'
+            '<g:PolicyBlock id="block" contextRef="I">   Revenue\tPolicy </g:PolicyBlock>'
+            '<g:DomainLabel id="dom" contextRef="I">  Member  </g:DomainLabel>'
+            '<g:DeskCode id="qcode" contextRef="I" xmlns:p="urn:authored:code"> p:North </g:DeskCode>'
+            '<g:SchemeRef id="sq" contextRef="I" xmlns:lei="http://standards.iso.org/iso/17442"> lei:549300:ABC </g:SchemeRef>'
+            '<g:SchemeRefs id="sqs" contextRef="I" xmlns:lei="http://standards.iso.org/iso/17442" '
+            'xmlns:p="urn:authored:code">  lei:A:1   p:North </g:SchemeRefs>'
+        ).replace(b'<x:xbrl ', b'<x:xbrl xml:lang="EN-us" ', 1)
+        candidate = entry(raw, build_schema('instant'))
+        candidate['documents'].append({'uri': BASE + 'dtr.xsd', 'raw': dtr_xsd,
+                                       'sha256': hashlib.sha256(dtr_xsd).hexdigest()})
+        report, _ = convert(**candidate)
+        self.assertEqual(report['facts']['fp']['value'], 'Q1')
+        self.assertEqual(report['facts']['fp']['dimensions'].get('language'), 'en-us')
+        self.assertEqual(report['facts']['cik']['value'], '0000320193')
+        self.assertNotIn('language', report['facts']['cik']['dimensions'])
+        self.assertEqual(report['facts']['block']['value'], '   Revenue\tPolicy ')
+        self.assertEqual(report['facts']['block']['dimensions'].get('language'), 'en-us')
+        self.assertEqual(report['facts']['dom']['value'], '  Member  ')
+        self.assertNotIn('language', report['facts']['dom']['dimensions'])
+        qprefix, qlocal = report['facts']['qcode']['value'].split(':')
+        self.assertEqual((qlocal, report['documentInfo']['namespaces'][qprefix]), ('North', 'urn:authored:code'))
+        sq_prefix, sq_local = report['facts']['sq']['value'].split(':', 1)
+        self.assertEqual((sq_local, report['documentInfo']['namespaces'][sq_prefix]),
+                         ('549300:ABC', 'http://standards.iso.org/iso/17442'))
+        self.assertEqual(report['facts']['sqs']['value'], f'{sq_prefix}:A:1 {qprefix}:North')
+
+        for old, new, error in (
+            (b'Q1', b'Q3', 'oim_derived_enumeration_violation'),
+            (b'0000320193 </g:EntityCIK>', b'000032019A </g:EntityCIK>', 'oim_derived_pattern_violation'),
+            (b'   Revenue\tPolicy ', b'X', 'oim_derived_length_violation'),
+            (b'p:North </g:DeskCode>', b'p:West </g:DeskCode>', 'oim_derived_enumeration_violation'),
+            (b'lei:549300:ABC', b'unbound:549300', 'oimce:unboundPrefix'),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(XBRLError, error):
+                mutated = raw.replace(old, new, 1)
+                convert(**{**candidate, 'raw': mutated, 'manifest': manifest(mutated)})
+
+        prefixed_raw = xml('<g:UnsupportedPrefixed id="up" contextRef="I">x:y</g:UnsupportedPrefixed>')
+        with self.assertRaisesRegex(XBRLError, 'oime:unsupportedConceptDataType'):
+            convert(**{**candidate, 'raw': prefixed_raw, 'manifest': manifest(prefixed_raw)})
+
+        inline_markup = html(
+            '<div xml:lang="EN-us" xmlns:p="urn:authored:code" xmlns:ixt4="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12">'
+            '<ix:nonNumeric name="g:FiscalPeriod" id="fp" contextRef="D"> Q2 </ix:nonNumeric>'
+            '<ix:nonNumeric name="g:EntityCIK" id="cik" contextRef="D">0000320193</ix:nonNumeric>'
+            '<ix:nonNumeric name="g:DeskCode" id="qcode" contextRef="D">p:South</ix:nonNumeric>'
+            '<ix:nonNumeric name="g:Flag" id="flag" contextRef="D" format="ixt4:fixed-true">Yes</ix:nonNumeric>'
+            '</div>',
+            resources=True,
+        )
+        inline_inputs = batch([doc('derived-inline.xhtml', inline_markup)])
+        inline_schema = build_schema('duration').replace(
+            b'</s:schema>',
+            b'<s:element name="Flag" type="x:booleanItemType" x:periodType="duration" substitutionGroup="x:item"/></s:schema>')
+        inline_inputs['taxonomy_documents'] = [
+            {'uri': BASE + 'authored.xsd', 'raw': inline_schema, 'sha256': hashlib.sha256(inline_schema).hexdigest()},
+            {'uri': BASE + 'dtr.xsd', 'raw': dtr_xsd, 'sha256': hashlib.sha256(dtr_xsd).hexdigest()},
+        ]
+        inline_report, _ = convert_inline(**inline_inputs, transformation_profile=SCALAR_TRANSFORMATION_PROFILE)
+        self.assertEqual(inline_report['facts']['fp']['value'], 'Q2')
+        self.assertEqual(inline_report['facts']['fp']['dimensions'].get('language'), 'en-us')
+        self.assertNotIn('language', inline_report['facts']['cik']['dimensions'])
+        self.assertEqual(inline_report['facts']['flag']['value'], 'true')
+        iq_prefix, iq_local = inline_report['facts']['qcode']['value'].split(':')
+        self.assertEqual((iq_local, inline_report['documentInfo']['namespaces'][iq_prefix]),
+                         ('South', 'urn:authored:code'))
+
+    def test_inline_explanatory_fact_relationships_sort_orders_and_reject_cycles_or_cross_target(self):
+        from .test_inline_set import batch, doc, html, numeric
+
+        arcrole = 'http://www.xbrl.org/2009/arcrole/fact-explanatoryFact'
+        facts = (numeric('100', attrs=' id="claim"') +
+                 numeric('40', attrs=' id="second"') +
+                 numeric('60', attrs=' id="first"') +
+                 numeric('10', attrs=' id="early"'))
+        raw = html(facts, resources=True).replace(
+            b'</ix:resources>',
+            (f'<ix:relationship arcrole="{arcrole}" fromRefs="claim" toRefs="second first" order="2.5"/>'
+             f'<ix:relationship arcrole="{arcrole}" fromRefs="claim" toRefs="early" order="0.5"/>'
+             '</ix:resources>').encode())
+        report, receipt = convert_inline(**batch([doc('exp.xhtml', raw)]))
+        self.assertEqual(report['facts']['claim']['links'],
+                         {'explanatoryFact': {'_': ['early', 'first', 'second']}})
+        self.assertEqual(report['documentInfo']['linkTypes'], {'explanatoryFact': arcrole})
+        self.assertEqual(report['documentInfo']['linkGroups'], {'_': 'http://www.xbrl.org/2003/role/link'})
+        self.assertEqual(len(receipt['inline_footnote_scope_sha256']), 64)
+
+        cyclic = raw.replace(b'</ix:resources>',
+                             f'<ix:relationship arcrole="{arcrole}" fromRefs="first" toRefs="second"/></ix:resources>'.encode())
+        with self.assertRaisesRegex(XBRLError, 'inline_set_explanatory_fact_cycle'):
+            convert_inline(**batch([doc('exp.xhtml', cyclic)]))
+
+        multi = html(numeric('100', attrs=' id="main"') +
+                     numeric('50', attrs=' id="other" target="Supplement"'), resources=True)
+        multi = multi.replace(
+            b'</ix:references>',
+            b'</ix:references><ix:references target="Supplement"><l:schemaRef xl:type="simple" xl:href="authored.xsd"/></ix:references>')
+        multi = multi.replace(
+            b'</ix:resources>',
+            f'<ix:relationship arcrole="{arcrole}" fromRefs="main" toRefs="other"/></ix:resources>'.encode())
+        with self.assertRaisesRegex(XBRLError, 'inline_set_explanatory_fact_cross_target'):
+            convert_inline(**batch([doc('multi.xhtml', multi)]), target_name='')
+
