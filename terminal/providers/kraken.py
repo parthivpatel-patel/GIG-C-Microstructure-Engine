@@ -30,9 +30,44 @@ DECIMAL = re.compile(r'(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z')
 STAMP = re.compile(r'(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z\Z')
 
 
+def _sanitize_key_name(key) -> str:
+    if type(key) is not str:
+        return f'<{type(key).__name__}>'
+    return ''.join(ch if 32 <= ord(ch) <= 126 else '?' for ch in key[:64])
+
+
+def structure_diagnostic(
+    *,
+    message_type: str,
+    observed_keys=None,
+    expected_keys=None,
+    value_types: dict | None = None,
+    extra: dict | None = None,
+) -> dict:
+    """Return strictly sanitized structural metadata with zero raw provider values."""
+    diag: dict = {'message_type': message_type}
+    if observed_keys is not None and expected_keys is not None:
+        obs = set(observed_keys)
+        exp = set(expected_keys)
+        unexpected = sorted(_sanitize_key_name(k) for k in (obs - exp))[:16]
+        missing = sorted(_sanitize_key_name(k) for k in (exp - obs))[:16]
+        if unexpected:
+            diag['unexpected_keys'] = unexpected
+        if missing:
+            diag['missing_keys'] = missing
+    if value_types:
+        diag['value_types'] = {
+            _sanitize_key_name(k): str(v) for k, v in sorted(value_types.items())[:16]
+        }
+    if extra:
+        diag.update(extra)
+    return diag
+
+
 class ProviderError(ValueError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, diagnostic: dict | None = None):
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(code)
 
 
@@ -455,17 +490,43 @@ class KrakenBookAdapter:
         return receipt
 
     def _status(self,payload):
-        # Explicit provisional admin profile; current official schema still requires review.
+        # Official Kraken WebSocket v2 status channel:
+        # https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/status
         if set(payload)!={'channel','type','data'} or payload.get('type')!='update' or type(payload.get('data')) is not list or len(payload['data'])!=1:
-            raise ProviderError('status_fields')
+            raise ProviderError(
+                'status_fields',
+                structure_diagnostic(
+                    message_type='status',
+                    observed_keys=payload.keys(),
+                    expected_keys={'channel','type','data'},
+                    value_types={'type':type(payload.get('type')).__name__,'data':type(payload.get('data')).__name__},
+                    extra={'data_len':len(payload['data']) if type(payload.get('data')) is list else None},
+                ),
+            )
         status=payload['data'][0]
-        if type(status) is not dict or set(status)!={'api_version','connection_id','system','version'}:
-            raise ProviderError('status_fields')
+        base={'api_version','connection_id','system','version'}
+        extended=base|{'upcoming_maintenance','emergency'}
+        if type(status) is not dict or set(status) not in (base,extended):
+            observed=status.keys() if type(status) is dict else ()
+            raise ProviderError(
+                'status_fields',
+                structure_diagnostic(
+                    message_type='status.data[0]',
+                    observed_keys=observed,
+                    expected_keys=extended if ({'upcoming_maintenance','emergency'} & set(observed)) else base,
+                    value_types={k:type(status[k]).__name__ for k in observed} if type(status) is dict else {'item':type(status).__name__},
+                ),
+            )
         if status['api_version']!='v2' or type(status['version']) is not str or not re.fullmatch(r'[A-Za-z0-9._-]{1,32}',status['version']):
             raise ProviderError('status_version')
         identity=str(bounded_integer(status['connection_id'],UINT64_MAX,'status_connection_id'))
         if status['system']!='online':raise ProviderError('provider_not_online')
-        return {'kind':'status','api_version':'v2','connection_id':identity,'system':'online','version':status['version'],'source_sequence':None}
+        receipt={'kind':'status','api_version':'v2','connection_id':identity,'system':'online','version':status['version'],'source_sequence':None}
+        if 'upcoming_maintenance' in status:
+            from .kraken_public_session import _events
+            receipt['upcoming_maintenance']=_events(status['upcoming_maintenance'],emergency=False)
+            receipt['emergency']=_events(status['emergency'],emergency=True)
+        return receipt
 
     def _trade(self, payload, now_ns):
         if set(payload)!={'channel','type','data'}:raise ProviderError('trade_fields')

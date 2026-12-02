@@ -72,6 +72,7 @@ async def qualify_provider(
     execute: bool = False,
     environment: Mapping[str, str] | None = None,
     transport=None,
+    require_observed_provenance: bool = True,
 ) -> dict:
     env = os.environ if environment is None else environment
     if provider not in PROVIDERS:
@@ -91,6 +92,7 @@ async def qualify_provider(
         "local_only_environment": preflight["local_only_environment"],
         "recording_enabled": False,
         "diagnostic_category": preflight["diagnostic_category"],
+        "diagnostic_detail": None,
         "raw_provider_data_emitted": False,
         "credentials_emitted": False,
     }
@@ -120,6 +122,7 @@ async def qualify_provider(
         view = supervisor.view()
     except ProviderError as error:
         base["diagnostic_category"] = error.code
+        base["diagnostic_detail"] = dict(error.diagnostic) if error.diagnostic else None
         return base
     except Exception:
         base["diagnostic_category"] = "provider_transport_or_integrity_failure"
@@ -130,15 +133,35 @@ async def qualify_provider(
     feed = view["feed"]
     metrics = view["metrics"]
     depth = feed["native_depth_counts"]
-    qualified = (
+    observed_ok = (
+        view["origin"] == "LIVE_OBSERVED"
+        and feed["state"] == "LIVE_VERIFIED"
+        and bool(feed["real_time"])
+    ) if require_observed_provenance else (
         feed["state"] in ("LIVE_VERIFIED", "TESTED_WITH_FIXTURES")
+    )
+    qualified = (
+        observed_ok
         and not feed["stale"]
         and feed["snapshots"] >= 1
+        and feed["updates"] >= 1
         and depth["bids"] > 0
         and depth["asks"] > 0
         and metrics["spread"] is not None
         and metrics["midprice"] is not None
     )
+    if qualified:
+        diag_category = "ok"
+    elif feed["state"] == "ERROR":
+        diag_category = str(feed["reason"])
+    elif require_observed_provenance and view["origin"] != "LIVE_OBSERVED":
+        diag_category = "observed_provenance_required"
+    elif feed["snapshots"] < 1:
+        diag_category = "snapshot_not_received"
+    elif feed["updates"] < 1:
+        diag_category = "subsequent_market_updates_not_received"
+    else:
+        diag_category = str(feed["reason"])
     base.update(
         {
             "qualified": qualified,
@@ -157,7 +180,8 @@ async def qualify_provider(
             "has_midprice": metrics["midprice"] is not None,
             "integrity": feed["integrity"],
             "recording_enabled": bool(view["provenance"]["recording_enabled"]),
-            "diagnostic_category": "ok" if qualified else str(feed["reason"]),
+            "diagnostic_category": diag_category,
+            "diagnostic_detail": feed.get("last_diagnostic"),
         }
     )
     return base

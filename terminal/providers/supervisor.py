@@ -25,6 +25,33 @@ CLOUD_ENVIRONMENT_MARKERS=(
     'HEROKU_DYNO_ID','VERCEL',
 )
 LOCAL_LOOPBACK_HOSTS=('127.0.0.1','localhost','::1')
+TERMINAL_PROTOCOL_ERRORS=frozenset({
+    'session_record_budget',
+    'provider_permission_changed',
+    'cloud_processing_not_approved',
+    'deployment_scope',
+    'status_fields',
+    'status_version',
+    'subscription_rejected',
+    'subscription_identity',
+    'unsupported_message',
+    'book_envelope_fields',
+    'book_fields',
+    'book_ack_fields',
+    'book_ack_options',
+    'trade_fields',
+    'heartbeat_fields',
+    'public_status_fields',
+    'public_status_event_fields',
+    'public_next_step_fields',
+    'public_ack_fields',
+    'coinbase_subscription',
+    'coinbase_unsupported',
+    'coinbase_unknown_fields',
+    'coinbase_product',
+    'coinbase_level_fields',
+    'coinbase_update_fields',
+})
 
 
 def is_local_only_environment(environment) -> bool:
@@ -98,6 +125,7 @@ class FeedSupervisor:
         self._close_pending_channels=set()
         self.last_book_unsubscription=None
         self.last_trade_unsubscription=None
+        self.last_diagnostic=None
 
     def _configured_joint_depth(self, profile):
         token = self.environment.get('GIG_LIVE_KRAKEN_BOOK_DEPTH')
@@ -248,7 +276,7 @@ class FeedSupervisor:
         if self.provider!=provider:self.capture=None
         self.provider=provider;self.symbol=symbol
         self.session_profile=None;self.coordinator=None;self.adapter=None;self.aggregate=None
-        self.coordinated_receipt=None;self.exchange_status_receipt=None;self.application_probe_receipt=None
+        self.coordinated_receipt=None;self.exchange_status_receipt=None;self.application_probe_receipt=None;self.last_diagnostic=None
         self.joint_sources={}
         if self.observed_transport:
             if provider=='kraken':self.transport=live_messages
@@ -479,7 +507,8 @@ class FeedSupervisor:
                 if epoch!=self.epoch:return
                 self.failures+=1;self.consecutive_failures+=1
                 self.reason=error.code if isinstance(error,ProviderError) else 'provider_transport_or_integrity_failure'
-                terminal=isinstance(error,ProviderError) and error.code in ('session_record_budget','provider_permission_changed')
+                self.last_diagnostic=dict(error.diagnostic) if isinstance(error,ProviderError) and error.diagnostic else None
+                terminal=isinstance(error,ProviderError) and error.code in TERMINAL_PROTOCOL_ERRORS
                 self.state='ERROR' if terminal else 'RESYNCING'
                 if self.adapter:self.adapter.disconnected()
                 self.received_at_ns=self.exchange_ns=None
@@ -567,6 +596,7 @@ class FeedSupervisor:
                 **({'trade_unsubscription':self.last_trade_unsubscription} if self.last_trade_unsubscription else {}),
                 **({'exchange_status_receipt':exchange_status} if exchange_status else {}),
                 **({'application_pong':dict(self.application_probe_receipt)} if self.application_probe_receipt is not None else {}),
+                **({'last_diagnostic':dict(self.last_diagnostic)} if self.last_diagnostic is not None else {}),
                 'depth':self.depth,'native_depth_counts':depth_counts,'last_kind':self.kind,'pending_receive':self.pending,
                 'snapshots':self.adapter.snapshots if self.adapter else 0,
                 'updates':self.adapter.updates if self.adapter else 0,
