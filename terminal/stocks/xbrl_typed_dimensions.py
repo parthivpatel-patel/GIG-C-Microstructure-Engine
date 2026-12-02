@@ -18,6 +18,8 @@ SCALAR_PROFILES=(PROFILE,BOUNDS_PROFILE,QNAME_NIL_PROFILE,TEMPORAL_PROFILE)
 TEMPORAL_TYPES={tag(XS,k):k for k in ('date','dateTime','time','gYearMonth','gMonthDay','gYear','gMonth','gDay','duration')}
 BINARY_TYPES={tag(XS,k):k for k in ('hexBinary','base64Binary')}
 STRING_TYPES={tag(XS,k):k for k in ('normalizedString','token','language','Name','NCName','NMTOKEN','NMTOKENS')}
+ANY_URI_TYPE=tag(XS,'anyURI')
+DATE_UNION_TYPE=tag(X,'dateUnion')
 # XML 1.0 Fifth Edition productions 4 and 4a. NCName excludes colon.
 NAME_START=('_A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff'
             '\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef'
@@ -33,6 +35,68 @@ NAME_LEXICAL={
 XML_NAMESPACE='http://www.w3.org/XML/1998/namespace'
 NCNAME=re.compile('[A-Za-z_][A-Za-z0-9_.-]{0,127}')
 MAX_RECORDS=4096;MAX_OUTPUT=8*1024*1024;MAX_TEXT=4096
+
+
+def _any_uri_value(text):
+ # XSD 1.0 Datatypes §3.2.17: whiteSpace is fixed collapse; reject control chars,
+ # bare percent signs, multiple fragments and malformed IPv6 brackets.
+ value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
+ if (len(value)>2048 or any(ord(c)<32 or ord(c)==127 for c in value) or
+     value.count('#')>1 or re.search(r'%(?![0-9A-Fa-f]{2})',value)):
+  raise XBRLError('typed_any_uri_lexical')
+ authority=value.split('#',1)[0].split('?',1)[0]
+ if '[' in authority or ']' in authority:
+  if not re.search(r'//\[(?=[0-9A-Fa-f:.]*:)[0-9A-Fa-f:.]+\](?::[0-9]+)?(?:/|\Z)',authority):
+   raise XBRLError('typed_any_uri_lexical')
+ return value
+
+
+def _xsd_pattern(pattern):
+ # Bounded XML Schema Part 2 Appendix F regular-expression subset: anchors
+ # implicitly to the full lexical value, forbids Python-specific escapes,
+ # backreferences, lookarounds, inline flags and character-class subtraction.
+ if type(pattern)is not str or not 1<=len(pattern)<=256:
+  raise XBRLError('typed_pattern_facet_outside_profile')
+ out=[];i=0;in_class=False;depth=0
+ while i<len(pattern):
+  ch=pattern[i]
+  if ch=='\\':
+   if i+1>=len(pattern):raise XBRLError('typed_pattern_facet_outside_profile')
+   nxt=pattern[i+1]
+   if nxt in r'.^$?*+{}()[]\|-nrt':
+    out.append('\\'+nxt);i+=2;continue
+   if nxt=='s':out.append('[ \t\r\n]' if not in_class else ' \t\r\n');i+=2;continue
+   if nxt=='S':
+    if in_class:raise XBRLError('typed_pattern_facet_outside_profile')
+    out.append('[^ \t\r\n]');i+=2;continue
+   if nxt=='d':out.append('[0-9]' if not in_class else '0-9');i+=2;continue
+   if nxt=='D':
+    if in_class:raise XBRLError('typed_pattern_facet_outside_profile')
+    out.append('[^0-9]');i+=2;continue
+   raise XBRLError('typed_pattern_facet_outside_profile')
+  if in_class:
+   if ch=='[':raise XBRLError('typed_pattern_facet_outside_profile')
+   if ch==']':in_class=False;out.append(']');i+=1;continue
+   if ch=='-' and i+1<len(pattern) and pattern[i+1]=='[':
+    raise XBRLError('typed_pattern_facet_outside_profile')
+   out.append(ch);i+=1;continue
+  if ch=='[':
+   in_class=True
+   if i+1<len(pattern) and pattern[i+1]==']':raise XBRLError('typed_pattern_facet_outside_profile')
+   out.append('[');i+=1;continue
+  if ch=='(':
+   if i+1<len(pattern) and pattern[i+1]=='?':raise XBRLError('typed_pattern_facet_outside_profile')
+   depth+=1;out.append('(?:');i+=1;continue
+  if ch==')':
+   if depth<=0:raise XBRLError('typed_pattern_facet_outside_profile')
+   depth-=1;out.append(')');i+=1;continue
+  if ch in ('^','$'):
+   out.append('\\'+ch);i+=1;continue
+  out.append(ch);i+=1
+ if in_class or depth:raise XBRLError('typed_pattern_facet_outside_profile')
+ try:return re.compile('(?:' + ''.join(out) + r')\Z', re.DOTALL)
+ except re.error:raise XBRLError('typed_pattern_facet_outside_profile') from None
+
 
 def _identity(value):
  return type(value)is dict and digest({k:v for k,v in value.items()if k!='canonical_sha256'})==value.get('canonical_sha256')
@@ -70,6 +134,52 @@ def _sources(dts,documents):
   records.append({'uri':key,'sha256':doc['sha256']})
  if seen_concepts!=set(dts['concepts'])or set(types)!=set(dts.get('type_declarations',{})):raise XBRLError('typed_original_declaration_coverage')
  return elements,types,records
+
+
+def _source_type_facets(dts,documents):
+ """Extract exact simpleType/simpleContent restriction facets from DTS-bound schema bytes."""
+ supplied=_supplied_documents(documents);loaded={row['uri']:row for row in dts['documents']};facets={}
+ if any(key not in loaded or doc['sha256']!=loaded[key]['sha256']for key,doc in supplied.items()):
+  raise XBRLError('typed_source_not_bound_to_dts')
+ if any(row['kind']=='schema'and key not in supplied for key,row in loaded.items()):
+  raise XBRLError('typed_original_schema_required')
+ for key in sorted(supplied):
+  if loaded[key]['kind']!='schema':continue
+  root=parse_xml(supplied[key]['raw']);namespace=root.attrs.get('targetNamespace')
+  if root.name!=tag(XS,'schema')or type(namespace)is not str:raise XBRLError('typed_schema_root')
+  for node in root.children:
+   if node.name not in(tag(XS,'simpleType'),tag(XS,'complexType')):continue
+   name=node.attrs.get('name')
+   if type(name)is not str or set(node.attrs)-{'name','id'} or node.text().strip():continue
+   expanded=tag(namespace,name);body=[c for c in node.children if c.name!=tag(XS,'annotation')]
+   restriction=None;kind='simpleType'
+   if node.name==tag(XS,'simpleType') and len(body)==1 and body[0].name==tag(XS,'restriction'):
+    restriction=body[0]
+   elif node.name==tag(XS,'complexType') and len(body)==1 and body[0].name==tag(XS,'simpleContent') and not body[0].text().strip() and not (set(body[0].attrs)-{'id'}):
+    inner=[c for c in body[0].children if c.name!=tag(XS,'annotation')]
+    if len(inner)==1 and inner[0].name==tag(XS,'restriction'):
+     restriction=inner[0];kind='simpleContent'
+   if restriction is None or 'base' not in restriction.attrs or set(restriction.attrs)-{'base','id'} or restriction.text().strip():
+    continue
+   rows=[];unsupported=False
+   for f in restriction.children:
+    if f.name==tag(XS,'annotation'):continue
+    if node.name==tag(XS,'complexType') and f.name in (tag(XS,'attribute'),tag(XS,'attributeGroup'),tag(XS,'anyAttribute')):
+     unsupported=True;break
+    fname=f.name.removeprefix('{'+XS+'}')
+    if fname not in LENGTH_FACETS|{'whiteSpace','enumeration','pattern'} or f.children or f.text().strip():
+     unsupported=True;break
+    allowed={'value','id'} if fname in ('enumeration','pattern') else {'value','id','fixed'}
+    if set(f.attrs)-allowed or type(f.attrs.get('value'))is not str or f.attrs.get('fixed','false') not in ('true','false','1','0'):
+     unsupported=True;break
+    row={'kind':fname,'value':f.attrs['value'],'namespaces':{k or '':v for k,v in f.ns}}
+    if fname not in ('enumeration','pattern'):row['fixed']=f.attrs.get('fixed','false')in('true','1')
+    rows.append(row)
+    if len(rows)>64:raise XBRLError('dts_type_facet_budget')
+   if not unsupported:
+    facets[expanded]={'kind':kind,'base':qname(restriction.attrs['base'],restriction),'facets':rows,'source_uri':key}
+ return facets
+
 
 def _domain(axis,dts,elements,schema_uris):
  entry=dts['concepts'].get(axis)
@@ -142,6 +252,12 @@ def _temporal(lexical,kind):
   if h>24 or m>59 or s>59 or h==24 and (m or s or any(c!='0'for c in fraction)):
    raise XBRLError('typed_temporal_clock')
  return {'validation':'TEMPORAL_LEXICAL_VALIDATED','timezone_present':zone is not None}
+
+
+def _date_union(lexical):
+ # XBRL 2.1 §5.1.1.3: xbrli:dateUnion = union(xs:date, xs:dateTime).
+ return _temporal(lexical,'dateTime' if 'T' in lexical else 'date')
+
 
 def _binary_value(text,kind):
  # XSD Datatypes §§3.2.15–16: hex digits encode pairs, while base64
@@ -230,7 +346,7 @@ def _named_string(declared,definitions,types):
 # XML Schema Part 2 §§3.2.2, 3.2.7–3.2.17, 4.3.6: these atomic
 # datatypes have fixed collapse whitespace. Retain every named restriction
 # and fail closed on facets whose value-space rules are outside this profile.
-COLLAPSED_SCALARS = {*TEMPORAL_TYPES, *BINARY_TYPES, tag(XS, 'boolean'), tag(XS, 'QName')}
+COLLAPSED_SCALARS = {*TEMPORAL_TYPES, *BINARY_TYPES, ANY_URI_TYPE, DATE_UNION_TYPE, tag(XS, 'boolean'), tag(XS, 'QName')}
 
 
 def _named_collapsed_scalar(declared, definitions, types):
@@ -275,7 +391,7 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
   if text or dts['concepts'][domain['concept']]['declaration']['nillable'] is not True:
    raise XBRLError('typed_domain_nil_not_allowed')
   if declared in (tag(XS,'string'),tag(XS,'boolean'),tag(XS,'QName')) or (
-      profile==TEMPORAL_PROFILE and declared in TEMPORAL_TYPES.keys()|STRING_TYPES.keys()|BINARY_TYPES.keys()):
+      profile==TEMPORAL_PROFILE and declared in TEMPORAL_TYPES.keys()|STRING_TYPES.keys()|BINARY_TYPES.keys()|{ANY_URI_TYPE,DATE_UNION_TYPE}):
    return None,{'resolved_type':declared,'validation':'DECLARED_NIL_TYPED_SCALAR'}
  if declared==tag(XS,'string'):return None,{'resolved_type':declared,'validation':'STRING_LEXICAL_RETAINED'}
  lexical=text.strip(' \t\r\n')
@@ -286,6 +402,10 @@ def _scalar(member,domain,dts,types,*,profile=PROFILE):
    # Reuse the built-in lexical check after proving the restriction chain.
    _,validation=_scalar(member,{**domain,'type':base},dts,types,profile=profile)
    return None,{**validation,'declared_type':declared,'restrictions':path}
+  if declared==DATE_UNION_TYPE:
+   return None,{'resolved_type':declared,**_date_union(lexical)}
+  if declared==ANY_URI_TYPE:
+   return None,{'resolved_type':declared,'validation':'ANY_URI_LEXICAL_VALIDATED','normalized_value':_any_uri_value(text)}
   if declared in TEMPORAL_TYPES:
    return None,{'resolved_type':declared,**_temporal(lexical,TEMPORAL_TYPES[declared])}
   if declared in BINARY_TYPES:
