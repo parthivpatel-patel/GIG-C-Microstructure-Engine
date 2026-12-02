@@ -127,8 +127,18 @@ Report actual counts,active/inactive/exchange coverage,exclusions and source tim
 call it complete US exchange coverage. Inactive `us_equity` records with empty names
 (`inactive_empty_name`) or ASCII control characters (`inactive_control_char_name`) are
 deterministically excluded with explicit counters without fabricating names or loosening
-active-security, UUID, or collision checks. A successful historical page is bounded IEX
-history,not complete/consolidated/corrected tape. `has_more` signals an incomplete prefix.
+active-security, UUID, or flag checks. When exactly one valid active security shares a
+symbol with inactive securities of distinct UUIDs, the active security is retained for
+current symbol routing and conflicting inactive records are excluded under
+`inactive_symbol_superseded_by_active`; when multiple distinct inactive securities share a
+symbol with no active security, the entire ambiguous symbol group is excluded under
+`inactive_symbol_ambiguous`. Conflicting active securities (`alpaca_active_symbol_collision`)
+and duplicate UUIDs across any records (`alpaca_duplicate_asset_id`) remain strictly rejected.
+Resolution is independent of response order, `source.accounting` reconciles
+`input_records == accepted_records + excluded_records`, and qualification failures emit a
+sanitized `diagnostic_category` without exposing credentials or raw records. A successful
+historical page is bounded IEX history,not complete/consolidated/corrected tape.
+`has_more` signals an incomplete prefix.
 The live command can be inconclusive during a quiet/closed market;do not invent prints
 or loosen freshness rules. No disk retention is enabled by these commands.
 
