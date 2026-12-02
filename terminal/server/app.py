@@ -831,13 +831,18 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         value=await bounded_json(request)
         action=value.get('action')
         required={'symbol','as_of','form','action','collection_sha256'}
-        if action in ('accounting','comparison'):required.add('roles')
         optional=set()
+        if action=='corpus':
+            required={'symbol','action','collection_sha256','submissions_metadata'}
+            optional={'form_family','start_date','end_date'}
+        if action=='elr':
+            optional.add('label_language')
+        if action in ('accounting','comparison'):required.add('roles')
         if action=='comparison':
             required.add('previous_as_of')
             optional.add('previous_roles')
         if action=='calculation':required.update(('calculation_role','calculation_profile'))
-        if (action not in ('accounting','inline','comparison','calculation')
+        if (action not in ('accounting','inline','comparison','calculation','elr','corpus')
                 or not (required <= value.keys() <= required | optional)
                 or ('previous_roles' in value and type(value['previous_roles']) is not dict)):
             return error('SEC_FILING_ANALYSIS_QUERY','explicit cutoff, filing family and analysis selection required',422)
@@ -850,11 +855,16 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             if type(digest)is not str or not re.fullmatch('[0-9a-f]{64}',digest):
                 return error('SEC_FILING_ANALYSIS_QUERY','exact accepted collection identity required',422)
             collection=stocks.visible_xbrl_collection(symbol)
-            packet=await analysis.run(partial(admitted_filing_analysis,stocks,symbol,value['as_of'],
-                                             value['form'],action,value.get('roles'),expected_collection_sha256=digest,
+            packet=await analysis.run(partial(admitted_filing_analysis,stocks,symbol,value.get('as_of'),
+                                             value.get('form','10-K'),action,value.get('roles'),expected_collection_sha256=digest,
                                              previous_as_of=value.get('previous_as_of'),previous_role_binding=value.get('previous_roles'),
                                              calculation_role=value.get('calculation_role'),
-                                             calculation_profile=value.get('calculation_profile')))
+                                             calculation_profile=value.get('calculation_profile'),
+                                             label_language=value.get('label_language','en-US'),
+                                             submissions_metadata=value.get('submissions_metadata'),
+                                             form_family=value.get('form_family','10-K_AND_10-Q'),
+                                             start_date=value.get('start_date'),
+                                             end_date=value.get('end_date')))
             if not stocks.sec_filing_readiness(symbol)['ready'] or stocks.visible_xbrl_collection(symbol) is not collection:
                 return error('SEC_FILING_ANALYSIS_UNAVAILABLE','source or authorization changed during analysis',409)
             if len(canonical(packet))>2*1024*1024:

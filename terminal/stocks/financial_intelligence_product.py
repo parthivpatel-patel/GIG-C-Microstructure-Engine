@@ -39,9 +39,60 @@ def company_inline_audit(workspace,symbol,as_of,originals,*,form='10-K',expected
  return _finish(result)
 
 
-def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=None,*,expected_collection_sha256,previous_as_of=None,previous_role_binding=None,calculation_role=None,calculation_profile=None):
+def company_issuer_elr_statements(workspace,symbol,as_of,source_inputs,*,form='10-K',label_language='en-US',expected_collection_sha256=None):
+ from .xbrl_dts import discover
+ from .xbrl_binding import bind_declarations
+ from .xbrl_instance import parse_instance,validate_manifest
+ from .xbrl_issuer_elr_statements import reconstruct_issuer_elr_statements
+ if type(source_inputs)is not dict or len(source_inputs)>32:raise XBRLError('financial_intelligence_original_mapping')
+ view=company_contract(workspace,symbol,as_of,form=form,profile='accuracy-extension-v2')['statement_view']
+ collection=workspace.visible_xbrl_collection(symbol);identity=view['collection_sha256']
+ if expected_collection_sha256 is not None and expected_collection_sha256!=identity:
+  raise XBRLError('financial_intelligence_stale_collection')
+ source=view['source_filing']
+ if view['status']=='AMBIGUOUS' or source is None or collection is None:
+  raise XBRLError('financial_intelligence_elr_source_unavailable')
+ accession=source['accession']
+ if accession not in source_inputs:raise XBRLError('financial_intelligence_elr_source_unavailable')
+ entry=source_inputs[accession];stored=collection._filings[accession]
+ if 'document_set' in stored:
+  coordinator=workspace.visible_filing_ingestor(symbol)
+  has_plan=coordinator is not None and accession in coordinator.plans
+  planned_identity=coordinator.plans[accession].get('inline_manifest_sha256') if has_plan else None
+  parsed,graph,_=reconstruct_admitted_inline(entry,stored,allow_observed=collection.allow_observed,
+                                             planned_identity=planned_identity,has_plan=has_plan)
+  docs=entry['taxonomy_documents']
+ else:
+  validate_manifest(entry['raw'],entry['manifest'],collection.allow_observed)
+  parsed=parse_instance(entry['raw'],entry['manifest'],entry['concepts'],allow_observed=collection.allow_observed)
+  graph=discover(entry['raw'],entry['instance_uri'],source['source_sha256'],entry['documents'],
+                 origin=source['origin'],allow_observed=collection.allow_observed,
+                 permission_reference=entry['manifest']['permission_reference'],
+                 embedded_profile=entry.get('embedded_profile'),
+                 namespace_locations=entry.get('namespace_locations'))
+  parsed=bind_declarations(parsed,graph)
+  docs=entry['documents']
+ return reconstruct_issuer_elr_statements(parsed,graph,docs,label_language=label_language)
+
+
+def company_corpus_completeness(workspace,symbol,submissions_metadata,*,form_family='10-K_AND_10-Q',start_date=None,end_date=None,expected_collection_sha256=None):
+ from .xbrl_corpus_completeness import evaluate_corpus_completeness
+ collection=workspace.visible_xbrl_collection(symbol)
+ if collection is None:raise XBRLError('financial_intelligence_admitted_source_required')
+ identity=collection.page()['collection_sha256']
+ if expected_collection_sha256 is not None and expected_collection_sha256!=identity:
+  raise XBRLError('financial_intelligence_stale_collection')
+ return evaluate_corpus_completeness(collection,submissions_metadata,form_family=form_family,
+                                     start_date=start_date,end_date=end_date)
+
+
+def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=None,*,expected_collection_sha256,previous_as_of=None,previous_role_binding=None,calculation_role=None,calculation_profile=None,label_language='en-US',submissions_metadata=None,form_family='10-K_AND_10-Q',start_date=None,end_date=None):
  """Analyze the same authorized bytes that produced the installed collection."""
  from .sec import acceptance_ns
+ if action=='corpus':
+  return company_corpus_completeness(workspace,symbol,submissions_metadata,form_family=form_family,
+                                     start_date=start_date,end_date=end_date,
+                                     expected_collection_sha256=expected_collection_sha256)
  collection=workspace.visible_xbrl_collection(symbol)
  coordinator=workspace.visible_filing_ingestor(symbol)
  if collection is None or coordinator is None:
@@ -69,6 +120,10 @@ def admitted_filing_analysis(workspace,symbol,as_of,form,action,role_binding=Non
    if accession not in recipes:
     candidate=coordinator.original_recipe(accession,inline_required=action=='inline')
     if candidate is not None:recipes[accession]=candidate
+ if action=='elr':
+  return company_issuer_elr_statements(workspace,symbol,as_of,recipes,form=form,
+                                       label_language=label_language,
+                                       expected_collection_sha256=expected_collection_sha256)
  if action=='calculation':
   from .xbrl_calculation_product import company_calculation_contract
   from .xbrl_calculation_report import WEIGHTED_PROFILE
