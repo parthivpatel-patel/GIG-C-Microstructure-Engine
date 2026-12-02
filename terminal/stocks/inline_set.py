@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 from .xbrl_instance import X,L,I,XL,MAX_BYTES,MAX_FACTS,Node,tag,parse_xml,qname,identifier,validate_manifest,_interpret_instance,digest,canonical,XBRLError,linkbase_reference
 from .inline_xbrl import IX,HTML,transformed
 from .xbrl_dts import uri
+from .inline_sec_transforms import SEC_TRANSFORMS,transform_sec_nonnumeric,transform_sec_numeric,transform_locale_date
 from . import sec
 
 MAX_DOCUMENTS=8;MAX_SET_BYTES=8*1024*1024;MAX_NODES=60000;MAX_VALUE=16384;MAX_CHAIN=32;MAX_OUTPUT=8*1024*1024
@@ -18,7 +19,8 @@ TRANSFORMS='http://www.xbrl.org/inlineXBRL/transformation/2015-02-26'
 TRANSFORMATION_PROFILE='REGISTRY_2015_NUMERIC_V2'
 SCALAR_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SCALAR_V3'
 SHORT_YEAR_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SCALAR_V4'
-SCALAR_TRANSFORMATION_PROFILES=(SCALAR_TRANSFORMATION_PROFILE,SHORT_YEAR_TRANSFORMATION_PROFILE)
+SEC_TRANSFORMATION_PROFILE='REGISTRY_2015_2022_SEC_V5'
+SCALAR_TRANSFORMATION_PROFILES=(SCALAR_TRANSFORMATION_PROFILE,SHORT_YEAR_TRANSFORMATION_PROFILE,SEC_TRANSFORMATION_PROFILE)
 TRANSFORMATION_PROFILES=(TRANSFORMATION_PROFILE,*SCALAR_TRANSFORMATION_PROFILES)
 MODERN_REGISTRIES=tuple('http://www.xbrl.org/inlineXBRL/transformation/'+version
                         for version in ('2020-02-12','2022-02-16'))
@@ -84,6 +86,9 @@ def _nonnumeric(text,format_name,profile):
  if profile not in SCALAR_TRANSFORMATION_PROFILES or type(format_name)is not str:
   raise XBRLError('inline_set_nonnumeric_or_nil_transform')
  namespace,local=_registry_name(format_name)
+ if namespace==SEC_TRANSFORMS:
+  if profile!=SEC_TRANSFORMATION_PROFILE:raise XBRLError('inline_set_transform_unsupported')
+  return transform_sec_nonnumeric(text,local)
  if namespace==TRANSFORMS:
   fixed={'booleantrue':'true','booleanfalse':'false','nocontent':''}
   month_first='datemonthdayyearen';day_first='datedaymonthyearen'
@@ -97,7 +102,10 @@ def _nonnumeric(text,format_name,profile):
  if local in fixed:return fixed[local]
  value=re.sub('[ \t\r\n]+',' ',text).strip(' ')
  if len(value)>128:raise XBRLError('inline_set_transform_lexical_subset')
- short_year=profile==SHORT_YEAR_TRANSFORMATION_PROFILE and namespace in MODERN_REGISTRIES and local in SHORT_YEAR_DATES
+ short_year=profile in (SHORT_YEAR_TRANSFORMATION_PROFILE,SEC_TRANSFORMATION_PROFILE) and namespace in MODERN_REGISTRIES and local in SHORT_YEAR_DATES
+ if profile==SEC_TRANSFORMATION_PROFILE and namespace in MODERN_REGISTRIES:
+  locale_result=transform_locale_date(value,local,True)
+  if locale_result is not None:return locale_result
  year=r'([0-9]{4}|[0-9]{1,2})' if short_year else r'([0-9]{4})'
  short=r'([0-9]{1,2})'
  if namespace in MODERN_REGISTRIES and local in PARTIAL_DATES:
@@ -155,8 +163,11 @@ def _unit_decimal(text,apostrophes):
  return _normalized_unsigned_decimal(whole,minor)
 
 
-def _scalar_numeric(text,format_name):
+def _scalar_numeric(text,format_name,profile=None):
  namespace,local=_registry_name(format_name)
+ if namespace==SEC_TRANSFORMS:
+  if profile!=SEC_TRANSFORMATION_PROFILE:raise XBRLError('inline_set_transform_unsupported')
+  return transform_sec_numeric(text,local)
  if namespace==TRANSFORMS:return _registry_numeric(text,format_name)
  if namespace not in MODERN_REGISTRIES:raise XBRLError('inline_set_transform_unsupported')
  if local=='fixed-zero':return '0'
@@ -183,7 +194,7 @@ def _scalar_numeric(text,format_name):
 def _numeric(text,format_name,scale,sign,transformation_profile=None):
  if len(text)>MAX_VALUE:raise XBRLError('inline_set_value_budget')
  if format_name is not None and transformation_profile in TRANSFORMATION_PROFILES:
-  value=_scalar_numeric(text,format_name) if transformation_profile in SCALAR_TRANSFORMATION_PROFILES else _registry_numeric(text,format_name)
+  value=_scalar_numeric(text,format_name,transformation_profile) if transformation_profile in SCALAR_TRANSFORMATION_PROFILES else _registry_numeric(text,format_name)
   return transformed(value,scale,sign,max_scale=18)
  value=text.strip(' \t\r\n')
  if format_name is not None:
@@ -491,9 +502,12 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
     raise XBRLError('inline_set_nested_fact_or_continuation_unsupported')
    if kind=='fraction':
     if enclosing_fraction is not None:
-     if node.attrs.get(tag(I,'nil'))in('true','1'):raise XBRLError('inline_set_nested_fraction_nil')
+     if node.attrs.get(tag(I,'nil'))in('true','1') or enclosing_fraction.attrs.get(tag(I,'nil'))in('true','1'):
+      raise XBRLError('inline_set_nested_fraction_nil')
      if node.attrs.get('unitRef')!=enclosing_fraction.attrs.get('unitRef'):
       raise XBRLError('inline_set_nested_fraction_unit')
+     if node.attrs.get('target','')!=enclosing_fraction.attrs.get('target',''):
+      raise XBRLError('inline_set_nested_fraction_target')
     enclosing_fraction=node
    if kind in('numerator','denominator') and enclosing_fraction is None:
     raise XBRLError('inline_set_fraction_component_location')
@@ -669,6 +683,8 @@ def parse_document_set(documents,concepts,*,allow_observed=False,transformation_
    if transformation_profile==SCALAR_TRANSFORMATION_PROFILE else
    'Bounded Registry3–5 decimal, fixed-value and date functions;Registry4/5 short-year subset'
    if transformation_profile==SHORT_YEAR_TRANSFORMATION_PROFILE else
+   'Bounded Registry3–5, fr/de/es date and SEC ixt-sec (2015-08-31) transformation subset'
+   if transformation_profile==SEC_TRANSFORMATION_PROFILE else
    'Bounded Registry3 numeric functions only;not complete registry conformance')
  result['completeness']='BOUNDED_SUPPLIED_INLINE_SET_NOT_COMPLETE_SCHEMA_DRS_STATEMENTS_OR_HISTORY'
  if len(canonical(result))>MAX_OUTPUT:raise XBRLError('inline_set_output_budget')

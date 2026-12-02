@@ -6,7 +6,8 @@ from .test_inline_set import doc,html,numeric
 from .test_xbrl_instance import NS
 from .inline_set import (parse_document_set, TRANSFORMATION_PROFILE, ZERO_DASHES,
                          MODERN_REGISTRIES, SCALAR_TRANSFORMATION_PROFILE,
-                         SHORT_YEAR_TRANSFORMATION_PROFILE, TRANSFORMS)
+                         SHORT_YEAR_TRANSFORMATION_PROFILE, SEC_TRANSFORMATION_PROFILE,
+                         SEC_TRANSFORMS, TRANSFORMS)
 from .xbrl_instance import selected_concepts,XBRLError
 from .xbrl_collection import FilingCollection
 
@@ -102,3 +103,104 @@ class RegistryNumeric(unittest.TestCase):
   with self.assertRaises(XBRLError):c.ingest_inline_set_batch([entry,bad],transformation_profile=TRANSFORMATION_PROFILE)
   self.assertEqual(c.page(),before)
   with self.assertRaisesRegex(XBRLError,'profile_unsupported'):c.ingest_inline_set_batch([entry],transformation_profile='unknown')
+
+ def test_sec_ixt_nonnumeric_transforms_and_profile_gating(self):
+  cases=[
+   ('boolballotbox','\u2610','false'),
+   ('boolballotbox','\u2611','true'),
+   ('boolballotbox','\u2612','true'),
+   ('yesnoballotbox','\u2610','No'),
+   ('yesnoballotbox','\u2611','Yes'),
+   ('duryear','-22.3456','-P22Y4M4D'),
+   ('duryear','0','P0D'),
+   ('durmonth','22.3456','P22M10D'),
+   ('durweek','2','P14D'),
+   ('durweek','0','P0D'),
+   ('durday','0.000001','P0D'),
+   ('durday','1.5','P1DT12H'),
+   ('durhour','2.5','PT2H30M'),
+   ('durwordsen','Five years, two months','P5Y2M'),
+   ('durwordsen','9 years, 2 months and 3 days','P9Y2M3D'),
+   ('datequarterend','3rd quarter, 1999','1999-09-30'),
+   ('datequarterend','Q1 2024','2024-03-31'),
+   ('datequarterend','2024 Q4','2024-12-31'),
+   ('entityfilercategoryen','Non-Accelerated Filer','Non-accelerated Filer'),
+   ('entityfilercategoryen','Large Accelerated Filer','Large Accelerated Filer'),
+   ('exchnameen','The New York Stock Exchange','NYSE'),
+   ('exchnameen','The Nasdaq Stock Market LLC','NASDAQ'),
+   ('stateprovnameen','California','CA'),
+   ('stateprovnameen','Ontario','ON'),
+   ('countrynameen','United States of America','US'),
+   ('edgarprovcountryen','Ontario','A6'),
+   ('edgarprovcountryen','Delaware','DE'),
+  ]
+  for transform,lexical,expected in cases:
+   raw=html('<ix:nonNumeric name="g:AuthoredText" contextRef="D" format="ixtsec:'+transform+'">'+lexical+'</ix:nonNumeric>',resources=True)
+   raw=raw.replace(b'xmlns:ixt=',f'xmlns:ixtsec="{SEC_TRANSFORMS}" xmlns:ixt='.encode())
+   source=[doc('sec.xhtml',raw)]
+   with self.subTest(transform=transform,lexical=lexical):
+    parsed=parse_document_set(source,selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+    self.assertEqual(parsed['facts'][0]['lexical_value'],expected)
+    self.assertEqual(parsed['document_set']['transformation_profile'],SEC_TRANSFORMATION_PROFILE)
+    with self.assertRaisesRegex(XBRLError,'transform_unsupported'):
+     parse_document_set(source,selected_concepts(NS),transformation_profile=SHORT_YEAR_TRANSFORMATION_PROFILE)
+  for transform,bad in (('boolballotbox','X'),('duryear','abc'),('durwordsen','five widgets'),
+                        ('datequarterend','5th quarter 2024'),('exchnameen','Unknown Exchange'),
+                        ('stateprovnameen','Atlantis'),('entityfilercategoryen','Small Filer')):
+   raw=html('<ix:nonNumeric name="g:AuthoredText" contextRef="D" format="ixtsec:'+transform+'">'+bad+'</ix:nonNumeric>',resources=True)
+   raw=raw.replace(b'xmlns:ixt=',f'xmlns:ixtsec="{SEC_TRANSFORMS}" xmlns:ixt='.encode())
+   with self.subTest(bad_transform=transform,bad=bad), self.assertRaisesRegex(XBRLError,'lexical_subset'):
+    parse_document_set([doc('bad.xhtml',raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+
+ def test_sec_numwordsen_numeric_and_fraction_components(self):
+  for lexical,attrs,expected in (
+      ('zero','','0'),
+      ('none','','0'),
+      ('nineteen hundred forty-four','','1944'),
+      ('two hundred and fifty thousand',' scale="3" sign="-"','-250000000'),
+  ):
+   raw=html(numeric(lexical,format='ixtsec:numwordsen',attrs=attrs),resources=True)
+   raw=raw.replace(b'xmlns:ixt=',f'xmlns:ixtsec="{SEC_TRANSFORMS}" xmlns:ixt='.encode())
+   parsed=parse_document_set([doc('num.xhtml',raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+   self.assertEqual(parsed['facts'][0]['value'],expected)
+  frac=('<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="f">'
+        '<ix:numerator format="ixtsec:numwordsen">six</ix:numerator>/'
+        '<ix:denominator format="ixtsec:numwordsen">four</ix:denominator></ix:fraction>')
+  raw=html(frac+numeric('1'),resources=True).replace(b'xmlns:ixt=',f'xmlns:ixtsec="{SEC_TRANSFORMS}" xmlns:ixt='.encode())
+  parsed=parse_document_set([doc('frac.xhtml',raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+  self.assertEqual(parsed['unsupported_nodes'][0]['exact_value'],{'numerator':'3','denominator':'2'})
+  for bad in ('','minus five','thousand','one point five','forty zillion'):
+   raw=html(numeric(bad,format='ixtsec:numwordsen'),resources=True).replace(b'xmlns:ixt=',f'xmlns:ixtsec="{SEC_TRANSFORMS}" xmlns:ixt='.encode())
+   with self.subTest(bad=bad), self.assertRaisesRegex(XBRLError,'lexical_subset'):
+    parse_document_set([doc('bad.xhtml',raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+
+ def test_modern_locale_monthname_dates_in_v5(self):
+  cases=[
+   ('date-day-monthname-year-fr','1er février 2024','2024-02-01'),
+   ('date-day-monthname-fr','29 fév','--02-29'),
+   ('date-monthname-year-fr','décembre 25','2025-12'),
+   ('date-day-monthname-year-de','31. März 2023','2023-03-31'),
+   ('date-year-monthname-de','2024 Okt','2024-10'),
+   ('date-day-monthname-year-es','15 septiembre 24','2024-09-15'),
+   ('date-monthname-year-es','enero 2025','2025-01'),
+  ]
+  for transform,lexical,expected in cases:
+   raw=html('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" format="ixt:'+transform+'">'+lexical+'</ix:nonNumeric>',resources=True)
+   raw=raw.replace(TRANSFORMS.encode(),MODERN_REGISTRIES[1].encode())
+   parsed=parse_document_set([doc('loc.xhtml',raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+   self.assertEqual(parsed['facts'][0]['lexical_value'],expected)
+  bad_raw=html('<ix:nonNumeric name="g:AuthoredDate" contextRef="D" format="ixt:date-day-monthname-year-fr">31 février 2024</ix:nonNumeric>',resources=True)
+  bad_raw=bad_raw.replace(TRANSFORMS.encode(),MODERN_REGISTRIES[1].encode())
+  with self.assertRaisesRegex(XBRLError,'lexical_subset'):
+   parse_document_set([doc('bad.xhtml',bad_raw)],selected_concepts(NS),transformation_profile=SEC_TRANSFORMATION_PROFILE)
+
+ def test_nested_fraction_outer_nil_and_cross_target_fail_closed(self):
+  inner='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="inner"><ix:numerator>1</ix:numerator><ix:denominator>2</ix:denominator></ix:fraction>'
+  outer_nil='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="outer" xsi:nil="true">'+inner+'</ix:fraction>'
+  with self.assertRaisesRegex(XBRLError,'nested_fraction_nil'):
+   parse_document_set([doc('nil.xhtml',html(outer_nil,resources=True))],selected_concepts(NS))
+  inner_t='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="inner" target="alt"><ix:numerator>1</ix:numerator><ix:denominator>2</ix:denominator></ix:fraction>'
+  outer_t='<ix:fraction name="g:Fraction" contextRef="D" unitRef="USD" id="outer" target="main">'+inner_t+'</ix:fraction>'
+  with self.assertRaisesRegex(XBRLError,'nested_fraction_target'):
+   parse_document_set([doc('tgt.xhtml',html(outer_t,resources=True))],selected_concepts(NS),target_name='main')
+
