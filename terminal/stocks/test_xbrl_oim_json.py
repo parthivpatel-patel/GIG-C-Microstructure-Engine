@@ -482,6 +482,60 @@ class OimJson(unittest.TestCase):
                 with self.assertRaisesRegex(XBRLError, diagnostic):
                     convert(**entry(raw.replace(lexical.encode(), invalid.encode()), schema))
 
+    def test_xml_explanatory_links_bind_local_fact_ids_and_sort_exact_orders(self):
+        arcrole = 'http://www.xbrl.org/2009/arcrole/fact-explanatoryFact'
+        href = 'http://www.xbrl.org/lrr/arcrole/factExplanatory-2009-12-16.xsd#fact-explanatoryFact'
+        reference = f'<l:arcroleRef xl:type="simple" xl:href="{href}" arcroleURI="{arcrole}"/>'
+        declarations = string_filing()['documents'][0]['raw']
+        facts = (
+            '<g:Commentary id="source" contextRef="I">Claim</g:Commentary>'
+            '<g:Commentary id="second" contextRef="I">Supporting fact</g:Commentary>'
+            '<g:Commentary id="first" contextRef="I">Another supporting fact</g:Commentary>'
+            '<g:Commentary id="early" contextRef="I">Primary supporting fact</g:Commentary>'
+        )
+        locators = ''.join(f'<l:loc xl:type="locator" xl:label="{key}" xl:href="#{key}"/>'
+                           for key in ('source', 'second', 'first', 'early'))
+
+        def arc(source, target, order='1'):
+            return (f'<l:footnoteArc xl:type="arc" xl:arcrole="{arcrole}" '
+                    f'xl:from="{source}" xl:to="{target}" order="{order}"/>')
+
+        arcs = arc('source', 'second', '3.01') + arc('source', 'first', '3.010') + arc('source', 'early', '-.5')
+        annotations = (
+            '<l:footnote id="noteA" xl:type="resource" xl:label="A" xml:lang="en">A</l:footnote>'
+            '<l:footnote id="noteB" xl:type="resource" xl:label="B" xml:lang="en">B</l:footnote>'
+            '<l:footnoteArc xl:type="arc" xl:arcrole="http://www.xbrl.org/2003/arcrole/fact-footnote" '
+            'xl:from="source" xl:to="A" order="2"/>'
+            '<l:footnoteArc xl:type="arc" xl:arcrole="http://www.xbrl.org/2003/arcrole/fact-footnote" '
+            'xl:from="source" xl:to="B" order="1"/>'
+        )
+
+        def make(edges, reference_xml=reference, locator_xml=locators, notes=annotations):
+            return entry(xml(reference_xml + facts + '<l:footnoteLink xl:type="extended">' +
+                             locator_xml + notes + edges + '</l:footnoteLink>'), declarations)
+
+        report, receipt = convert(**make(arcs))
+        self.assertEqual(report['facts']['source']['links'], {
+            'footnote': {'_': ['noteB', 'noteA']},
+            'explanatoryFact': {'_': ['early', 'first', 'second']},
+        })
+        self.assertEqual(report['documentInfo']['linkTypes']['explanatoryFact'], arcrole)
+        self.assertEqual(set(receipt['fact_source_ids']), {'source', 'first', 'second', 'early'})
+        self.assertNotEqual(receipt['xml_footnote_scope_sha256'],
+                            convert(**make(arcs.replace('3.01', '2.01', 1)))[1]['xml_footnote_scope_sha256'])
+        for candidate, diagnostic in (
+            (make(arcs, ''), 'footnote_arc'),
+            (make(arcs, reference.replace('www.xbrl.org', 'invalid.example', 1)), 'unsupportedExternalRoleRef'),
+            (make(arcs, locator_xml=locators.replace('#early', 'elsewhere.xml#early')), 'footnote_locator'),
+            (make(arcs + arc('first', 'second')), 'explanatory_fact_cycle'),
+            (make(arcs + arc('source', 'A')), 'footnote_relationship'),
+            (make(arcs + arc('source', 'source')), 'explanatory_fact_cycle'),
+        ):
+            with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(XBRLError, diagnostic):
+                convert(**candidate)
+        just_facts, _ = convert(**make(arcs, notes=''))
+        self.assertEqual(just_facts['documentInfo']['linkTypes'], {'explanatoryFact': arcrole})
+
     def test_original_xml_footnotes_keep_position_identity_language_and_links(self):
         candidate = xml_footnote_filing()
         report, receipt = convert(**candidate)
