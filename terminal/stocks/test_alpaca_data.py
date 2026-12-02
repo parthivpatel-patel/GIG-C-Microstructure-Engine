@@ -36,6 +36,45 @@ class ReferenceContracts(unittest.TestCase):
     def test_unsupported_share_class_not_silently_converted(self):
         c=parse([('active',[asset('BRK.B'),asset('A/B',identity=2)])],'HISTORICAL_SYNTHETIC')
         self.assertEqual(list(c.rows),['BRK.B']);self.assertEqual(c.source['excluded']['unsupported_symbol'],1)
+    def test_inactive_empty_and_control_char_names_excluded_with_explicit_counts(self):
+        active_rows=[asset('AAPL','active',1),asset('MSFT','active',2)]
+        inactive_rows=[
+            asset('OLDV','inactive',3,tradable=False),
+            asset('EMPT1','inactive',4,name='',tradable=False),
+            asset('EMPT2','inactive',5,name='',tradable=False),
+            asset('CTRL1','inactive',6,name='Legacy\x07Corp',tradable=False),
+            asset('CTRL2','inactive',7,name='Line\nBreak',tradable=False),
+            asset('CTRL3','inactive',8,name='Del\x7fChar',tradable=False),
+        ]
+        c=parse([('active',active_rows),('inactive',inactive_rows)],'HISTORICAL_SYNTHETIC')
+        self.assertEqual(sorted(c.rows),['AAPL','MSFT','OLDV'])
+        self.assertEqual(c.rows['OLDV']['name'],'Authored OLDV')
+        self.assertEqual(c.source['excluded'],{
+            'unsupported_symbol':0,
+            'non_us_equity':0,
+            'inactive_empty_name':2,
+            'inactive_control_char_name':3,
+        })
+        # Active empty or control-character names remain strictly rejected.
+        for bad_name in ('','Bad\nName','Bad\x00Name','Bad\x1fName'):
+            with self.assertRaisesRegex(ValueError,'catalog_text'):
+                parse([('active',[asset('AAPL','active',1,name=bad_name)])],'HISTORICAL_SYNTHETIC')
+        # Non-string or over-limit inactive names remain strictly rejected.
+        for bad_inactive in (None,123,'A'*257):
+            with self.assertRaisesRegex(ValueError,'catalog_text'):
+                parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,name=bad_inactive)])],'HISTORICAL_SYNTHETIC')
+        # Malformed inactive names still enforce UUID validity and duplicate/collision checks.
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_id|badly formed'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,id='not-a-uuid',name='')])],'HISTORICAL_SYNTHETIC')
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('AAPL','inactive',2,name='')])],'HISTORICAL_SYNTHETIC')
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',1,name='')])],'HISTORICAL_SYNTHETIC')
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,name=''),asset('OLD2','inactive',2,name='Bad\x07')])],'HISTORICAL_SYNTHETIC')
+        # Directory with only excluded malformed inactive records still fails closed as empty.
+        with self.assertRaisesRegex(ValueError,'alpaca_assets_empty'):
+            parse([('active',[]),('inactive',[asset('EMPT1','inactive',1,name='')])],'HISTORICAL_SYNTHETIC')
     def test_all_representative_symbols_keep_identity_independent_of_sec(self):
         from .discovery import search
         w=StockWorkspace(environment={});symbols=['AAPL','GOOGL','MSFT','NVDA','AMZN','APLD','CRWV']

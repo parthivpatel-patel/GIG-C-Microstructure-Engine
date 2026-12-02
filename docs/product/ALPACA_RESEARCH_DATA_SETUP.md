@@ -124,7 +124,10 @@ historical information availability. Preserve actual source receipts/classificat
 
 A successful reference acquisition establishes only its accepted provider-account scope.
 Report actual counts,active/inactive/exchange coverage,exclusions and source time;do not
-call it complete US exchange coverage. A successful historical page is bounded IEX
+call it complete US exchange coverage. Inactive `us_equity` records with empty names
+(`inactive_empty_name`) or ASCII control characters (`inactive_control_char_name`) are
+deterministically excluded with explicit counters without fabricating names or loosening
+active-security, UUID, or collision checks. A successful historical page is bounded IEX
 history,not complete/consolidated/corrected tape. `has_more` signals an incomplete prefix.
 The live command can be inconclusive during a quiet/closed market;do not invent prints
 or loosen freshness rules. No disk retention is enabled by these commands.

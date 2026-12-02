@@ -14,7 +14,12 @@ MAX_ASSETS = 50000
 
 def parse(batches, origin):
     rows, identities = {}, set()
-    excluded = {'unsupported_symbol':0, 'non_us_equity':0}
+    excluded = {
+        'unsupported_symbol': 0,
+        'non_us_equity': 0,
+        'inactive_empty_name': 0,
+        'inactive_control_char_name': 0,
+    }
     for status, assets in batches:
         if type(assets) is not list or len(assets) > MAX_ASSETS:
             raise ValueError('alpaca_assets_budget')
@@ -26,10 +31,24 @@ def parse(batches, origin):
                 excluded['non_us_equity'] += 1
                 continue
             symbol, name, exchange, identity = (asset.get(k) for k in ('symbol','name','exchange','id'))
-            for value, limit in ((symbol,32),(name,256),(exchange,32),(identity,36)):
+            for value, limit in ((symbol,32),(exchange,32),(identity,36)):
                 MarketCatalog.text(value, limit)
             if str(uuid.UUID(identity)) != identity:
                 raise ValueError('alpaca_asset_id')
+            if status == 'inactive':
+                if type(name) is not str or len(name) > 256:
+                    raise ValueError('catalog_text')
+                if name == '' or any(ord(c) < 32 or ord(c) == 127 for c in name):
+                    if symbol in rows or identity in identities:
+                        raise ValueError('alpaca_asset_collision')
+                    identities.add(identity)
+                    if name == '':
+                        excluded['inactive_empty_name'] += 1
+                    else:
+                        excluded['inactive_control_char_name'] += 1
+                    continue
+            else:
+                MarketCatalog.text(name, 256)
             if not re.fullmatch(SYMBOL_PATTERN, symbol):
                 excluded['unsupported_symbol'] += 1
                 continue
