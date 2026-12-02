@@ -13,7 +13,40 @@ import gig_microstructure as gig
 from .kraken import (BOOK_SESSION_PROFILE, BOOK_DEPTH_SESSION_PROFILE, BOOK_LARGE_DEPTH_PROFILE,
                      LARGE_DEPTHS, KrakenBookAdapter, Permission, ProviderError, live_messages)
 
+from urllib.parse import urlparse
+
 SYMBOLS=('BTC/USD','ETH/USD')
+CLOUD_ENVIRONMENT_MARKERS=(
+    'CODESPACES','GITHUB_ACTIONS','CI','KUBERNETES_SERVICE_HOST',
+    'AWS_EXECUTION_ENV','AWS_LAMBDA_FUNCTION_NAME',
+    'ECS_CONTAINER_METADATA_URI','ECS_CONTAINER_METADATA_URI_V4',
+    'GOOGLE_CLOUD_PROJECT','GCLOUD_PROJECT','CLOUD_RUN_JOB','K_SERVICE',
+    'WEBSITE_INSTANCE_ID','RENDER','FLY_APP_NAME','RAILWAY_ENVIRONMENT',
+    'HEROKU_DYNO_ID','VERCEL',
+)
+LOCAL_LOOPBACK_HOSTS=('127.0.0.1','localhost','::1')
+
+
+def is_local_only_environment(environment) -> bool:
+    for marker in CLOUD_ENVIRONMENT_MARKERS:
+        raw=environment.get(marker)
+        if raw is not None and str(raw).strip().lower() not in ('','0','false','no'):
+            return False
+    host=environment.get('GIG_HOST')
+    if host is not None:
+        normalized=str(host).strip().lower()
+        if normalized and normalized not in LOCAL_LOOPBACK_HOSTS:
+            return False
+    origins=environment.get('GIG_ALLOWED_ORIGINS')
+    if origins is not None and str(origins).strip():
+        for entry in str(origins).split(','):
+            token=entry.strip()
+            if not token:
+                continue
+            parsed=urlparse(token)
+            if parsed.scheme not in ('http','https') or (parsed.hostname or '').lower() not in LOCAL_LOOPBACK_HOSTS:
+                return False
+    return True
 
 
 def configured_permission(environment,provider='kraken'):
@@ -22,10 +55,17 @@ def configured_permission(environment,provider='kraken'):
     reference=environment.get(prefix+'PERMISSION_REFERENCE','')
     if type(reference)is not str or len(reference)>256 or any(not 32<=ord(x)<=126 for x in reference):
         raise ProviderError('permission_reference')
+    scope=environment.get(prefix+'DEPLOYMENT_SCOPE','cloud')
+    if type(scope)is not str or scope not in ('cloud','local'):
+        raise ProviderError('deployment_scope')
+    if scope=='local' and not is_local_only_environment(environment):
+        raise ProviderError('cloud_processing_not_approved')
     return Permission(environment.get(prefix+'PROTOCOL_REVIEWED')=='1',
         environment.get(prefix+'PRIVATE_DISPLAY_APPROVED')=='1',
         environment.get(prefix+'CLOUD_PROCESSING_APPROVED')=='1',
-        environment.get(prefix+'RECORDING_RETENTION_APPROVED')=='1',reference)
+        environment.get(prefix+'RECORDING_RETENTION_APPROVED')=='1',reference,
+        local_processing_approved=environment.get(prefix+'LOCAL_PROCESSING_APPROVED')=='1',
+        deployment_scope=scope)
 
 
 class FeedSupervisor:
@@ -223,8 +263,9 @@ class FeedSupervisor:
             raise ProviderError(self.reason)
         try:
             permission=configured_permission(self.environment,provider);permission.require_live()
-        except ProviderError:
-            self.state,self.reason='ERROR','permission_or_current_protocol_unverified'
+        except ProviderError as error:
+            self.state='ERROR'
+            self.reason=error.code if error.code in ('cloud_processing_not_approved','deployment_scope') else 'permission_or_current_protocol_unverified'
             raise
         self.symbol,self.permission=symbol,permission
         from .kraken_coordinator import PROFILE as JOINT_PROFILE
@@ -541,6 +582,7 @@ class FeedSupervisor:
                 'clock':'receive:monotonic_ns;wall:unix_ns;exchange:optional_RFC3339',
                 'native_metrics_scope':'all admitted native levels;display is top '+str(self.depth),
                 'profile':self.session_profile or ('provisional_kraken_v2' if self.provider=='kraken' else 'provisional_coinbase_exchange'),'permission':'operator_attested' if self.permission else 'unverified',
+                'deployment_scope':self.permission.deployment_scope if self.permission else None,
                 'joint_source_receipts':{key:dict(value) for key,value in self.joint_sources.items()},
                 'source_sequence':None,'session_segment':f'{self.provider}:{self.epoch}:{self.reconnects}',
                 'session_segment_scope':'local_capture_boundary_not_exchange_session_or_sequence','redistribution_permitted':False},

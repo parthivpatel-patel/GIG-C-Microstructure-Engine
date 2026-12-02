@@ -96,7 +96,7 @@ class SupervisedCoinbase(unittest.IsolatedAsyncioTestCase):
             await anext(stream);error=ValueError('redirect');self.assertIs(calls[1].process_redirect(error),error)
             await stream.aclose()
         self.assertEqual(calls[0][0],('wss://ws-feed.exchange.coinbase.com/',));self.assertEqual(calls[0][1]['max_queue'],4)
-        self.assertEqual(sent,[{'type':'subscribe','product_ids':['ETH-USD'],'channels':['level2','matches','heartbeat']}]);self.assertEqual(calls[-1],'closed')
+        self.assertEqual(sent,[{'type':'subscribe','product_ids':['ETH-USD'],'channels':['level2_batch','matches','heartbeat']}]);self.assertEqual(calls[-1],'closed')
     async def test_permission_failure_before_transport_and_unreviewed_trade_side(self):
         with patch('websockets.asyncio.client.connect') as connect:
             stream=live_messages(Permission(),stop=asyncio.Event())

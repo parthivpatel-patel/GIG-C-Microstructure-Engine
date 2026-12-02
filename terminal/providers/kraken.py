@@ -43,9 +43,18 @@ class Permission:
     cloud_processing_approved: bool = False
     recording_approved: bool = False
     evidence_reference: str = ''
+    local_processing_approved: bool = False
+    deployment_scope: str = 'cloud'
 
     def require_live(self) -> None:
-        if not (self.docs_reviewed and self.private_display_approved and self.cloud_processing_approved and self.evidence_reference):
+        if self.deployment_scope not in ('cloud', 'local'):
+            raise ProviderError('permission_or_current_protocol_unverified')
+        processing_approved = (
+            self.local_processing_approved
+            if self.deployment_scope == 'local'
+            else self.cloud_processing_approved
+        )
+        if not (self.docs_reviewed and self.private_display_approved and processing_approved and self.evidence_reference):
             raise ProviderError('permission_or_current_protocol_unverified')
 
 
