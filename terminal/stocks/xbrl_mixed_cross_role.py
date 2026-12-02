@@ -29,11 +29,13 @@ EMPTY_CUBE_PROFILE='ORIGINAL_DTS_LOCAL_EMPTY_HYPERCUBES_V22'
 EMPTY_CUBE_SCOPE=MULTIPLE_CONTEXT_SCOPE+';empty cubes require a local assignment without targetRole and no supplied axis arcs for that cube'
 EFFECTIVE_DOMAIN_PROFILE='ORIGINAL_DTS_EFFECTIVE_DOMAIN_EXCLUSIONS_V23'
 EFFECTIVE_DOMAIN_SCOPE=EMPTY_CUBE_SCOPE+';effective explicit domains exclude members with an unusable incoming arc and retain descendant traversal'
+COMPLEX_TYPED_CROSS_PLACEMENT_PROFILE='ORIGINAL_DTS_COMPLEX_TYPED_DRS_V24'
+COMPLEX_TYPED_CROSS_PLACEMENT_SCOPE=EFFECTIVE_DOMAIN_SCOPE+';bounded xs:sequence complex typed domains, XDT 1.0 s-equal2 typed equality and cross-placement default non-application'
 MAX_OUTPUT=8*1024*1024;MAX_ASSIGNMENTS=64;MAX_FACT_ASSIGNMENTS=16
 MAX_DOMAIN_STATES=32768;MAX_PRIMARY_STATES=32768
 
 
-def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False,calculation_concepts=None,source_axis_cubes=None,exclude_unusable=False):
+def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed_members=None,separate_context_elements=False,calculation_concepts=None,source_axis_cubes=None,exclude_unusable=False,cross_placement_defaults=False):
  """Evaluate the supported conjunction without changing any reported source fact."""
  if type(arcs)is not list or not 1<=len(arcs)<=4096:raise XBRLError('drs_mixed_cross_arc_budget')
  by={};seen=set();defaults={};parents={}
@@ -256,8 +258,9 @@ def _records(parsed,concepts,arcs,*,alternative=False,cross_primary=False,open_c
      continue
     members,default,_=domain_values
     if separate_context_elements and default is not None and axis in given and axis not in placed:
-     raise XBRLError('drs_cross_context_default_unsupported')
-    if axis in reported and axis in placed:
+     if not cross_placement_defaults:raise XBRLError('drs_cross_context_default_unsupported')
+     if failure is None:failure='drs_mixed_cross_required_dimension_missing'
+    elif axis in reported and axis in placed:
      if reported[axis]not in members and failure is None:failure='drs_mixed_cross_member_outside_domain'
     elif default is not None:used[axis]=default
     elif failure is None:failure='drs_mixed_cross_required_dimension_missing'
@@ -375,13 +378,88 @@ def _typed_member_index(parsed,proof):
  return {row['context_id']:{m['dimension']:m for m in row['typed_members']} for row in checked['contexts']}
 
 
-def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_uri,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False,exclude_unusable=False):
+def _typed_member_index_v24(parsed,proof):
+ from .xbrl_typed_bounds import _validate_scalar_receipts
+ from .xbrl_typed_dimensions import TEMPORAL_PROFILE as SCALARS,_scalar
+ from .xbrl_typed_complex import validate_complex_typed_member,typed_member_s_equal2_key
+ retained,concepts,types,kinds,domains,docs=_validate_scalar_receipts(parsed,proof)
+ complex_sources=proof.get('complex_domain_sources',[])
+ if type(complex_sources)is not list or len(complex_sources)>256:raise XBRLError('drs_typed_complex_receipt')
+ complex_by_ref={}
+ for entry in complex_sources:
+  if type(entry)is not dict or set(entry)!={'domain','model','source_sha256'}:raise XBRLError('drs_typed_complex_receipt')
+  dom=entry['domain'];model=entry['model']
+  if (type(dom)is not dict or set(dom)!={'concept','type','schema_uri','schema_id','typed_domain_ref'} or
+      dom['schema_uri']not in docs or docs[dom['schema_uri']]['sha256']!=entry['source_sha256'] or
+      dom['concept']not in concepts or type(model)is not dict or model.get('kind')!='sequence'):
+   raise XBRLError('drs_typed_complex_receipt')
+  complex_by_ref[dom['typed_domain_ref']]=(dom,model)
+ graph={'concepts':concepts,'type_declarations':types,'unsupported_semantics':retained['unsupported_semantics']}
+ index={};ctx_sigs={}
+ for cid,ctx in sorted(parsed['contexts'].items()):
+  row={};dim_keys=[]
+  for dim in ctx.get('dimensions',[]):
+   if dim.get('kind')=='explicit':
+    dim_keys.append(('explicit',dim['context_element'],dim['dimension'],dim['member']))
+    continue
+   if dim.get('kind')!='typed':continue
+   axis=dim['dimension'];ref=concepts.get(axis,{}).get('declaration',{}).get('typed_domain_ref')
+   if ref in complex_by_ref:
+    dom,model=complex_by_ref[ref]
+    reason,val=validate_complex_typed_member(dim['member'],dom,model,graph,kinds)
+    if reason is not None:raise XBRLError('drs_typed_complex_semantics_unsupported')
+    rec={'dimension':axis,'context_element':dim['context_element'],'member_tree_sha256':digest(dim['member']),
+         'domain':dom,'complex_validation':val,'s_equal2_sha256':val['s_equal2_sha256'],'status':'VALIDATED_SUPPORTED_TYPED_COMPLEX'}
+    row[axis]=rec;dim_keys.append(('typed',dim['context_element'],axis,val['s_equal2_sha256']))
+   elif ref in domains:
+    dom=domains[ref]
+    reason,val=_scalar(dim['member'],dom,graph,kinds,profile=SCALARS)
+    if reason is not None:raise XBRLError('drs_typed_scalar_semantics_unsupported')
+    s_hash=digest(typed_member_s_equal2_key(dim['member'],val))
+    rec={'dimension':axis,'context_element':dim['context_element'],'member_tree_sha256':digest(dim['member']),
+         'domain':dom,'scalar_validation':val,'s_equal2_sha256':s_hash,'status':'VALIDATED_SUPPORTED_TYPED_SCALAR'}
+    row[axis]=rec;dim_keys.append(('typed',dim['context_element'],axis,s_hash))
+   else:raise XBRLError('drs_typed_domain_receipt_missing')
+  if row:
+   index[cid]=row
+   sig=digest({'issuer_cik':ctx['issuer_cik'],'period':ctx['period'],'dimensions':sorted(dim_keys)})
+   ctx_sigs.setdefault(sig,[]).append(cid)
+ equivalences=[{'s_equal2_context_sha256':sig,'context_ids':cids}for sig,cids in sorted(ctx_sigs.items())if len(cids)>1]
+ return index,equivalences
+
+
+def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_uri,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False,exclude_unusable=False,complex_typed=False):
+ if complex_typed:
+  typed=separate_context_elements=allow_empty=exclude_unusable=True
  supplied=_originals(parsed,dts,documents,allow_observed,instance_uri)
  schema_sources=_schema_sources(supplied,dts['documents']);schemas=_validate_schema_sources(schema_sources,dts['documents'])
  arcs,refs=_read(parsed,dts,supplied,effective=True,negative=True,allow_unusable=allow_unusable);_endpoint_sources(arcs,dts['concepts'],schemas);effective,resolution=_effective(arcs,negative=True,allow_unusable=allow_unusable)
  scalar_proof={}
  member_index=None
- if typed:
+ if complex_typed:
+  from .xbrl_typed_complex import check_typed_contexts_complex,extract_complex_domain_models
+  from .xbrl_typed_bounds import _schema_receipts
+  diagnostics=check_typed_contexts_complex(parsed,dts,documents,allow_observed=allow_observed)
+  if diagnostics['unsupported_member_count']:raise XBRLError('drs_typed_complex_semantics_unsupported')
+  # Partition scalar diagnostics for _schema_receipts and collect complex domain receipts.
+  scalar_only={**diagnostics,'contexts':[
+   {**c,'typed_members':[m for m in c['typed_members']if m['status']=='VALIDATED_SUPPORTED_TYPED_SCALAR']}
+   for c in diagnostics['contexts']
+  ]}
+  _,types,domains=_schema_receipts(supplied,dts,scalar_only)
+  named_models,anon_models=extract_complex_domain_models(dts,documents)
+  complex_sources={}
+  for ctx in diagnostics['contexts']:
+   for m in ctx['typed_members']:
+    if m['status']!='VALIDATED_SUPPORTED_TYPED_COMPLEX':continue
+    dom=m['domain'];ref=dom['typed_domain_ref']
+    model=anon_models[ref][1] if ref in anon_models else named_models[dom['type']]
+    complex_sources[ref]={'domain':copy.deepcopy(dom),'model':copy.deepcopy(model),'source_sha256':supplied[dom['schema_uri']]['sha256']}
+  complex_list=[complex_sources[k]for k in sorted(complex_sources)]
+  scalar_proof={'type_sources':types,'domain_sources':domains,'complex_domain_sources':complex_list}
+  member_index,equivalences=_typed_member_index_v24(parsed,{'schema_sources':schema_sources,**scalar_proof})
+  scalar_proof['typed_context_equivalences']=equivalences
+ elif typed:
   from .xbrl_typed_dimensions import check_typed_contexts,TEMPORAL_PROFILE as SCALARS
   from .xbrl_typed_bounds import _schema_receipts
   diagnostics=check_typed_contexts(parsed,dts,documents,profile=SCALARS,allow_observed=allow_observed)
@@ -390,10 +468,11 @@ def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_ur
   if not domains and not separate_context_elements:raise XBRLError('drs_typed_effective_members_required')
   member_index=_typed_member_index(parsed,{'schema_sources':schema_sources,**scalar_proof})
  source_axis_cubes={a['from'] for a in arcs if a['kind']=='hypercube-dimension'} if allow_empty else None
- records=_records(parsed,dts['concepts'],effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes,exclude_unusable=exclude_unusable)
+ records=_records(parsed,dts['concepts'],effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes,exclude_unusable=exclude_unusable,cross_placement_defaults=complex_typed)
  result=copy.deepcopy(parsed);result.pop('canonical_sha256')
  form='inline_set' if parsed['schema']=='gig.sec.xbrl.inline_set.v1' else 'instance'
- if exclude_unusable:version,profile,scope=23,EFFECTIVE_DOMAIN_PROFILE,EFFECTIVE_DOMAIN_SCOPE
+ if complex_typed:version,profile,scope=24,COMPLEX_TYPED_CROSS_PLACEMENT_PROFILE,COMPLEX_TYPED_CROSS_PLACEMENT_SCOPE
+ elif exclude_unusable:version,profile,scope=23,EFFECTIVE_DOMAIN_PROFILE,EFFECTIVE_DOMAIN_SCOPE
  elif allow_empty:version,profile,scope=22,EMPTY_CUBE_PROFILE,EMPTY_CUBE_SCOPE
  elif separate_context_elements:version,profile,scope=21,MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
  elif typed:version,profile,scope=20,TYPED_EFFECTIVE_PROFILE,TYPED_EFFECTIVE_SCOPE
@@ -409,11 +488,14 @@ def corroborate_mixed_cross_role(parsed,dts,documents,allow_observed,instance_ur
  result['canonical_sha256']=digest(result);return result
 
 
-def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False,exclude_unusable=False):
+def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=False,open_cubes=False,allow_unusable=False,allow_negative_only=False,typed=False,separate_context_elements=False,allow_empty=False,exclude_unusable=False,complex_typed=False):
+ if complex_typed:
+  typed=separate_context_elements=allow_empty=exclude_unusable=True
  fail=lambda:XBRLError('xbrl_dimensional_result_contract')
  try:
   p=parsed['dts_corroboration']['dimensional_validation']
-  if exclude_unusable:profile,scope=EFFECTIVE_DOMAIN_PROFILE,EFFECTIVE_DOMAIN_SCOPE
+  if complex_typed:profile,scope=COMPLEX_TYPED_CROSS_PLACEMENT_PROFILE,COMPLEX_TYPED_CROSS_PLACEMENT_SCOPE
+  elif exclude_unusable:profile,scope=EFFECTIVE_DOMAIN_PROFILE,EFFECTIVE_DOMAIN_SCOPE
   elif allow_empty:profile,scope=EMPTY_CUBE_PROFILE,EMPTY_CUBE_SCOPE
   elif separate_context_elements:profile,scope=MULTIPLE_CONTEXT_PROFILE,MULTIPLE_CONTEXT_SCOPE
   elif typed:profile,scope=TYPED_EFFECTIVE_PROFILE,TYPED_EFFECTIVE_SCOPE
@@ -425,14 +507,19 @@ def validate_mixed_cross_role_result(parsed,*,alternative=False,cross_primary=Fa
   else:profile,scope=PROFILE,SCOPE
   fields={'profile','facts','relationships','role_references','schema_sources','effective_relationships','resolution','complete_drs_validation','scope'}
   if typed:fields.update(('domain_sources','type_sources'))
+  if complex_typed:fields.update(('complex_domain_sources','typed_context_equivalences'))
   if type(p)is not dict or set(p)!=fields or p['profile']!=profile or p['scope']!=scope or p['complete_drs_validation']is not False or len(canonical(parsed))>MAX_OUTPUT:raise fail()
   effective,resolution=_effective(p['relationships'],negative=True,allow_unusable=allow_unusable)
   receipts={'relationships':[_project(a)for a in p['relationships']],'role_references':p['role_references']}
   concepts,_=_validate_receipts(parsed,receipts,negative=True)
   schemas=_validate_schema_sources(p['schema_sources'],parsed['dts_corroboration']['documents']);_endpoint_sources(p['relationships'],concepts,schemas)
   if p['relationships']!=sorted(p['relationships'],key=lambda a:(a['source_uri'],a['arc_node_ordinal'])):raise fail()
-  member_index=_typed_member_index(parsed,p) if typed else None
+  if complex_typed:
+   member_index,equivalences=_typed_member_index_v24(parsed,p)
+   if canonical(equivalences)!=canonical(p['typed_context_equivalences']):raise fail()
+  else:
+   member_index=_typed_member_index(parsed,p) if typed else None
   if typed and not separate_context_elements and not p['domain_sources']:raise fail()
   source_axis_cubes={a['from'] for a in p['relationships'] if a['kind']=='hypercube-dimension'} if allow_empty else None
-  if canonical(effective)!=canonical(p['effective_relationships'])or canonical(resolution)!=canonical(p['resolution'])or canonical(_records(parsed,concepts,effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes,exclude_unusable=exclude_unusable))!=canonical(p['facts']):raise fail()
+  if canonical(effective)!=canonical(p['effective_relationships'])or canonical(resolution)!=canonical(p['resolution'])or canonical(_records(parsed,concepts,effective,alternative=alternative,cross_primary=cross_primary,open_cubes=open_cubes,allow_unusable=allow_unusable,allow_negative_only=allow_negative_only,typed_members=member_index,separate_context_elements=separate_context_elements,source_axis_cubes=source_axis_cubes,exclude_unusable=exclude_unusable,cross_placement_defaults=complex_typed))!=canonical(p['facts']):raise fail()
  except (XBRLError,KeyError,TypeError,ValueError,OverflowError):raise fail()from None
