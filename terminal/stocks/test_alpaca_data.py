@@ -54,7 +54,10 @@ class ReferenceContracts(unittest.TestCase):
             'non_us_equity':0,
             'inactive_empty_name':2,
             'inactive_control_char_name':3,
+            'inactive_symbol_superseded_by_active':0,
+            'inactive_symbol_ambiguous':0,
         })
+        self.assertEqual(c.source['accounting'],{'input_records':8,'accepted_records':3,'excluded_records':5})
         # Active empty or control-character names remain strictly rejected.
         for bad_name in ('','Bad\nName','Bad\x00Name','Bad\x1fName'):
             with self.assertRaisesRegex(ValueError,'catalog_text'):
@@ -63,18 +66,97 @@ class ReferenceContracts(unittest.TestCase):
         for bad_inactive in (None,123,'A'*257):
             with self.assertRaisesRegex(ValueError,'catalog_text'):
                 parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,name=bad_inactive)])],'HISTORICAL_SYNTHETIC')
-        # Malformed inactive names still enforce UUID validity and duplicate/collision checks.
-        with self.assertRaisesRegex(ValueError,'alpaca_asset_id|badly formed'):
+        # Structural validation (UUID, flags) runs before malformed-name exclusion decisions.
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_id'):
             parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,id='not-a-uuid',name='')])],'HISTORICAL_SYNTHETIC')
-        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
-            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('AAPL','inactive',2,name='')])],'HISTORICAL_SYNTHETIC')
-        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
+        with self.assertRaisesRegex(ValueError,'alpaca_asset_flag'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,name='',tradable='yes')])],'HISTORICAL_SYNTHETIC')
+        # Duplicate UUIDs are rejected across active, inactive, and excluded malformed records.
+        with self.assertRaisesRegex(ValueError,'alpaca_duplicate_asset_id'):
             parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',1,name='')])],'HISTORICAL_SYNTHETIC')
-        with self.assertRaisesRegex(ValueError,'alpaca_asset_collision'):
+        with self.assertRaisesRegex(ValueError,'alpaca_duplicate_asset_id'):
             parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('OLD1','inactive',2,name=''),asset('OLD2','inactive',2,name='Bad\x07')])],'HISTORICAL_SYNTHETIC')
         # Directory with only excluded malformed inactive records still fails closed as empty.
         with self.assertRaisesRegex(ValueError,'alpaca_assets_empty'):
             parse([('active',[]),('inactive',[asset('EMPT1','inactive',1,name='')])],'HISTORICAL_SYNTHETIC')
+
+    def test_symbol_collision_policy_order_independence_and_sanitized_diagnostics(self):
+        active_rows=[
+            asset('AAPL','active',1),
+            asset('REUSED','active',2),
+        ]
+        inactive_rows=[
+            # Two inactive records sharing active symbol REUSED (distinct UUIDs) -> superseded by active
+            asset('REUSED','inactive',10,name='Old Reused 1',tradable=False),
+            asset('REUSED','inactive',11,name='Old Reused 2',tradable=False),
+            # Inactive with empty name sharing active symbol AAPL -> excluded under inactive_empty_name
+            asset('AAPL','inactive',12,name='',tradable=False),
+            # Two distinct inactive records sharing symbol AMBIG -> entire group excluded
+            asset('AMBIG','inactive',13,name='Old Ambig 1',tradable=False),
+            asset('AMBIG','inactive',14,name='Old Ambig 2',tradable=False),
+            # Single unambiguous inactive record -> retained
+            asset('SOLO','inactive',15,name='Solo Inactive',tradable=False),
+            # Non-equity and unsupported symbol
+            asset('BTCUSD','inactive',16,**{'class':'crypto'}),
+            asset('BAD/SYM','inactive',17,tradable=False),
+        ]
+        forward=parse([('active',active_rows),('inactive',inactive_rows)],'HISTORICAL_SYNTHETIC')
+        reversed_input=parse([('inactive',list(reversed(inactive_rows))),('active',list(reversed(active_rows)))],'HISTORICAL_SYNTHETIC')
+        self.assertEqual(forward.rows,reversed_input.rows)
+        self.assertEqual(forward.source['excluded'],reversed_input.source['excluded'])
+        self.assertEqual(forward.source['accounting'],reversed_input.source['accounting'])
+        self.assertEqual(sorted(forward.rows),['AAPL','REUSED','SOLO'])
+        self.assertEqual(forward.rows['REUSED']['asset_id'],str(uuid.UUID(int=2)))
+        self.assertEqual(forward.rows['REUSED']['listing_status'],'ACTIVE')
+        self.assertNotIn('AMBIG',forward.rows)
+        self.assertEqual(forward.source['excluded'],{
+            'unsupported_symbol':1,
+            'non_us_equity':1,
+            'inactive_empty_name':1,
+            'inactive_control_char_name':0,
+            'inactive_symbol_superseded_by_active':2,
+            'inactive_symbol_ambiguous':2,
+        })
+        self.assertEqual(forward.source['accounting'],{'input_records':10,'accepted_records':3,'excluded_records':7})
+        # Conflicting active identities sharing a symbol remain strictly rejected.
+        with self.assertRaisesRegex(ValueError,'alpaca_active_symbol_collision'):
+            parse([('active',[asset('DUP','active',1),asset('DUP','active',2)])],'HISTORICAL_SYNTHETIC')
+        # Duplicate UUID across an unsupported-symbol excluded record and an active record still rejects.
+        with self.assertRaisesRegex(ValueError,'alpaca_duplicate_asset_id'):
+            parse([('active',[asset('AAPL','active',1)]),('inactive',[asset('A/B','inactive',1)])],'HISTORICAL_SYNTHETIC')
+        # Refresh surfaces sanitized diagnostic category without leaking raw records or credentials.
+        async def check_diagnostics():
+            batches={'active':[asset('DUP','active',1),asset('DUP','active',2)],'inactive':[]}
+            async def fetch(url,*_):
+                return json.dumps(batches['active' if 'status=active' in url else 'inactive']).encode()
+            clock_val=[100]
+            w=StockWorkspace(environment=dict(ENV),fetcher=fetch,clock=lambda:clock_val[0])
+            original_sleep=asyncio.sleep
+            async def fast_sleep(_):
+                clock_val[0]+=2;await original_sleep(0)
+            with patch('terminal.stocks.alpaca_reference.asyncio.sleep',fast_sleep):
+                with self.assertRaisesRegex(ValueError,'asset_reference_transport_or_validation_failure'):
+                    await w.asset_reference.refresh()
+                view=w.asset_reference.view()
+                self.assertEqual(view['last_diagnostic_category'],'alpaca_active_symbol_collision')
+                from scripts.qualify_alpaca_reference import _sanitized_failure
+                diag=_sanitized_failure(w,ValueError('asset_reference_transport_or_validation_failure'))
+                self.assertEqual(diag['diagnostic_category'],'alpaca_active_symbol_collision')
+                self.assertFalse(diag['credential_values_emitted'])
+                # Cache protection rejects symbol reuse when cached market data exists for the old UUID.
+                batches['active']=[asset('REUSED','active',2)]
+                batches['inactive']=[asset('REUSED','inactive',10,tradable=False)]
+                clock_val[0]+=400
+                await w.asset_reference.refresh()
+                self.assertEqual(w.catalog.rows['REUSED']['asset_id'],str(uuid.UUID(int=2)))
+                w.cache['REUSED']={'origin':'HISTORICAL_SYNTHETIC'}
+                batches['active']=[asset('REUSED','active',99)]
+                clock_val[0]+=400
+                with self.assertRaisesRegex(ValueError,'asset_reference_transport_or_validation_failure'):
+                    await w.asset_reference.refresh()
+                self.assertEqual(w.asset_reference.view()['last_diagnostic_category'],'alpaca_cached_asset_identity_changed')
+                self.assertEqual(w.catalog.rows['REUSED']['asset_id'],str(uuid.UUID(int=2)))
+        asyncio.run(check_diagnostics())
     def test_all_representative_symbols_keep_identity_independent_of_sec(self):
         from .discovery import search
         w=StockWorkspace(environment={});symbols=['AAPL','GOOGL','MSFT','NVDA','AMZN','APLD','CRWV']

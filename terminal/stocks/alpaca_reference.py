@@ -11,72 +11,125 @@ from .identity import SYMBOL_PATTERN
 from .market_catalog import MarketCatalog
 
 MAX_ASSETS = 50000
+SAFE_DIAGNOSTIC_CODES = frozenset((
+    'alpaca_assets_budget',
+    'alpaca_assets_total_budget',
+    'alpaca_assets_empty',
+    'alpaca_asset_status',
+    'alpaca_asset_id',
+    'alpaca_asset_flag',
+    'alpaca_duplicate_asset_id',
+    'alpaca_active_symbol_collision',
+    'alpaca_cached_asset_identity_changed',
+    'listing_catalog_superseded',
+    'catalog_text',
+))
+
 
 def parse(batches, origin):
     rows, identities = {}, set()
+    candidates_by_symbol = {}
     excluded = {
         'unsupported_symbol': 0,
         'non_us_equity': 0,
         'inactive_empty_name': 0,
         'inactive_control_char_name': 0,
+        'inactive_symbol_superseded_by_active': 0,
+        'inactive_symbol_ambiguous': 0,
     }
+    total_input = 0
     for status, assets in batches:
+        if status not in ('active', 'inactive'):
+            raise ValueError('alpaca_asset_status')
         if type(assets) is not list or len(assets) > MAX_ASSETS:
             raise ValueError('alpaca_assets_budget')
         for asset in assets:
+            total_input += 1
             if type(asset) is not dict or asset.get('status') != status:
                 raise ValueError('alpaca_asset_status')
-            MarketCatalog.text(asset.get('class'),32)
+            MarketCatalog.text(asset.get('class'), 32)
             if asset.get('class') != 'us_equity':
                 excluded['non_us_equity'] += 1
                 continue
-            symbol, name, exchange, identity = (asset.get(k) for k in ('symbol','name','exchange','id'))
-            for value, limit in ((symbol,32),(exchange,32),(identity,36)):
+            symbol, name, exchange, identity = (asset.get(k) for k in ('symbol', 'name', 'exchange', 'id'))
+            for value, limit in ((symbol, 32), (exchange, 32), (identity, 36)):
                 MarketCatalog.text(value, limit)
-            if str(uuid.UUID(identity)) != identity:
+            try:
+                parsed_uuid = uuid.UUID(identity)
+            except (ValueError, TypeError, AttributeError):
+                raise ValueError('alpaca_asset_id') from None
+            if str(parsed_uuid) != identity:
                 raise ValueError('alpaca_asset_id')
+            flags = {}
+            for key in ('tradable', 'marginable', 'shortable', 'easy_to_borrow', 'fractionable'):
+                value = asset.get(key)
+                if value is not None and type(value) is not bool:
+                    raise ValueError('alpaca_asset_flag')
+                flags[key] = value
+            if identity in identities:
+                raise ValueError('alpaca_duplicate_asset_id')
+            identities.add(identity)
             if status == 'inactive':
                 if type(name) is not str or len(name) > 256:
                     raise ValueError('catalog_text')
-                if name == '' or any(ord(c) < 32 or ord(c) == 127 for c in name):
-                    if symbol in rows or identity in identities:
-                        raise ValueError('alpaca_asset_collision')
-                    identities.add(identity)
-                    if name == '':
-                        excluded['inactive_empty_name'] += 1
-                    else:
-                        excluded['inactive_control_char_name'] += 1
+                if name == '':
+                    excluded['inactive_empty_name'] += 1
+                    continue
+                if any(ord(c) < 32 or ord(c) == 127 for c in name):
+                    excluded['inactive_control_char_name'] += 1
                     continue
             else:
                 MarketCatalog.text(name, 256)
             if not re.fullmatch(SYMBOL_PATTERN, symbol):
                 excluded['unsupported_symbol'] += 1
                 continue
-            if symbol in rows or identity in identities:
-                raise ValueError('alpaca_asset_collision')
+            candidates_by_symbol.setdefault(symbol, []).append({
+                'symbol': symbol, 'name': name, 'exchange': exchange, 'asset_id': identity,
+                'security_type': 'US_EQUITY_SUBTYPE_UNVERIFIED', 'listing_status': status.upper(),
+                'provider_flags': flags, 'source_directory': 'alpaca_paper_assets',
+                'aliases': {'alpaca_symbol': symbol},
+            })
+    for symbol in sorted(candidates_by_symbol):
+        group = candidates_by_symbol[symbol]
+        active_group = [row for row in group if row['listing_status'] == 'ACTIVE']
+        inactive_group = [row for row in group if row['listing_status'] == 'INACTIVE']
+        if len(active_group) > 1:
+            raise ValueError('alpaca_active_symbol_collision')
+        if len(active_group) == 1:
             if len(rows) >= MAX_ASSETS:
                 raise ValueError('alpaca_assets_total_budget')
-            flags = {}
-            for key in ('tradable','marginable','shortable','easy_to_borrow','fractionable'):
-                value = asset.get(key)
-                if value is not None and type(value) is not bool:
-                    raise ValueError('alpaca_asset_flag')
-                flags[key] = value
-            rows[symbol] = {'symbol':symbol,'name':name,'exchange':exchange,'asset_id':identity,
-                'security_type':'US_EQUITY_SUBTYPE_UNVERIFIED','listing_status':status.upper(),
-                'provider_flags':flags, 'source_directory':'alpaca_paper_assets',
-                'aliases':{'alpaca_symbol':symbol}}
-            identities.add(identity)
+            rows[symbol] = active_group[0]
+            if inactive_group:
+                excluded['inactive_symbol_superseded_by_active'] += len(inactive_group)
+        elif len(inactive_group) > 1:
+            excluded['inactive_symbol_ambiguous'] += len(inactive_group)
+        else:
+            if len(rows) >= MAX_ASSETS:
+                raise ValueError('alpaca_assets_total_budget')
+            rows[symbol] = inactive_group[0]
     if not rows:
         raise ValueError('alpaca_assets_empty')
     catalog = MarketCatalog()
     catalog.rows = rows
     catalog.index = []
     catalog.search_index = SearchIndex(rows)
-    catalog.source = {'reference':'Alpaca paper account /v2/assets active+inactive us_equity',
-        'as_of':None,'authority':'ALPACA_ACCOUNT_ASSET_REFERENCE','classification':origin,
-        'received_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'excluded':excluded,'coverage':'Provider account asset universe,including inactive/OTC if supplied;not complete current exchange listings,SEC identity,feed entitlement or trading permission'}
+    catalog.source = {
+        'reference': 'Alpaca paper account /v2/assets active+inactive us_equity',
+        'as_of': None,
+        'authority': 'ALPACA_ACCOUNT_ASSET_REFERENCE',
+        'classification': origin,
+        'received_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        'excluded': excluded,
+        'accounting': {
+            'input_records': total_input,
+            'accepted_records': len(rows),
+            'excluded_records': sum(excluded.values()),
+        },
+        'coverage': (
+            'Provider account asset universe,including inactive/OTC if supplied;not complete '
+            'current exchange listings,SEC identity,feed entitlement or trading permission'
+        ),
+    }
     return catalog
 
 def reconcile_assets(previous, candidate):
@@ -115,6 +168,7 @@ class AssetReference:
         self.status = 'NOT_REQUESTED'
         self.last_attempt = None
         self.last_error = None
+        self.last_diagnostic_category = None
         self.reconciliation = None
 
     def enabled(self):
@@ -136,6 +190,7 @@ class AssetReference:
                     else 'SUPERSEDED')
         result={'schema':'gig.alpaca.asset-reference.v1','status':status,'ready':ready,
             'automatic_enabled':self.enabled(),'last_error':self.last_error,
+            'last_diagnostic_category':self.last_diagnostic_category,
             'accepted_count':len(catalog.rows) if active else 0,
             'observed_provider_count':len(catalog.rows) if active and catalog.source.get('classification') == 'OBSERVED_OFFICIAL_RESPONSE' else 0,
             'source':catalog.source if active else None,
@@ -185,10 +240,14 @@ class AssetReference:
                     if grant is None:w.catalog=catalog
                     else:w.install_observed_catalog(catalog,'alpaca',grant)
                     self.reconciliation=comparison
-                    self.status, self.last_error = 'ACCEPTED', None
+                    self.status, self.last_error, self.last_diagnostic_category = 'ACCEPTED', None, None
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                code = str(exc) if isinstance(exc, ValueError) else ''
+                self.last_diagnostic_category = (
+                    code if code in SAFE_DIAGNOSTIC_CODES else 'transport_or_unexpected_failure'
+                )
                 self.status, self.last_error = 'REJECTED_LAST_ACCEPTED_PRESERVED', 'asset_reference_transport_or_validation_failure'
                 raise ValueError(self.last_error) from None
         return self.view()
