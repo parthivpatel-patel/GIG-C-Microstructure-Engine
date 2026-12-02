@@ -179,12 +179,12 @@ class CoinbaseLevel2BatchTests(unittest.TestCase):
         self.assertEqual([b['price_ticks'] for b in state['bids']], ['10000000000', '9900000000', '9800000000', '9700000000'])
         self.assertEqual([a['price_ticks'] for a in state['asks']], ['10100000000', '10200000000', '10300000000', '10400000000'])
 
-        # Deep update outside top 4 is ignored cleanly without growing book beyond limit.
+        # Deep update outside top 4 updates full book without growing native book beyond limit.
         deep_update = {
             'type': 'l2update',
             'product_id': 'BTC-USD',
             'time': '2026-01-01T00:00:01Z',
-            'changes': [['buy', '50.00', '3']],
+            'changes': [['buy', '96.00', '7']],
         }
         self.adapter.feed(json.dumps(deep_update), 2)
         self.assertEqual(len(gig._checked(self.book.state())['bids']), 4)
@@ -200,6 +200,52 @@ class CoinbaseLevel2BatchTests(unittest.TestCase):
         state = gig._checked(self.book.state())
         self.assertEqual([b['price_ticks'] for b in state['bids']], ['10050000000', '10000000000', '9900000000', '9800000000'])
 
+        # Deleting all top 5 bids promotes deeper retained levels (97, 96 with qty 7, 95, 94) accurately.
+        delete_top = {
+            'type': 'l2update',
+            'product_id': 'BTC-USD',
+            'time': '2026-01-01T00:00:03Z',
+            'changes': [
+                ['buy', '100.50', '0'],
+                ['buy', '100.00', '0'],
+                ['buy', '99.00', '0'],
+                ['buy', '98.00', '0'],
+            ],
+        }
+        self.adapter.feed(json.dumps(delete_top), 4)
+        state = gig._checked(self.book.state())
+        self.assertEqual([b['price_ticks'] for b in state['bids']], ['9700000000', '9600000000', '9500000000', '9400000000'])
+        self.assertEqual(state['bids'][1]['quantity'], '700000000')
+
+    def test_level2_50_and_account_ids_subscription_ack_and_sanitized_diagnostic(self):
+        ack = {
+            'type': 'subscriptions',
+            'channels': [
+                {'name': 'level2_50', 'product_ids': ['BTC-USD'], 'account_ids': None},
+                {'name': 'matches', 'product_ids': ['BTC-USD'], 'account_ids': []},
+                {'name': 'heartbeat', 'product_ids': ['BTC-USD'], 'account_ids': None},
+            ],
+        }
+        receipt = self.adapter.feed(json.dumps(ack), 1)
+        self.assertEqual(receipt['kind'], 'acknowledgment')
+
+        bad_ack = {
+            'type': 'subscriptions',
+            'channels': [
+                {'name': 'secret_unknown_channel', 'product_ids': ['BTC-USD'], 'unexpected_key': 'secret-value'},
+            ],
+        }
+        with self.assertRaises(ProviderError) as ctx:
+            self.adapter.feed(json.dumps(bad_ack), 2)
+        self.assertEqual(ctx.exception.code, 'coinbase_subscription')
+        diag = ctx.exception.diagnostic
+        self.assertIsNotNone(diag)
+        self.assertEqual(diag['channel_count'], 1)
+        self.assertFalse(diag['channel_structures'][0]['name_allowed'])
+        self.assertIn('unexpected_key', diag['channel_structures'][0]['keys'])
+        self.assertNotIn('secret_unknown_channel', json.dumps(diag))
+        self.assertNotIn('secret-value', json.dumps(diag))
+
     def test_oversized_non_snapshot_frame_still_rejected(self):
         oversized_update = json.dumps({
             'type': 'l2update',
@@ -210,6 +256,66 @@ class CoinbaseLevel2BatchTests(unittest.TestCase):
         self.assertGreater(len(oversized_update), 65536)
         with self.assertRaisesRegex(ProviderError, 'payload_limit'):
             self.adapter.feed(oversized_update, 1)
+
+
+class KrakenStatusProtocolTests(unittest.TestCase):
+    def test_kraken_status_accepts_official_paired_maintenance_and_emergency_arrays(self):
+        from .kraken import KrakenBookAdapter
+        adapter = KrakenBookAdapter(lambda **_: None)
+        adapter.connect()
+        status_msg = {
+            'channel': 'status',
+            'type': 'update',
+            'data': [{
+                'api_version': 'v2',
+                'connection_id': 13834774380200032777,
+                'system': 'online',
+                'version': '2.0.0',
+                'upcoming_maintenance': [],
+                'emergency': [],
+            }],
+        }
+        receipt = adapter.feed(json.dumps(status_msg), 1)
+        self.assertEqual(receipt['kind'], 'status')
+        self.assertEqual(receipt['upcoming_maintenance'], [])
+        self.assertEqual(receipt['emergency'], [])
+
+    def test_kraken_status_rejects_unpaired_or_unknown_fields_with_sanitized_diagnostic(self):
+        from .kraken import KrakenBookAdapter
+        adapter = KrakenBookAdapter(lambda **_: None)
+        adapter.connect()
+        unpaired = {
+            'channel': 'status',
+            'type': 'update',
+            'data': [{
+                'api_version': 'v2',
+                'connection_id': 123,
+                'system': 'online',
+                'version': '2.0.0',
+                'upcoming_maintenance': [],
+            }],
+        }
+        with self.assertRaises(ProviderError) as ctx:
+            adapter.feed(json.dumps(unpaired), 1)
+        self.assertEqual(ctx.exception.code, 'status_fields')
+        self.assertIn('emergency', ctx.exception.diagnostic['missing_keys'])
+
+        unknown = {
+            'channel': 'status',
+            'type': 'update',
+            'data': [{
+                'api_version': 'v2',
+                'connection_id': 123,
+                'system': 'online',
+                'version': '2.0.0',
+                'mystery_field': 'sensitive-raw-value',
+            }],
+        }
+        with self.assertRaises(ProviderError) as ctx2:
+            adapter.feed(json.dumps(unknown), 2)
+        self.assertEqual(ctx2.exception.code, 'status_fields')
+        self.assertIn('mystery_field', ctx2.exception.diagnostic['unexpected_keys'])
+        self.assertNotIn('sensitive-raw-value', json.dumps(ctx2.exception.diagnostic))
 
 
 class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
@@ -240,6 +346,57 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await cloud_feed.close()
 
+    async def test_deterministic_protocol_errors_do_not_reconnect_loop(self):
+        opens = []
+
+        async def bad_kraken(*args, **kwargs):
+            opens.append('kraken')
+            yield json.dumps({
+                'channel': 'status',
+                'type': 'update',
+                'data': [{'api_version': 'v2', 'connection_id': 1, 'system': 'online', 'version': '2.0.0', 'unexpected': 'raw'}],
+            })
+
+        kr = await qualify_provider(
+            'kraken',
+            seconds=2.0,
+            execute=True,
+            environment=LOCAL_KRAKEN_ENV,
+            transport=bad_kraken,
+            require_observed_provenance=False,
+        )
+        self.assertFalse(kr['qualified'])
+        self.assertEqual(kr['diagnostic_category'], 'status_fields')
+        self.assertEqual(kr['reconnections'], 0)
+        self.assertEqual(kr['failures'], 1)
+        self.assertEqual(len(opens), 1)
+        self.assertIn('unexpected', kr['diagnostic_detail']['unexpected_keys'])
+        self.assertNotIn('raw', json.dumps(kr['diagnostic_detail']))
+
+        cb_opens = []
+
+        async def bad_coinbase(*args, **kwargs):
+            cb_opens.append('coinbase')
+            yield json.dumps({
+                'type': 'subscriptions',
+                'channels': [{'name': 'bad_channel', 'product_ids': ['BTC-USD']}],
+            })
+
+        cb = await qualify_provider(
+            'coinbase',
+            seconds=2.0,
+            execute=True,
+            environment=LOCAL_COINBASE_ENV,
+            transport=bad_coinbase,
+            require_observed_provenance=False,
+        )
+        self.assertFalse(cb['qualified'])
+        self.assertEqual(cb['diagnostic_category'], 'coinbase_subscription')
+        self.assertEqual(cb['reconnections'], 0)
+        self.assertEqual(cb['failures'], 1)
+        self.assertEqual(len(cb_opens), 1)
+        self.assertIsNotNone(cb['diagnostic_detail'])
+
     async def test_qualify_crypto_feeds_dry_run_and_cloud_rejection(self):
         env = {**LOCAL_KRAKEN_ENV, **LOCAL_COINBASE_ENV}
         report = await run_qualification(('kraken', 'coinbase'), execute=False, environment=env)
@@ -267,7 +424,11 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res['qualified'])
         self.assertEqual(res['diagnostic_category'], 'recording_must_be_disabled')
 
-    async def test_qualify_provider_synthetic_execution_emits_sanitized_summary(self):
+    async def test_qualify_provider_requires_observed_provenance_and_subsequent_updates(self):
+        async def kraken_snapshot_only(*args, **kwargs):
+            yield book()
+            await asyncio.Event().wait()
+
         async def kraken_source(*args, **kwargs):
             yield book()
             yield book([('100', '3')], [('101', '2')], kind='update')
@@ -278,12 +439,36 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
             yield json.dumps(UPDATE)
             await asyncio.Event().wait()
 
+        # Default require_observed_provenance=True rejects synthetic injected transport.
+        rejected_synthetic = await qualify_provider(
+            'kraken',
+            seconds=1.0,
+            execute=True,
+            environment=LOCAL_KRAKEN_ENV,
+            transport=kraken_source,
+        )
+        self.assertFalse(rejected_synthetic['qualified'])
+        self.assertEqual(rejected_synthetic['diagnostic_category'], 'observed_provenance_required')
+
+        # Snapshot alone without subsequent market updates cannot pass qualification.
+        snapshot_only = await qualify_provider(
+            'kraken',
+            seconds=1.0,
+            execute=True,
+            environment=LOCAL_KRAKEN_ENV,
+            transport=kraken_snapshot_only,
+            require_observed_provenance=False,
+        )
+        self.assertFalse(snapshot_only['qualified'])
+        self.assertEqual(snapshot_only['diagnostic_category'], 'subsequent_market_updates_not_received')
+
         kr = await qualify_provider(
             'kraken',
             seconds=2.0,
             execute=True,
             environment=LOCAL_KRAKEN_ENV,
             transport=kraken_source,
+            require_observed_provenance=False,
         )
         self.assertTrue(kr['qualified'])
         self.assertEqual(kr['deployment_scope'], 'local')
@@ -302,6 +487,7 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
             execute=True,
             environment=LOCAL_COINBASE_ENV,
             transport=coinbase_source,
+            require_observed_provenance=False,
         )
         self.assertTrue(cb['qualified'])
         self.assertEqual(cb['deployment_scope'], 'local')

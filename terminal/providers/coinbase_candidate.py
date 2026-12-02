@@ -7,13 +7,16 @@ not silently reinterpreted as aggressor direction. No FIFO/order identities infe
 """
 from collections import deque
 from decimal import Decimal, InvalidOperation
+import heapq
 import json
 import re
-from .kraken import _pairs,MAX_PAYLOAD,decimal_wire,timestamp_ns,bounded_integer,ProviderError,PRICE_MAX,UINT64_MAX
+from .kraken import _pairs,MAX_PAYLOAD,decimal_wire,timestamp_ns,bounded_integer,ProviderError,PRICE_MAX,UINT64_MAX,structure_diagnostic
 
 COINBASE_SNAPSHOT_MAX_BYTES=4*1024*1024
 COINBASE_SNAPSHOT_MAX_LEVELS=50_000
 COINBASE_UPDATE_MAX_CHANGES=1024
+ALLOWED_SUBSCRIPTION_CHANNELS=('level2','level2_batch','level2_50','matches','heartbeat')
+ALLOWED_SUBSCRIPTION_CHANNEL_KEYS=frozenset({'name','product_ids','account_ids'})
 
 
 def _decode_coinbase(raw: str) -> dict:
@@ -41,13 +44,21 @@ def _decode_coinbase(raw: str) -> dict:
     return value
 
 
+def _top_levels(full_side: dict[int, str], limit: int, *, reverse: bool) -> dict[str, str]:
+    if len(full_side) <= limit:
+        return {str(price): qty for price, qty in full_side.items()}
+    best = heapq.nlargest(limit, full_side.keys()) if reverse else heapq.nsmallest(limit, full_side.keys())
+    return {str(price): full_side[price] for price in best}
+
+
 class CoinbaseCandidate:
     def __init__(self,apply_native,*,symbol='BTC-USD',max_levels=256,origin='HISTORICAL_SYNTHETIC'):
         if symbol not in ('BTC-USD','ETH-USD') or type(max_levels) is not int or not 1<=max_levels<=256:raise ProviderError('coinbase_configuration')
         if origin not in ('HISTORICAL_SYNTHETIC','LIVE_OBSERVED'):raise ProviderError('coinbase_origin')
         self.origin=origin;self.snapshots=self.updates=0
         self.apply=apply_native;self.symbol=symbol;self.limit=max_levels
-        self.bids={};self.asks={};self.state='DISCONNECTED';self.last_book_ns=None;self.last_receive=None
+        self.bids={};self.asks={};self._full_bids={};self._full_asks={}
+        self.state='DISCONNECTED';self.last_book_ns=None;self.last_receive=None
         self.trades=deque(maxlen=128);self.trade_ids=set();self.rejected=0;self.snapshot_truncated=False
     def _unit(self,value,price=False):
         result=decimal_wire(value,maximum=PRICE_MAX if price else UINT64_MAX,scale=100000000)[0]
@@ -58,14 +69,16 @@ class CoinbaseCandidate:
     def connect(self):
         self.disconnected();self.state='SYNCHRONIZING'
     def disconnected(self):
-        self.state='DISCONNECTED';self.bids={};self.asks={};self.last_book_ns=self.last_receive=None
+        self.state='DISCONNECTED';self.bids={};self.asks={};self._full_bids={};self._full_asks={}
+        self.last_book_ns=self.last_receive=None
         self.trades.clear();self.trade_ids.clear();self.snapshot_truncated=False
     def status(self,now):
         if self.last_book_ns is not None and now-self.last_book_ns>10_000_000_000 and self.state=='CANDIDATE_READY':self.state='STALE'
         return {'state':self.state,'reason':'depth_freshness_deadline' if self.state=='STALE' else 'candidate_profile_no_sequence_or_checksum_proof','provider':'coinbase-exchange-candidate','symbol':self.symbol,
             'profile_verified':False,'live_verified':False,'origin':self.origin,
             'sequence_continuity':'unverified_global_scope_not_a_contiguous_L2_sequence','checksum':'not_defined_in_candidate',
-            'snapshot_truncated_to_limit':self.snapshot_truncated}
+            'snapshot_truncated_to_limit':self.snapshot_truncated,
+            'full_book_levels':{'bids':len(self._full_bids),'asks':len(self._full_asks)}}
     def feed(self,raw,now):
         try:
             if type(now) is not int or now<0 or (self.last_receive is not None and now<self.last_receive):raise ProviderError('coinbase_receive_order')
@@ -80,13 +93,67 @@ class CoinbaseCandidate:
             'match':{'type','product_id','side','trade_id','price','size','time','sequence','maker_order_id','taker_order_id'},
             'last_match':{'type','product_id','side','trade_id','price','size','time','sequence','maker_order_id','taker_order_id'},
             'heartbeat':{'type','product_id','sequence','last_trade_id','time'},'subscriptions':{'type','channels'}}
-        if type(kind) is not str or kind not in fields:raise ProviderError('coinbase_unsupported')
-        if set(p)-fields[kind]:raise ProviderError('coinbase_unknown_fields')
+        if type(kind) is not str or kind not in fields:
+            raise ProviderError(
+                'coinbase_unsupported',
+                structure_diagnostic(
+                    message_type='unknown',
+                    observed_keys=p.keys(),
+                    expected_keys={'type'},
+                    value_types={'type': type(kind).__name__},
+                ),
+            )
+        if set(p)-fields[kind]:
+            raise ProviderError(
+                'coinbase_unknown_fields',
+                structure_diagnostic(
+                    message_type=kind,
+                    observed_keys=p.keys(),
+                    expected_keys=fields[kind],
+                    value_types={k: type(p[k]).__name__ for k in set(p) - fields[kind]},
+                ),
+            )
         if kind=='subscriptions':
             channels=p.get('channels')
-            if type(channels) is not list or len(channels)>3:raise ProviderError('coinbase_subscription')
+            if type(channels) is not list or len(channels)>3:
+                raise ProviderError(
+                    'coinbase_subscription',
+                    structure_diagnostic(
+                        message_type='subscriptions',
+                        value_types={'channels': type(channels).__name__},
+                        extra={'channel_count': len(channels) if type(channels) is list else None},
+                    ),
+                )
             for c in channels:
-                if type(c) is not dict or c.get('name') not in ('level2','level2_batch','matches','heartbeat') or c.get('product_ids')!=[self.symbol]:raise ProviderError('coinbase_subscription')
+                valid = (
+                    type(c) is dict
+                    and {'name','product_ids'} <= set(c)
+                    and not (set(c) - ALLOWED_SUBSCRIPTION_CHANNEL_KEYS)
+                    and c.get('name') in ALLOWED_SUBSCRIPTION_CHANNELS
+                    and c.get('product_ids') == [self.symbol]
+                    and ('account_ids' not in c or c['account_ids'] in (None, []))
+                )
+                if not valid:
+                    structures = []
+                    for item in channels[:8]:
+                        if type(item) is dict:
+                            structures.append({
+                                'keys': sorted(str(k)[:64] for k in item.keys())[:16],
+                                'name_type': type(item.get('name')).__name__,
+                                'name_allowed': item.get('name') in ALLOWED_SUBSCRIPTION_CHANNELS,
+                                'product_ids_type': type(item.get('product_ids')).__name__,
+                                'product_ids_count': len(item['product_ids']) if type(item.get('product_ids')) is list else None,
+                                'account_ids_type': type(item.get('account_ids')).__name__ if 'account_ids' in item else 'absent',
+                            })
+                        else:
+                            structures.append({'item_type': type(item).__name__})
+                    raise ProviderError(
+                        'coinbase_subscription',
+                        structure_diagnostic(
+                            message_type='subscriptions',
+                            extra={'channel_count': len(channels), 'channel_structures': structures},
+                        ),
+                    )
             return {'kind':'acknowledgment','origin':self.origin}
         if p.get('product_id')!=self.symbol:raise ProviderError('coinbase_product')
         sequence=None if p.get('sequence') is None else str(bounded_integer(p['sequence'],UINT64_MAX,'coinbase_source_sequence'))
@@ -120,8 +187,8 @@ class CoinbaseCandidate:
         snapshot=kind=='snapshot'
         if not snapshot and self.state!='CANDIDATE_READY':raise ProviderError('coinbase_snapshot_required')
         prev=(self.bids,self.asks)
-        candidate=[{},{}] if snapshot else [dict(self.bids),dict(self.asks)]
-        seen=set();truncated=self.snapshot_truncated if not snapshot else False
+        full_candidate=[{},{}] if snapshot else [dict(self._full_bids),dict(self._full_asks)]
+        seen=set()
         if snapshot:
             updates=[]
             for i,name in enumerate(('bids','asks')):
@@ -139,18 +206,22 @@ class CoinbaseCandidate:
                 updates.append((0 if row[0]=='buy' else 1,row[1],row[2]))
         for side,pv,qv in updates:
             price,qty=self._unit(pv,True),self._unit(qv)
-            if (side,price) in seen:raise ProviderError('coinbase_duplicate_level')
-            seen.add((side,price))
+            price_int=int(price)
+            if (side,price_int) in seen:raise ProviderError('coinbase_duplicate_level')
+            seen.add((side,price_int))
             if qty=='0':
                 if snapshot:raise ProviderError('coinbase_zero_snapshot')
-                candidate[side].pop(price,None)
-            else:candidate[side][price]=qty
-        if candidate[0] and candidate[1] and max(map(int,candidate[0]))>min(map(int,candidate[1])):raise ProviderError('coinbase_crossed')
-        for side in (0,1):
-            if len(candidate[side])>self.limit:
-                truncated=True
-                keep=sorted(candidate[side].keys(),key=int,reverse=(side==0))[:self.limit]
-                candidate[side]={price:candidate[side][price] for price in keep}
+                full_candidate[side].pop(price_int,None)
+            else:full_candidate[side][price_int]=qty
+        if any(len(s)>COINBASE_SNAPSHOT_MAX_LEVELS for s in full_candidate):
+            raise ProviderError('coinbase_depth_budget')
+        if full_candidate[0] and full_candidate[1] and max(full_candidate[0])>min(full_candidate[1]):
+            raise ProviderError('coinbase_crossed')
+        truncated=any(len(s)>self.limit for s in full_candidate)
+        candidate=[
+            _top_levels(full_candidate[0],self.limit,reverse=True),
+            _top_levels(full_candidate[1],self.limit,reverse=False),
+        ]
         changes=[[],[]]
         if snapshot:
             for side in (0,1):
@@ -169,5 +240,6 @@ class CoinbaseCandidate:
         counts=(self.snapshots+int(snapshot),self.updates+int(not snapshot))
         try:self.apply(**receipt['native_event'])
         except Exception as error:raise ProviderError('coinbase_native_rejected') from error
+        self._full_bids,self._full_asks=full_candidate
         self.bids,self.asks=candidate;self.last_book_ns=now;self.state='CANDIDATE_READY';self.snapshots,self.updates=counts;self.snapshot_truncated=truncated
         return receipt
