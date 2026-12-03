@@ -18,10 +18,21 @@ export function OrderBook({
   compact?: boolean;
   defaultView?: LadderView;
 }) {
-  const initialLimit = expanded ? 40 : compact ? 5 : 10;
+  const initialLimit = defaultView === 'dom' ? 8 : expanded ? 40 : compact ? 5 : 10;
   const [view, setView] = useState<LadderView>(defaultView);
   const [depthLimit, setDepthLimit] = useState<number>(initialLimit);
   const limit = Math.min(40, Math.max(1, depthLimit));
+  const domScrollRef = useRef<HTMLDivElement>(null);
+  const spreadRowRef = useRef<HTMLTableRowElement>(null);
+
+  useEffect(() => {
+    if (view !== 'dom') return;
+    const scroller = domScrollRef.current;
+    const band = spreadRowRef.current;
+    if (scroller && band) {
+      scroller.scrollTop = Math.max(0, band.offsetTop - scroller.clientHeight / 2 + band.offsetHeight / 2);
+    }
+  }, [view, limit]);
 
   const bids = displayedLadder(state.book.bids, limit);
   const asks = displayedLadder(state.book.asks, limit);
@@ -119,7 +130,7 @@ export function OrderBook({
   const domAsks = [...asks].reverse(); // Highest ask at top, best ask immediately above spread band
 
   const domLadder = () => (
-    <div className="dom-ladder" role="region" tabIndex={0} aria-label="Centered institutional DOM price ladder">
+    <div ref={domScrollRef} className="dom-ladder" role="region" tabIndex={0} aria-label="Centered institutional DOM price ladder">
       <table className="book-table dom-table">
         <caption className="sr-only">Institutional depth-of-market ladder with asks above inside spread and bids below</caption>
         <thead>
@@ -160,7 +171,7 @@ export function OrderBook({
               </tr>
             );
           })}
-          <tr className="dom-spread-row">
+          <tr ref={spreadRowRef} className="dom-spread-row">
             <td colSpan={5}>
               <div className="dom-inside-band">
                 <span>Mid <strong>{rational(state.metrics.midprice, state.price_scale)}</strong></span>
@@ -221,7 +232,7 @@ export function OrderBook({
           <label className="book-depth-select">
             <span className="sr-only">Visible depth levels</span>
             <select aria-label="Visible depth levels" value={limit} onChange={e => setDepthLimit(Number(e.target.value))}>
-              {[5, 10, 20, 40].map(n => <option key={n} value={n}>{n} lvls</option>)}
+              {[5, 8, 10, 20, 40].map(n => <option key={n} value={n}>{n} lvls</option>)}
             </select>
           </label>
         </div>

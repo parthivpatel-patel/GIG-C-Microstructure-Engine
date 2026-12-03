@@ -308,8 +308,11 @@ class StockWorkspace:
             if self.sec_config['error']:raise AccessError(self.sec_config['error'])
             if not status['ready']:raise AccessError(status['reason'])
             return {'User-Agent':e['GIG_SEC_USER_AGENT']}
-        required=('ENABLED','PROTOCOL_REVIEWED','PRIVATE_DISPLAY_APPROVED','CLOUD_PROCESSING_APPROVED','NO_COST_CONFIRMED')
-        if any(e.get('GIG_ALPACA_'+k)!='1' for k in required):raise AccessError('alpaca_disabled_pending_entitlement_protocol_and_usage_review')
+        from ..providers.supervisor import is_local_only_environment
+        local_only=is_local_only_environment(e)
+        processing_ok=(e.get('GIG_ALPACA_CLOUD_PROCESSING_APPROVED')=='1' or (local_only and e.get('GIG_ALPACA_LOCAL_PROCESSING_APPROVED')=='1'))
+        required=('ENABLED','PROTOCOL_REVIEWED','PRIVATE_DISPLAY_APPROVED','NO_COST_CONFIRMED')
+        if not processing_ok or any(e.get('GIG_ALPACA_'+k)!='1' for k in required):raise AccessError('alpaca_disabled_pending_entitlement_protocol_and_usage_review')
         ref=e.get('GIG_ALPACA_PERMISSION_REFERENCE','')
         if type(ref) is not str or not 1<=len(ref)<=256 or any(ord(c)<32 or ord(c)==127 for c in ref):raise AccessError('alpaca_permission_reference')
         try:result=credentials(e)
@@ -333,6 +336,8 @@ class StockWorkspace:
             return False
 
     def configuration(self):
+        from ..providers.supervisor import is_local_only_environment
+        local_only=is_local_only_environment(self.environment)
         result={}
         for provider in ('sec','alpaca','options'):
             try:self.permission(provider);reason=None
@@ -342,7 +347,9 @@ class StockWorkspace:
                 from .sec_config import readiness
                 missing=readiness(self.environment)['missing_configuration']
             else:
-                missing=['GIG_ALPACA_'+k for k in ('ENABLED','PROTOCOL_REVIEWED','PRIVATE_DISPLAY_APPROVED','CLOUD_PROCESSING_APPROVED','NO_COST_CONFIRMED') if self.environment.get('GIG_ALPACA_'+k)!='1']
+                processing_ok=(self.environment.get('GIG_ALPACA_CLOUD_PROCESSING_APPROVED')=='1' or (local_only and self.environment.get('GIG_ALPACA_LOCAL_PROCESSING_APPROVED')=='1'))
+                missing=['GIG_ALPACA_'+k for k in ('ENABLED','PROTOCOL_REVIEWED','PRIVATE_DISPLAY_APPROVED','NO_COST_CONFIRMED') if self.environment.get('GIG_ALPACA_'+k)!='1']
+                if not processing_ok:missing.append('GIG_ALPACA_LOCAL_PROCESSING_APPROVED' if local_only else 'GIG_ALPACA_CLOUD_PROCESSING_APPROVED')
                 if not self.environment.get('GIG_ALPACA_PERMISSION_REFERENCE'):missing.append('GIG_ALPACA_PERMISSION_REFERENCE')
                 if not any(presence(self.environment)[p+'_pair_present'] for p in ('ALPACA','APCA')):missing+=['ALPACA_API_KEY_ID','ALPACA_API_SECRET_KEY']
                 if provider=='options':missing+=['GIG_ALPACA_OPTIONS_'+k for k in ('ENABLED','PROTOCOL_REVIEWED','INDICATIVE_APPROVED') if self.environment.get('GIG_ALPACA_OPTIONS_'+k)!='1']

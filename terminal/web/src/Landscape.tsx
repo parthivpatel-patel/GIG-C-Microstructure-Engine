@@ -2,11 +2,21 @@ import {OptionalBoundary} from './OptionalBoundary';
 import {lazy, Suspense, useState} from 'react';
 import type {TerminalState} from './contracts';
 import {chartRatio, price} from './format';
-import {formatPrice} from './axisFormat';
+import {formatPrice, formatTimeLabel, wallClockMs} from './axisFormat';
 import {DepthChart} from './DepthChart';
 
 export {DepthChart} from './DepthChart';
 const ThreeLandscape = lazy(() => import('./Landscape3D').then(m => ({default: m.Landscape})));
+
+function frameAxisLabel(frame: TerminalState, index: number, spanMs: number): string {
+  const time = frame.source_timestamp_ns || frame.replay_time_ns;
+  if (time && time !== 'UNAVAILABLE') return formatTimeLabel(time, spanMs);
+  if (frame.mode === 'LIVE') {
+    const rev = String(frame.revision ?? '').trim();
+    return rev && rev !== '0' ? `Rev ${rev}` : `Obs ${index + 1}`;
+  }
+  return `#${frame.position}`;
+}
 
 /**
  * Bookmap-style 2D liquidity heatmap across retained snapshots.
@@ -31,6 +41,9 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
 
   const pScale = Number(last.price_scale || '1') || 1;
   const qScale = String(last.quantity_scale || '1');
+  const wallTimes = frames.map(f => wallClockMs(f.source_timestamp_ns || f.replay_time_ns)).filter((v): v is number => v !== null);
+  const spanMs = wallTimes.length > 1 ? Math.max(...wallTimes) - Math.min(...wallTimes) : 0;
+
   const W = 720, H = 260, padL = 68, padR = 14, padT = 14, padB = 26;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const colW = plotW / Math.max(1, frames.length);
@@ -52,6 +65,8 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
   });
 
   const labelStep = Math.max(1, Math.ceil(prices.length / 6));
+  const firstLabel = frameAxisLabel(frames[0], 0, spanMs);
+  const lastLabel = frameAxisLabel(last, frames.length - 1, spanMs);
 
   return (
     <figure className="heatmap-figure" aria-label="2D order-book liquidity heatmap">
@@ -59,6 +74,7 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
         <rect x={padL} y={padT} width={plotW} height={plotH} fill="var(--atlas-bg)" rx="4" />
         {frames.map((f, fi) => {
           const x = padL + fi * colW;
+          const obsTag = frameAxisLabel(f, fi, spanMs);
           return (
             <g key={fi}>
               {f.book.bids.slice(0, 12).map(lvl => {
@@ -75,7 +91,7 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
                     fill="var(--bid)"
                     fillOpacity={0.14 + intensity * 0.78}
                   >
-                    <title>{`Bid ${price(lvl.price_ticks, f.price_scale)} · Size ${price(lvl.quantity, qScale)} · Frame #${f.position}`}</title>
+                    <title>{`Bid ${price(lvl.price_ticks, f.price_scale)} · Size ${price(lvl.quantity, qScale)} · ${obsTag}`}</title>
                   </rect>
                 );
               })}
@@ -93,7 +109,7 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
                     fill="var(--ask)"
                     fillOpacity={0.14 + intensity * 0.78}
                   >
-                    <title>{`Ask ${price(lvl.price_ticks, f.price_scale)} · Size ${price(lvl.quantity, qScale)} · Frame #${f.position}`}</title>
+                    <title>{`Ask ${price(lvl.price_ticks, f.price_scale)} · Size ${price(lvl.quantity, qScale)} · ${obsTag}`}</title>
                   </rect>
                 );
               })}
@@ -107,9 +123,9 @@ function LiquidityHeatmap({history}: {history: TerminalState[]}) {
             {formatPrice(Number(p) / pScale)}
           </text>
         ) : null)}
-        <text x={padL} y={H - 7} className="heatmap-tick">#{frames[0].position}</text>
-        <text x={padL + plotW / 2} y={H - 7} textAnchor="middle" className="heatmap-tick">Retained snapshots ({frames.length})</text>
-        <text x={padL + plotW} y={H - 7} textAnchor="end" className="heatmap-tick">#{last.position}</text>
+        <text x={padL} y={H - 7} className="heatmap-tick">{firstLabel}</text>
+        <text x={padL + plotW / 2} y={H - 7} textAnchor="middle" className="heatmap-tick">{frames.length} retained frames</text>
+        <text x={padL + plotW} y={H - 7} textAnchor="end" className="heatmap-tick">{lastLabel}</text>
       </svg>
     </figure>
   );

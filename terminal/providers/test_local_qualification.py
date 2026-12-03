@@ -705,6 +705,28 @@ class LocalQualificationHarnessTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await asyncio.sleep(0.02)
 
+    def test_alpaca_local_processing_scope_allowed_locally_and_rejected_in_cloud(self):
+        from ..stocks.service import StockWorkspace, AccessError
+        base = {
+            'GIG_ALPACA_ENABLED': '1',
+            'GIG_ALPACA_PROTOCOL_REVIEWED': '1',
+            'GIG_ALPACA_PRIVATE_DISPLAY_APPROVED': '1',
+            'GIG_ALPACA_LOCAL_PROCESSING_APPROVED': '1',
+            'GIG_ALPACA_NO_COST_CONFIRMED': '1',
+            'GIG_ALPACA_PERMISSION_REFERENCE': 'local-research-2026',
+            'ALPACA_API_KEY_ID': 'authored_key',
+            'ALPACA_API_SECRET_KEY': 'authored_secret',
+        }
+        local_ws = StockWorkspace(environment=base, fetcher=lambda *_: None)
+        self.assertTrue(local_ws.configuration()['alpaca']['ready'])
+        self.assertEqual(local_ws.configuration()['alpaca']['missing_configuration'], [])
+
+        cloud_ws = StockWorkspace(environment={**base, 'CODESPACES': 'true'}, fetcher=lambda *_: None)
+        self.assertFalse(cloud_ws.configuration()['alpaca']['ready'])
+        self.assertIn('GIG_ALPACA_CLOUD_PROCESSING_APPROVED', cloud_ws.configuration()['alpaca']['missing_configuration'])
+        with self.assertRaises(AccessError):
+            cloud_ws.permission('alpaca')
+
 
 if __name__ == '__main__':
     unittest.main()

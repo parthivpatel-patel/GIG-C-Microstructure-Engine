@@ -1391,3 +1391,348 @@ button, input, select, textarea { font: inherit; }
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ============================================================================
+ * INSTITUTIONAL EQUITY WORKSPACES (LIVE MARKETS, COMPARISON, STOCK, UNIVERSE)
+ * ========================================================================== */
+.equity-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.equity-control-bar {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.equity-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.equity-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.equity-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.compact-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--atlas-muted);
+  white-space: nowrap;
+}
+
+.equity-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 240px;
+  max-width: 380px;
+}
+
+.equity-search-box input {
+  flex: 1;
+  min-height: 30px;
+}
+
+.equity-search-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 35;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--atlas-surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--atlas-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.equity-search-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.equity-search-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  padding: 5px 8px;
+  min-height: 28px;
+  overflow: hidden;
+}
+
+.equity-search-pick:hover {
+  background: var(--atlas-raised) !important;
+}
+
+.equity-search-pick strong {
+  font-family: var(--mono);
+  color: var(--accent);
+  min-width: 52px;
+}
+
+.equity-search-pick span {
+  color: var(--atlas-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.star-btn {
+  min-height: 26px;
+  padding: 2px 7px;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--gig-warning);
+}
+
+.equity-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.symbol-pill-bar, .watchlist-pill-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.strip-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--atlas-muted);
+}
+
+.symbol-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  background: var(--atlas-bg);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.symbol-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--atlas-bg));
+}
+
+.symbol-chip button {
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0 !important;
+  background: transparent !important;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  border-radius: 0;
+}
+
+.symbol-chip.is-active .chip-select { color: var(--accent); font-weight: 700; }
+.symbol-chip .chip-star { color: var(--gig-warning); padding: 2px 4px; }
+.symbol-chip .chip-remove { color: var(--atlas-muted); padding: 2px 5px; }
+
+.watch-chip {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  border-radius: 999px;
+}
+
+.watch-chip.pinned {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent);
+}
+
+.readiness-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--atlas-bg);
+  border: 1px solid color-mix(in srgb, var(--gig-warning) 35%, var(--line));
+  font-size: 12px;
+  color: var(--atlas-text);
+}
+
+/* Compact Market Watch & Universe Tables */
+.market-watch-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.market-watch-table thead th {
+  text-align: left;
+  padding: 7px 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--atlas-muted);
+  background: var(--atlas-bg);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.market-watch-table tbody tr {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.market-watch-table tbody tr:hover {
+  background: var(--atlas-raised);
+}
+
+.market-watch-table tbody tr.is-active-row {
+  background: color-mix(in srgb, var(--accent) 10%, var(--atlas-surface));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.market-watch-table th,
+.market-watch-table td {
+  padding: 6px 10px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.market-watch-table .num-cell {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.table-symbol-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0;
+  min-height: 22px;
+  text-align: left;
+}
+
+.table-symbol-btn strong {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.table-symbol-btn small {
+  color: var(--atlas-muted);
+  font-size: 11.5px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quote-trace-figure { margin: 0; }
+.quote-trace-figure svg { display: block; width: 100%; height: auto; max-height: 180px; }
+
+/* Company Masthead & Overview */
+.company-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.company-ticker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.company-ticker {
+  font-family: var(--mono);
+  font-size: 18px !important;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.company-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--atlas-text);
+}
+
+.company-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--atlas-muted);
+}
+
+.company-meta-line b {
+  font-family: var(--mono);
+  color: var(--atlas-text);
+}
+
+.company-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.company-overview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.company-overview-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .company-overview-grid { grid-template-columns: 1fr; }
+}
