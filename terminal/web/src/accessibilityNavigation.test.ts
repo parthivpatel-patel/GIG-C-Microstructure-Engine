@@ -72,22 +72,23 @@ test('successive popup actions preserve one DOM input focus contract and never i
 
 function state():TerminalState{return {schema_version:'1',mode:'HISTORICAL_REPLAY',origin:'HISTORICAL_SYNTHETIC',instrument:'AUTHORED',provider:'AUTHORED',price_scale:'1000000000',quantity_scale:'1000000000',book:{bids:[{price_ticks:'3',quantity:'18446744073709551615'},{price_ticks:'2',quantity:'18446744073709551615'}],asks:[{price_ticks:'4',quantity:'5'}]},metrics:{spread:null,midprice:null,microprice:null,imbalance:null},position:0,event_count:1,playing:false,speed:1,feed:{state:'REPLAY_READY'},provenance:{},feed_type:'L2_AGGREGATE'}}
 const book=(value=state(),extra:Record<string,unknown>={})=>renderToStaticMarkup(createElement(OrderBook,{state:value,...extra}));
-test('real order-book markup exposes exact integer values in native keyboard disclosures without hover titles',()=>{
- const value=state(),before=structuredClone(value),html=book(value);assert.deepEqual(value,before);assert.match(html,/0\.00000000…/);assert.match(html,/<details class="book-exact-values">/);assert.match(html,/<summary aria-label="Inspect exact bid level at 3 price ticks">Exact level values<\/summary>/);
- assert.match(html,/<dt>Price ticks<\/dt><dd>3<\/dd>/);assert.match(html,/<dt>Quantity integer<\/dt><dd>18446744073709551615<\/dd>/);assert.match(html,/<dd>36893488147419103230<\/dd>/);assert.doesNotMatch(html,/title="Exact bid/);
+test('real order-book markup exposes exact integer values via accessible price buttons and inspector bar without per-row disclosures',()=>{
+ const value=state(),before=structuredClone(value),html=book(value);assert.deepEqual(value,before);assert.match(html,/0\.00000000…/);assert.doesNotMatch(html,/<details class="book-exact-values">/);
+ assert.match(html,/aria-label="Inspect exact bid level at 3 price ticks"/);
+ assert.match(html,/class="book-exact-bar"/);assert.match(html,/<dt>Price ticks<\/dt><dd>3<\/dd>/);assert.match(html,/<dt>Quantity integer<\/dt><dd>18446744073709551615<\/dd>/);assert.match(html,/<dt>Displayed cumulative<\/dt><dd>18446744073709551615<\/dd>/);assert.doesNotMatch(html,/title="Exact bid/);
 });
 test('book table scroll regions are named, rows keep native table semantics and no inert row tab stops remain',()=>{
  const html=book();assert.equal((html.match(/role="region" tabindex="0" aria-label="(?:bid|ask) price ladder"/g)||[]).length,2);assert.equal((html.match(/scope="col"/g)||[]).length,6);assert.equal((html.match(/scope="row"/g)||[]).length,3);assert.doesNotMatch(html,/<tr\b[^>]*tabindex/);
 });
-test('raw disclosures retain accepted ordering, ask identity, origin, scales and displayed-only cumulative scope',()=>{
- const html=book();assert.ok(html.indexOf('at 3 price ticks')<html.indexOf('at 2 price ticks'));assert.match(html,/Inspect exact ask level at 4 price ticks/);assert.match(html,/Displayed cumulative quantity/);assert.match(html,/HISTORICAL_SYNTHETIC/);assert.match(html,/quantity scale 1000000000/);assert.match(html,/Displayed totals only;no inferred hidden orders/);
+test('price buttons retain accepted ordering, ask identity, origin, scales and displayed-only cumulative scope',()=>{
+ const html=book();assert.ok(html.indexOf('at 3 price ticks')<html.indexOf('at 2 price ticks'));assert.match(html,/Inspect exact ask level at 4 price ticks/);assert.match(html,/Displayed cumulative/);assert.match(html,/HISTORICAL_SYNTHETIC/);assert.match(html,/Qty scale 1000000000/);assert.match(html,/Displayed totals only/);
 });
 test('empty bid or ask books do not manufacture an exact level or numeric result',()=>{
- const value=state();value.book={bids:[],asks:[]};const html=book(value);assert.match(html,/No accepted bid levels/);assert.match(html,/No accepted ask levels/);assert.doesNotMatch(html,/book-exact-values|Inspect exact .* level/);assert.equal((html.match(/role="region"/g)||[]).length,2);
+ const value=state();value.book={bids:[],asks:[]};const html=book(value);assert.match(html,/No accepted bid levels/);assert.match(html,/No accepted ask levels/);assert.doesNotMatch(html,/book-exact-bar|Inspect exact .* level/);assert.equal((html.match(/role="region"/g)||[]).length,2);
 });
-test('compact and expanded book disclosure counts respect existing visible depth bounds',()=>{
+test('compact and expanded book level counts respect existing visible depth bounds',()=>{
  const value=state();value.book.asks=[];value.book.bids=Array.from({length:45},(_,i)=>({price_ticks:String(100-i),quantity:'1'}));
- for(const [extra,count]of [[{compact:true},5],[{},10],[{expanded:true},40]]as const){const html=book(value,extra);assert.equal((html.match(/<details class="book-exact-values"/g)||[]).length,count);assert.ok(html.includes(`showing ${count}/45 bid`));assert.doesNotMatch(html,/at 55 price ticks/)}
+ for(const [extra,count]of [[{compact:true},5],[{},10],[{expanded:true},40]]as const){const html=book(value,extra);assert.equal((html.match(/class="book-price-btn"/g)||[]).length,count);assert.ok(html.includes(`Showing ${count}/45 bids`));assert.doesNotMatch(html,/at 55 price ticks/)}
 });
 
 // The same admission runner below is invoked by App; promises are supplied locally.
