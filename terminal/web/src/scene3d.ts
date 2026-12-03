@@ -302,3 +302,62 @@ export function buildGradientSurface(surface: Surface, style: string, palette: T
   });
   return new THREE.Mesh(geo, mat);
 }
+
+/**
+ * Grounded vertical price elevation wall along z = 0 plus crisp price crest line
+ * and zero-return reference rail for the Price & Return 3D visualization.
+ */
+export function buildPriceAreaWall(
+  marks: {x: number; y: number; z: number}[],
+  mapY: (rawY: number) => number,
+  palette: ThemePalette,
+): {wall: THREE.Mesh; crest: THREE.Line; baseline: THREE.Line} | null {
+  if (marks.length < 2) return null;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const crestPts: number[] = [];
+
+  const topCol = palette.volLow.clone();
+  const botCol = palette.volLow.clone().multiplyScalar(0.24);
+
+  for (let i = 0; i < marks.length; i++) {
+    const x = marks[i].x;
+    const y = Math.max(0.04, mapY(marks[i].y));
+    positions.push(x, 0, 0, x, y, 0);
+    colors.push(botCol.r, botCol.g, botCol.b, topCol.r, topCol.g, topCol.b);
+    crestPts.push(x, y + 0.03, 0);
+    if (i > 0) {
+      const a = (i - 1) * 2, b = i * 2;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+
+  const wallGeo = new THREE.BufferGeometry();
+  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  wallGeo.setIndex(indices);
+  wallGeo.computeVertexNormals();
+  const wall = new THREE.Mesh(
+    wallGeo,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      roughness: 0.5,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    }),
+  );
+
+  const crestGeo = new THREE.BufferGeometry();
+  crestGeo.setAttribute('position', new THREE.Float32BufferAttribute(crestPts, 3));
+  const crest = new THREE.Line(crestGeo, new THREE.LineBasicMaterial({color: topCol, transparent: true, opacity: 0.95}));
+
+  const baseGeo = new THREE.BufferGeometry();
+  baseGeo.setAttribute('position', new THREE.Float32BufferAttribute([marks[0].x, 0.01, 0, marks.at(-1)!.x, 0.01, 0], 3));
+  const baseline = new THREE.Line(baseGeo, new THREE.LineBasicMaterial({color: palette.axis, transparent: true, opacity: 0.65}));
+
+  return {wall, crest, baseline};
+}
