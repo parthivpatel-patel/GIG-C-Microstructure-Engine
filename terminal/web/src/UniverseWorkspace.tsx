@@ -27,40 +27,63 @@ export default function UniverseWorkspace({onOpen}:{onOpen:(s:string)=>void}){co
   return()=>{version.current++;c.abort()};
  },[query,offset,revision,filters]);
  const refresh=async(kind:'listing'|'sec'|'assets'='listing')=>{setBusy(true);setError('');try{await request(kind==='sec'?'/stocks/sec-directory':kind==='assets'?'/stocks/assets-refresh':'/stocks/directory-refresh',{},30000);setOffset(0);setRevision(n=>n+1)}catch{setError(kind==='sec'?'SEC reference refresh rejected;accepted mappings are retained. Configuration readiness,transport and source validation are separate.':kind==='assets'?'Alpaca asset reference unavailable;check account permissions,credentials,cooldown and source access. Accepted snapshot retained.':'Official refresh rejected. Confirm source-use permission,cooldown and complete-file validation. Last accepted snapshot is retained.')}finally{setBusy(false)}};
- return <section className="universe-workspace" aria-label="Securities universe"><div className="product-lede"><div><span className="eyebrow">REFERENCE DATA / SECURITY MASTER</span><h2>Find the security.<br/>Then follow the evidence.</h2><p>Listings,SEC registrants and market-data entitlements are separate identities. Search never subscribes to a feed.</p></div><div className="coverage-card"><span>Accepted official directory</span><strong>{status?.actual_official_count??'—'}</strong><span>{status?.actual_official_count?'Listing identities · not tradability':'Listing data not acquired'}</span></div></div>
- <div className="universe-workbench"><aside className="directory-console" aria-label="Security discovery controls"><div className="directory-toolbar"><form onSubmit={e=>{e.preventDefault();setNotice('');setOffset(0);setQuery(draft)}} role="search"><label>Find a security<input aria-label="Search securities" placeholder="Ticker, reported alias or company" value={draft} maxLength={80} onChange={e=>setDraft(e.target.value)}/></label><button className="primary-button">Search directory</button></form><button disabled={busy||!status?.asset_reference?.ready} onClick={()=>void refresh('assets')}>Refresh Alpaca asset reference</button><button disabled={busy||!status?.approved} onClick={()=>void refresh('listing')}>{busy?'Validating both source files…':'Refresh official directory'}</button><button disabled={busy||!status?.sec_ready} onClick={()=>void refresh('sec')}>Refresh SEC registrants</button></div>
- {notice&&<p role="status">{notice}</p>}
- {error&&<p role="alert" className="error-banner">{error}</p>}{status&&!status.approved&&<p className="source-advisory">Official directory acquisition requires confirmed source-use rights. It is disabled here;SEC registrant discovery can operate independently with approved SEC configuration. Registrant identifiers are not verified exchange listings or feed entitlements.</p>}
- <div className="directory-filters inline-controls">{[['exchange','Exchange'],['security_type','Security classification'],['listing_status','Source activity status']].map(([key,label])=><label key={key}>{label}<select aria-label={label} value={filters[key]||''} onChange={e=>{setOffset(0);setFilters(old=>{const next={...old};if(e.target.value)next[key]=e.target.value;else delete next[key];return next})}}><option value="">All accepted values</option>{page?.available_filters?.[key]?.map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></label>)}</div>{page?.filter_options_truncated&&<p>Filter options are bounded;not all source labels are listed.</p>}
- </aside><div className="directory-results"><p className="panel-note">Reference provenance:{page?.source.source_classifications?.map(s=>s.replaceAll('_',' ')).join(' + ')||'Awaiting source metadata'}. Reference identities are not market observations.</p><div className="directory-summary"><span>{page?.matches??'—'} matches</span><span>{page?.catalog_count??'—'} available identities</span><span>{status?.status||'Checking listing source'} · {status?.sec_identity_count||0} accepted SEC mappings</span><span>Alpaca reference:{status?.asset_reference?.accepted_count??0} identities · {status?.asset_reference?.status||'Not requested'} · received {status?.asset_reference?.source?.received_at||'not available'}</span><span>Last accepted listing:{status?.last_success||'not available'}</span></div>
- {status?.reconciliation&&<details>
-  <summary>Listing source revision</summary>
-  {status.reconciliation.status==='FIRST_COMPARABLE_SNAPSHOT'?<p>First accepted listing snapshot in this source class.</p>:
-   <p>{status.reconciliation.added} newly reported · {status.reconciliation.no_longer_reported} absent from the current files · {status.reconciliation.changed} changed records · {status.reconciliation.unchanged} unchanged.</p>}
-  <p>Current revision <code>{status.reconciliation.snapshot_sha256}</code></p>
-  {status.reconciliation.previous_snapshot_sha256&&<p>Previous revision <code>{status.reconciliation.previous_snapshot_sha256}</code></p>}
-  {Object.entries(status.reconciliation.example_symbols).map(([change,symbols])=>symbols.length?<p key={change}>{change.replaceAll('_',' ')} · {symbols.join(', ')}</p>:null)}
-  {!!status.reconciliation.alias_matches?.count&&<section aria-label="Shared listing aliases">
-   <h4>Shared aliases across listing revisions</h4>
-   <p>{status.reconciliation.alias_matches.count} unique symbol pairs share an original listing alias. Security continuity remains unresolved.</p>
-   <ul>{status.reconciliation.alias_matches.examples.map(pair=><li key={pair.previous_symbol}>
-    {pair.previous_symbol} → {pair.current_symbol} · {pair.exchange} · {pair.shared_aliases.map(a=>a.field+' '+a.alias).join(', ')}
-   </li>)}</ul>
-  </section>}
-  <p>Listing-file absence alone cannot establish a delisting or a ticker change.</p>
- </details>}
- {status?.asset_reference?.reconciliation&&<details>
-  <summary>Alpaca asset reference changes</summary>
-  <p>{status.asset_reference.reconciliation.counts.added} new IDs · {status.asset_reference.reconciliation.counts.absent} IDs absent · {status.asset_reference.reconciliation.counts.symbol_changed} symbol changes · {status.asset_reference.reconciliation.counts.listing_status_changed} activity changes.</p>
-  <ul>{status.asset_reference.reconciliation.examples.map(change=><li key={change.asset_id}>
-   {change.before.symbol} → {change.after.symbol} · {change.before.listing_status} → {change.after.listing_status} · {change.before.exchange} → {change.after.exchange} · provider ID <code>{change.asset_id}</code>
-  </li>)}</ul>
-  <p>These comparisons use identical provider asset IDs. Routing and exchange-listing status require separate source evidence.</p>
- </details>}
- {status?.sec_identity_source?.integrity&&<p className="source-advisory" data-testid="sec-reference-accounting">SEC reference: {status.sec_identity_source.integrity.input_rows} source entries · {status.sec_identity_source.integrity.accepted_rows} usable mappings · {status.sec_identity_source.integrity.excluded_rows} explicitly excluded (unsupported symbol syntax). No alias conversion or exchange-listing completeness inferred.</p>}
- {status?.issuer_coverage&&<p className="source-advisory" data-testid="listing-sec-overlap">
-  Listing and SEC reference overlap · {status.issuer_coverage.classification==='HISTORICAL_SYNTHETIC'?'Authored fixtures':'Official responses'} · {status.issuer_coverage.exact_ticker_matches} exact ticker matches · {status.issuer_coverage.directory_only} listing only · {status.issuer_coverage.sec_reference_only} SEC reference only. Matching uses exact tickers only.
- </p>}
- <div className="atlas-table-scroll" tabIndex={0}><table className="universe-table"><caption>Security identities · {page?.source.authority.replaceAll('_',' ')||'Source pending'}</caption><thead><tr><th>Security</th><th>Listing exchange</th><th>Classification</th><th>SEC identity</th><th>Coverage</th><th>Research</th></tr></thead><tbody>{page?.results.map(r=><tr key={r.symbol}><th scope="row"><b>{r.symbol}</b><small>{r.name}</small>{r.aliases&&Object.entries(r.aliases).map(([scheme,alias])=>alias&&alias!==r.symbol?<small key={scheme}>{scheme} · {alias}</small>:null)}</th><td>{r.exchange}</td><td>{r.security_type?.replaceAll('_',' ')||'Unclassified seed'}</td><td>{r.cik||'Unverified'}</td><td>{r.identity_kind==='SEC_TICKER_MAPPING_ONLY'?'Registrant mapping only':r.listing_status?'Present in source':'Unverified fallback'}</td><td><button onClick={()=>onOpen(r.symbol)} aria-label={`Research ${r.symbol}`}>Open company</button></td></tr>)}</tbody></table></div>{page?.results.length===0&&<p className="atlas-empty">No identity matches this indexed ticker/name prefix. This does not prove a security is delisted.</p>}
- <div className="directory-pagination"><button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-20))}>Previous securities</button><span>Rows {page?.results.length?offset+1:0}–{offset+(page?.results.length||0)}</span><button disabled={page?.next_offset==null} onClick={()=>setOffset(page!.next_offset!)}>Next securities</button></div><details><summary>Coverage,normalization and source rules</summary><p>{page?.source.coverage||'Fallback identity seeds only. Official files have not been imported.'} Test issues and unsupported source symbols are counted exclusions. No inferred security subtype or delisted history.</p><p>Search checks tickers, exact directory aliases and company-name prefixes. Share-class aliases are preserved without silently translating provider symbols. Financial facts may be unavailable even for a valid listing.</p></details></div></div></section>
+ return <section className="universe-workspace equity-workspace" aria-label="Securities universe">
+ <section className="panel equity-control-bar">
+  <div className="equity-bar-top">
+   <form className="equity-search-box" onSubmit={e=>{e.preventDefault();setNotice('');setOffset(0);setQuery(draft)}} role="search">
+    <input aria-label="Search securities" placeholder="Search ticker, alias or company…" value={draft} maxLength={80} onChange={e=>setDraft(e.target.value)}/>
+    <button className="primary-button">Search</button>
+   </form>
+   <div className="equity-bar-actions">
+    {[['exchange','Exchange'],['security_type','Type'],['listing_status','Status']].map(([key,label])=><select key={key} aria-label={label} value={filters[key]||''} onChange={e=>{setOffset(0);setFilters(old=>{const next={...old};if(e.target.value)next[key]=e.target.value;else delete next[key];return next})}}><option value="">All {label}</option>{page?.available_filters?.[key]?.map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select>)}
+    <button disabled={busy||!status?.asset_reference?.ready} onClick={()=>void refresh('assets')}>Sync Alpaca</button>
+    <button disabled={busy||!status?.sec_ready} onClick={()=>void refresh('sec')}>Sync SEC</button>
+    <button disabled={busy||!status?.approved} onClick={()=>void refresh('listing')}>{busy?'Syncing…':'Sync Listings'}</button>
+   </div>
+  </div>
+  <div className="equity-strip-row">
+   <span className="tag">{page?.matches??'—'} matches</span>
+   <span className="tag">{page?.catalog_count??'—'} catalog</span>
+   <span className="tag">SEC {status?.sec_identity_count||0}</span>
+   <span className="tag">Alpaca {status?.asset_reference?.accepted_count??0}</span>
+   {notice&&<span role="status" className="muted">{notice}</span>}
+  </div>
+  {error&&<p role="alert" className="error-banner">{error}</p>}
+ </section>
+
+ <section className="panel">
+  <div className="atlas-table-scroll" tabIndex={0}>
+   <table className="market-watch-table universe-table">
+    <thead><tr><th>Security</th><th>Exchange</th><th>Type</th><th>CIK</th><th>Coverage</th><th>Action</th></tr></thead>
+    <tbody>
+     {page?.results.map(r=><tr key={r.symbol} onClick={()=>onOpen(r.symbol)}>
+      <th scope="row"><button type="button" className="table-symbol-btn" onClick={()=>onOpen(r.symbol)}><strong>{r.symbol}</strong><small>{r.name}</small></button></th>
+      <td>{r.exchange||'—'}</td>
+      <td>{r.security_type?.replaceAll('_',' ')||'—'}</td>
+      <td className="num-cell">{r.cik||'—'}</td>
+      <td><span className="tag">{r.identity_kind==='SEC_TICKER_MAPPING_ONLY'?'SEC only':r.listing_status||'Seed'}</span></td>
+      <td><button type="button" onClick={e=>{e.stopPropagation();onOpen(r.symbol)}} aria-label={`Research ${r.symbol}`}>Inspect ↗</button></td>
+     </tr>)}
+    </tbody>
+   </table>
+  </div>
+  {page?.results.length===0&&<p className="empty-state">No matching securities in the current directory.</p>}
+  <div className="book-foot">
+   <span>Showing {page?.results.length?offset+1:0}–{offset+(page?.results.length||0)}</span>
+   <div className="inline-controls">
+    <button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-20))}>Previous</button>
+    <button disabled={page?.next_offset==null} onClick={()=>setOffset(page!.next_offset!)}>Next</button>
+   </div>
+  </div>
+ </section>
+
+ <details className="analytical-disclosure">
+  <summary>Directory provenance &amp; source revisions</summary>
+  <div className="panel-content">
+   <p className="muted">Sources: {page?.source.source_classifications?.map(s=>s.replaceAll('_',' ')).join(' + ')||'Seed fallback'} · Last listing sync: {status?.last_success||'—'}</p>
+   {status?.sec_identity_source?.integrity&&<p className="muted" data-testid="sec-reference-accounting">SEC: {status.sec_identity_source.integrity.accepted_rows} accepted / {status.sec_identity_source.integrity.input_rows} rows ({status.sec_identity_source.integrity.excluded_rows} excluded).</p>}
+   {status?.issuer_coverage&&<p className="muted" data-testid="listing-sec-overlap">Overlap: {status.issuer_coverage.exact_ticker_matches} matched · {status.issuer_coverage.directory_only} listing-only · {status.issuer_coverage.sec_reference_only} SEC-only.</p>}
+  </div>
+ </details>
+ </section>;
 }
