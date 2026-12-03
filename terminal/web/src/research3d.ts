@@ -12,9 +12,11 @@ export const MODELS = [
  ['dome','Volatility dome'],
  ['ribbon','Bid-ask spread ribbon'],
  ['quote_liquidity','Quote-size & BBO liquidity'],
+ ['quote_imbalance','Quote-size imbalance'],
  ['equity_trades','Price & trade-volume landscape'],
  ['price_return','Price & return evolution'],
  ['realized_vol','Realized volatility horizons'],
+ ['multi_compare','Multi-security return comparison'],
 ] as const;
 export type ResearchModel=typeof MODELS[number][0];
 export type BookSample={ordinal:number;time:string;symbol:string;scale:string;quantityScale:string;bids:{price_ticks:string;quantity:string}[];asks:{price_ticks:string;quantity:string}[]};
@@ -64,13 +66,13 @@ export function nativeResearch(history:TerminalState[]):ResearchSource{
  return {id:'native-retained',origin:last?.origin||'UNAVAILABLE',provider:last?.provider||'unavailable',coverage:`${last?.mode||'NO SOURCE'} · supplied native snapshot depth only · at most12 levels/side`,symbols:last?[last.instrument]:[],books,events:[],quotes:[],notes:[...new Set(notes)]};
 }
 export function levelOneResearch(rows:Observation[],symbols:string[]):ResearchSource{
- const quotes:QuoteSample[]=[],trades:TradeSample[]=[],notes=['IEX venue-limited Level 1 only;no SIP/NBBO,displayed depth,order identities,or trade-direction classification.'];
- const generation=Math.max(-1,...rows.slice(-256).map(r=>r.generation));let priorQuote=-1,priorTrade=-1;const lastTime=new Map<string,bigint>();let origin='UNAVAILABLE';
+ const quotes:QuoteSample[]=[],trades:TradeSample[]=[],bars:BarSample[]=[],notes=['IEX venue-limited Level 1 only;no SIP/NBBO,displayed depth,order identities,or trade-direction classification.'];
+ const generation=Math.max(-1,...rows.slice(-256).map(r=>r.generation));let priorQuote=-1,priorTrade=-1,priorBar=-1;const lastTime=new Map<string,bigint>();let origin='UNAVAILABLE';
  for(const r of rows.slice(-256)){
   if(r.generation!==generation||!symbols.includes(r.symbol))continue;
   const evidence=(r as Observation&{origin?:string}).origin;
   if(!['HISTORICAL_SYNTHETIC','OBSERVED_OFFICIAL_RESPONSE'].includes(evidence||'')){notes.push('Unverified source-origin observations excluded.');continue}
-  if(origin!=='UNAVAILABLE'&&origin!==evidence){notes.push('Mixed-origin input rejected.');return {id:'iex-retained',origin:'UNAVAILABLE',provider:'alpaca / iex',coverage:'MIXED ORIGIN REJECTED',symbols,books:[],events:[],quotes:[],trades:[],notes}}
+  if(origin!=='UNAVAILABLE'&&origin!==evidence){notes.push('Mixed-origin input rejected.');return {id:'iex-retained',origin:'UNAVAILABLE',provider:'alpaca / iex',coverage:'MIXED ORIGIN REJECTED',symbols,books:[],events:[],quotes:[],trades:[],bars:[],notes}}
   origin=evidence!;
   if(r.out_of_order||r.state==='UNAVAILABLE')continue;
   if(r.kind==='quote'){
@@ -83,9 +85,17 @@ export function levelOneResearch(rows:Observation[],symbols:string[]):ResearchSo
    try{const px=decimal(r.data.price),sz=decimal(r.data.size);integer(r.source_timestamp_ns);if(px.n===0n||sz.n===0n)continue;
     const scale=10n**18n;trades.push({ordinal:r.receipt_index,time:r.source_timestamp_ns,symbol:r.symbol,price:(px.n*(scale/px.d)).toString(),size:`${sz.n}/${sz.d}`,scale:scale.toString(),state:r.state});priorTrade=r.receipt_index;
    }catch{notes.push('Malformed trade excluded.')}
+  }else if(r.kind==='bar'){
+   if(r.receipt_index<=priorBar)continue;
+   const open=String(r.data.open??''),high=String(r.data.high??''),low=String(r.data.low??''),close=String(r.data.close??''),volume=String(r.data.volume??'0');
+   const cNum=Number(close),vNum=Number(volume);
+   if(Number.isFinite(cNum)&&cNum>0&&Number.isFinite(vNum)&&vNum>=0){
+    bars.push({ordinal:r.receipt_index,time:r.source_timestamp_ns||r.timestamp,symbol:r.symbol,open,high,low,close,volume});
+    priorBar=r.receipt_index;
+   }
   }
  }
- return {id:'iex-retained',origin,provider:'alpaca / iex',coverage:'IEX venue-limited Level 1 only · retained quotes & trades · current connection generation only',symbols:symbols.slice(0,30),books:[],events:[],quotes,trades,notes:[...new Set(notes)]};
+ return {id:'iex-retained',origin,provider:'alpaca / iex',coverage:'IEX venue-limited Level 1 only · retained quotes, trades & minute bars · current connection generation only',symbols:symbols.slice(0,30),books:[],events:[],quotes,trades,bars,notes:[...new Set(notes)]};
 }
 export function equityBarResearch(symbol:string,rawBars:{timestamp?:string;time?:string;open?:string|number;high?:string|number;low?:string|number;close?:string|number;volume?:string|number}[],origin='UNAVAILABLE',provider='alpaca / historical bars'):ResearchSource{
  const bars:BarSample[]=[],barDerived:{ordinal:number;time:string;symbol:string;close:string;variation:number|null}[]=[];
@@ -115,13 +125,20 @@ export function compatibleModels(source:ResearchSource,symbol:string):ResearchMo
  const hasTrades=(source.trades||[]).some(t=>t.symbol===symbol);
  const hasBars=(source.bars||[]).some(b=>b.symbol===symbol);
  const hasBarDerived=(source.barDerived||[]).some(b=>b.symbol===symbol&&b.variation!==null);
+ const activeSymbolsWithPrice=new Set<string>([
+  ...source.quotes.map(q=>q.symbol),
+  ...(source.trades||[]).map(t=>t.symbol),
+  ...(source.bars||[]).map(b=>b.symbol),
+  ...source.books.filter(b=>b.bids.length>0&&b.asks.length>0).map(b=>b.symbol),
+ ]);
  const out:ResearchModel[]=[];
  if(hasBooks)out.push('height','canyon','wheel');
  if(hasEvents)out.push('events','vwap','flow');
- if(hasQuotes)out.push('ribbon','quote_liquidity');
+ if(hasQuotes)out.push('ribbon','quote_liquidity','quote_imbalance');
  if(hasTrades||hasBars)out.push('equity_trades');
  if(hasQuotes||hasTrades||hasBars)out.push('price_return','realized_vol');
  if(hasBarDerived||hasQuotes)out.push('dome');
+ if(activeSymbolsWithPrice.size>=2)out.push('multi_compare');
  return [...new Set(out)];
 }
 /** Authored two-symbol fixture v1: no exchange observation or native engine replacement. */
@@ -230,6 +247,59 @@ function buildCorePlot(source:ResearchSource,model:ResearchModel,symbol:string,e
    if(bidRail.length>1)out.lines.push({points:bidRail,color:color('bid')});
    if(askRail.length>1)out.lines.push({points:askRail,color:color('ask')});
    out.notes.push('Level 1 best-quote sizes only; does not represent Level 2 order book depth.');
+  }
+ }
+ if(model==='quote_imbalance'){
+  out.axes=['CAPTURE ORDINAL','MIDPRICE (normalized)','BBO SIZE IMBALANCE (−1 to +1)'];
+  if(quotes.length){
+   const mids=quotes.map(q=>(scaled(q.bid,q.scale)+scaled(q.ask,q.scale))/2);
+   const loM=Math.min(...mids),hiM=Math.max(...mids),spanM=hiM-loM||1;
+   for(const [i,q] of quotes.entries()){
+    const bs=rationalToNumber(q.bidSize),as=rationalToNumber(q.askSize);
+    const denom=bs+as;
+    if(!Number.isFinite(denom)||denom<=0)continue;
+    const imb=(bs-as)/denom;
+    const px=time(q.ordinal)*1.5,y=(mids[i]-loM)/spanM*4.4+0.4,z=imb*3;
+    out.marks.push({x:px,y,z,value:imb,ordinal:q.ordinal,color:imb>=0?color('bid'):color('ask'),label:`${symbol} L1 quote imbalance ${(imb*100).toFixed(1)}% (bid ${q.bidSize} / ask ${q.askSize});mid ${mids[i].toPrecision(6)};capture ${q.ordinal}`});
+   }
+   out.notes.push('Level 1 best-quote size imbalance (bid−ask)/(bid+ask); does not infer hidden depth.');
+  }
+ }
+ if(model==='multi_compare'){
+  out.axes=['CAPTURE ORDINAL','CUMULATIVE RETURN (bps)','SECURITY LANE'];
+  const laneSymbols=source.symbols.slice(0,4);
+  const laneColors=['#38bdf8','#22d3a6','#f59e0b','#a78bfa'];
+  const seriesBySym=laneSymbols.map(sym=>{
+   const qs=quotesFor(source.books.filter(b=>b.symbol===sym&&b.ordinal<=end).slice(-64),source.quotes.filter(q=>q.symbol===sym&&q.ordinal<=end).slice(-128));
+   const bs=(source.bars||[]).filter(b=>b.symbol===sym&&b.ordinal<=end).slice(-128);
+   const ts=(source.trades||[]).filter(t=>t.symbol===sym&&t.ordinal<=end).slice(-128);
+   const pts=qs.length
+    ?qs.map(q=>({ordinal:q.ordinal,time:q.time,price:(scaled(q.bid,q.scale)+scaled(q.ask,q.scale))/2}))
+    :bs.length
+     ?bs.map(b=>({ordinal:b.ordinal,time:b.time,price:Number(b.close)}))
+     :ts.map(t=>({ordinal:t.ordinal,time:t.time,price:scaled(t.price,t.scale)}));
+   return {sym,pts};
+  }).filter(x=>x.pts.length>=1);
+  if(seriesBySym.length>=2){
+   const allOrds=seriesBySym.flatMap(x=>x.pts.map(p=>p.ordinal));
+   const loO=Math.min(...allOrds),hiO=Math.max(...allOrds),spO=hiO-loO||1;
+   const allBps=seriesBySym.flatMap(x=>{const base=x.pts[0].price||1;return x.pts.map(p=>(p.price/base-1)*10000)});
+   const loB=Math.min(0,...allBps),hiB=Math.max(0,...allBps),spB=hiB-loB||1;
+   seriesBySym.forEach(({sym,pts},lane)=>{
+    const base=pts[0].price||1;
+    const z=seriesBySym.length===1?0:lane/(seriesBySym.length-1)*6-3;
+    const col=laneColors[lane%laneColors.length];
+    const linePts:number[][]=[];
+    for(const p of pts){
+     const bps=(p.price/base-1)*10000;
+     const px=((p.ordinal-loO)/spO*8-4)*1.5;
+     const y=(bps-loB)/spB*4.8+0.1;
+     linePts.push([px,y,z]);
+     out.marks.push({x:px,y,z,value:bps,ordinal:p.ordinal,color:col,label:`${sym} ${bps>=0?'+':''}${bps.toFixed(1)} bp (price ${p.price.toPrecision(6)});ordinal ${p.ordinal}`});
+    }
+    if(linePts.length>1)out.lines.push({points:linePts,color:col});
+   });
+   out.notes.push('Relative basis-point change from each security’s first retained observation in the active window.');
   }
  }
  if(model==='equity_trades'){
@@ -438,6 +508,42 @@ function decoratePlot(out:Plot,source:ResearchSource,model:ResearchModel,symbol:
     x:sampleTimeTicks(quotes,o=>timeWorld(o)*1.5,5),
     y:linearTicks(0,maxS,v=>v/maxS*5,v=>formatQuantity(v),4),
     z:[{at:-2,label:'Bid'},{at:2,label:'Ask'}],
+   };
+  }
+  return;
+ }
+
+ if(model==='quote_imbalance'){
+  out.style='curtain';
+  out.titles=['Time','Midprice','Imbalance'];
+  if(quotes.length){
+   const mids=quotes.map(q=>(scaled(q.bid,q.scale)+scaled(q.ask,q.scale))/2);
+   const loM=Math.min(...mids),hiM=Math.max(...mids),spM=hiM-loM||1;
+   out.ticks={
+    x:sampleTimeTicks(quotes,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(loM,hiM,v=>(v-loM)/spM*4.4+0.4,(v,step)=>formatPrice(v,step),4),
+    z:[{at:-3,label:'Ask −100%'},{at:0,label:'0%'},{at:3,label:'Bid +100%'}],
+   };
+  }
+  return;
+ }
+
+ if(model==='multi_compare'){
+  out.style='paths';
+  out.titles=['Time','Return (bps)','Security'];
+  const laneSymbols=source.symbols.slice(0,4).filter(sym=>
+   source.quotes.some(q=>q.symbol===sym)||
+   (source.bars||[]).some(b=>b.symbol===sym)||
+   (source.trades||[]).some(t=>t.symbol===sym)||
+   source.books.some(b=>b.symbol===sym&&b.bids.length>0&&b.asks.length>0)
+  );
+  if(laneSymbols.length>=2&&out.marks.length){
+   const vals=out.marks.map(m=>m.value);
+   const loB=Math.min(0,...vals),hiB=Math.max(0,...vals),spB=hiB-loB||1;
+   out.ticks={
+    x:timeTicksX,
+    y:linearTicks(loB,hiB,v=>(v-loB)/spB*4.8+0.1,v=>`${v>0?'+':''}${Math.round(v)} bp`,4),
+    z:laneSymbols.map((sym,i)=>({at:laneSymbols.length===1?0:i/(laneSymbols.length-1)*6-3,label:sym})),
    };
   }
   return;

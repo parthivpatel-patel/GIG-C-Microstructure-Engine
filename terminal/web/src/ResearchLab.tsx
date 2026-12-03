@@ -26,9 +26,11 @@ const modelShortNames: Record<ResearchModel, string> = {
   dome: 'Volatility Dome',
   ribbon: 'Bid-Ask Spread Ribbon',
   quote_liquidity: 'BBO Quote Size',
+  quote_imbalance: 'Quote-Size Imbalance',
   equity_trades: 'Price & Volume Bars',
   price_return: 'Price & Return',
   realized_vol: 'Realized Volatility Surface',
+  multi_compare: 'Multi-Security Comparison',
 };
 
 const modelRequirement: Record<ResearchModel, string> = {
@@ -40,10 +42,12 @@ const modelRequirement: Record<ResearchModel, string> = {
   flow: 'requires signed L3 flow',
   ribbon: 'requires quotes',
   quote_liquidity: 'requires quotes',
+  quote_imbalance: 'requires quotes',
   equity_trades: 'requires trades or bars',
   price_return: 'requires bars or quotes',
   realized_vol: 'requires ≥5 bars/quotes',
   dome: 'requires ≥9 bars/quotes',
+  multi_compare: 'requires ≥2 securities',
 };
 
 const modelMinSamples: Record<ResearchModel, number> = {
@@ -55,10 +59,12 @@ const modelMinSamples: Record<ResearchModel, number> = {
   wheel: 2,
   ribbon: 2,
   quote_liquidity: 2,
+  quote_imbalance: 2,
   equity_trades: 2,
   price_return: 3,
   realized_vol: 6,
   dome: 10,
+  multi_compare: 2,
 };
 
 const isoDay = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);

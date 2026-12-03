@@ -9,6 +9,7 @@ import {request} from './api';
 import {currentGeneration} from './marketPlot';
 import {rational} from './format';
 import {formatPrice, formatTimeLabel} from './axisFormat';
+import {classifyLiveMarketState, shouldAutoHandover} from './marketState';
 import {OptionalBoundary} from './OptionalBoundary';
 
 const ResearchLab = lazy(() => import('./ResearchLab'));
@@ -84,26 +85,15 @@ function fmtMetric(v: unknown): string {
   return String(v);
 }
 
-function humanReadinessReason(reason: string | null | undefined): string {
-  if (!reason) return 'Ready to connect on demand.';
-  if (reason.includes('live_explicit_enable_required')) return 'Set GIG_ALPACA_IEX_STREAM_ENABLED=1 in local environment to enable live streaming.';
-  if (reason.includes('alpaca_disabled_pending')) return 'Alpaca IEX permissions not yet enabled (set GIG_ALPACA_ENABLED=1, GIG_ALPACA_LOCAL_PROCESSING_APPROVED=1, and review flags).';
-  if (reason.includes('alpaca_permission_reference')) return 'Set GIG_ALPACA_PERMISSION_REFERENCE in local environment.';
-  if (reason.includes('credential') || reason.includes('key')) return 'Configure ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY in local environment.';
-  return reason.replaceAll('_', ' ');
-}
-
-function feedStatusDisplay(feed: Feed | null, displayPaused: boolean, error: string): {label: string; tone: 'healthy' | 'warn' | 'neutral'} {
-  if (error) return {label: 'Transport Error', tone: 'warn'};
-  if (displayPaused) return {label: 'Paused', tone: 'warn'};
-  if (!feed) return {label: 'Connecting…', tone: 'neutral'};
-  if (feed.phase === 'SUBSCRIBED' && feed.state !== 'DISABLED') return {label: 'Live IEX', tone: 'healthy'};
-  if (feed.state === 'CONNECTING' || feed.state === 'UPDATING') return {label: 'Connecting', tone: 'neutral'};
-  if (feed.readiness.ready) return {label: 'Ready (Idle)', tone: 'healthy'};
-  return {label: 'Setup Required', tone: 'warn'};
-}
-
-export default function LiveMarket({comparison = false, focus}: {comparison?: boolean; focus?: {symbol: string; revision: number}} = {}) {
+export default function LiveMarket({
+  comparison = false,
+  focus,
+  onSymbolFocus,
+}: {
+  comparison?: boolean;
+  focus?: {symbol: string; revision: number};
+  onSymbolFocus?: (symbol: string) => void;
+} = {}) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<string[]>(() => {
@@ -203,8 +193,9 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
   useEffect(() => { try { localStorage.setItem('gig.iex.pins.v1', JSON.stringify(selected)); } catch {} }, [selected]);
   useEffect(() => { try { localStorage.setItem('gig.iex.watch.v1', JSON.stringify(watch)); } catch {} }, [watch]);
 
-  const act = async (stop = false) => {
+  const act = async (stop = false, overrideSymbols?: string[]) => {
     if (command.current) return;
+    const targetSymbols = overrideSymbols || selected;
     const controller = new AbortController();
     command.current = controller;
     stream.current?.abort();
@@ -214,7 +205,7 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
     try {
       const state = await request('/stocks/live', stop ? {action: 'stop'} : {
         action: 'start',
-        symbols: selected,
+        symbols: targetSymbols,
         channels: bars ? ['quotes', 'trades', 'bars'] : ['quotes', 'trades'],
       }, 10000, controller.signal);
       if (controller.signal.aborted) return;
@@ -227,6 +218,17 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
     }
   };
 
+  // Automatic bounded shared-socket handover whenever the user selects a new eligible stock while live acquisition is active
+  useEffect(() => {
+    if (!shouldAutoHandover(feed, selected, busy)) return;
+    const timer = window.setTimeout(() => {
+      if (shouldAutoHandover(feed, selected, busy)) {
+        void act(false, selected);
+      }
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [selected, feed?.phase, feed?.symbols.join(','), feed?.readiness.ready, busy]);
+
   const pauseEligible = !!feed && !error && feed.readiness.retained_observation_scope_current !== false;
   const displayPaused = !!paused && pauseEligible && feed?.source_session_id === paused.source_session_id && feed?.generation === paused.generation;
   useEffect(() => { if (paused && !displayPaused) setPaused(null); }, [paused, displayPaused]);
@@ -236,10 +238,15 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
   const rows = currentGeneration(shown?.history || [], shown?.generation ?? -1).slice(-windowSize);
   const symbols = shown?.symbols.length ? shown.symbols : selected;
   const currentSymbol = symbols.includes(activeSymbol) ? activeSymbol : (symbols[0] || activeSymbol);
-  const statusBadge = feedStatusDisplay(feed, displayPaused, error);
+  const marketStatus = classifyLiveMarketState(feed, displayPaused, error, currentSymbol);
+
+  const focusSym = (sym: string) => {
+    setActiveSymbol(sym);
+    onSymbolFocus?.(sym);
+  };
 
   const pinSymbol = (sym: string) => {
-    setActiveSymbol(sym);
+    focusSym(sym);
     setSelected(prev => prev.includes(sym) ? prev : prev.length < limit ? [...prev, sym] : [...prev.slice(1), sym]);
     setSearchOpen(false);
     setQuery('');
@@ -248,7 +255,7 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
   const unpinSymbol = (sym: string) => {
     setSelected(prev => {
       const next = prev.filter(x => x !== sym);
-      if (activeSymbol === sym && next.length) setActiveSymbol(next[0]);
+      if (activeSymbol === sym && next.length) focusSym(next[0]);
       return next;
     });
   };
@@ -265,8 +272,8 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
       <section className="panel equity-control-bar">
         <div className="equity-bar-top">
           <div className="equity-bar-left">
-            <span className={'status ' + (statusBadge.tone === 'healthy' ? 'healthy' : statusBadge.tone === 'warn' ? 'danger' : 'neutral')}>
-              <i />{statusBadge.label}
+            <span className={'status ' + (marketStatus.tone === 'healthy' ? 'healthy' : marketStatus.tone === 'warn' ? 'danger' : 'neutral')} title={marketStatus.detail} data-testid="live-market-state">
+              <i />{marketStatus.state}
             </span>
             <form
               className="equity-search-box"
@@ -355,8 +362,8 @@ export default function LiveMarket({comparison = false, focus}: {comparison?: bo
 
         {feed && !feed.readiness.ready && (
           <div className="readiness-hint" role="status">
-            <span>Live IEX stream standby: {humanReadinessReason(feed.readiness.reason)}</span>
-            <span className="muted">Historical OHLCV analysis remains available in the 3D Studio below.</span>
+            <span>{marketStatus.detail}</span>
+            <span className="muted">Historical playback remains available in the 3D Studio below.</span>
           </div>
         )}
         {error && <div className="error-banner" role="alert">{error}</div>}
