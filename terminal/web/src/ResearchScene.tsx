@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import type {Plot, Mark} from './research3d';
-import {buildGradientSurface, buildTerrainMesh, disposeGroup, populateAxes, scenePalette} from './scene3d';
+import {buildGradientSurface, buildPriceAreaWall, buildTerrainMesh, disposeGroup, populateAxes, scenePalette} from './scene3d';
 
 const POOL_CAPACITY = 1024;
 
@@ -252,13 +252,19 @@ export default function ResearchScene({
     const style = plot.style || 'points';
     const mapY = (rawY: number) => logScale ? Math.log1p(Math.max(0, rawY) * 2.5) / Math.log1p(5 * 2.5) * 5 : rawY;
 
-    // 1. Purpose-built surface / terrain geometry
+    // 1. Purpose-built surface / terrain / price-area geometry
     let triangleCount = 0;
     if (style === 'terrain' && plot.terrain) {
       const built = buildTerrainMesh(plot.terrain, pal, 1);
       if (built) {
         r.surfaces.add(built.mesh, built.contours);
         triangleCount += (built.mesh.geometry.index?.count || 0) / 3;
+      }
+    } else if (style === 'curtain') {
+      const wallBuilt = buildPriceAreaWall(r.marks, mapY, pal);
+      if (wallBuilt) {
+        r.surfaces.add(wallBuilt.wall, wallBuilt.crest, wallBuilt.baseline);
+        triangleCount += (wallBuilt.wall.geometry.index?.count || 0) / 3;
       }
     } else {
       for (const surface of plot.surfaces) {
@@ -268,18 +274,20 @@ export default function ResearchScene({
       }
     }
 
-    // 2. Crisp trajectory / contour rails (skip vertical drop-sticks when rendering solid 3D bars)
+    // 2. Crisp trajectory / contour rails (skip vertical drop-sticks on bar charts and raw curtain zig-zags)
     const segments = new Map<string, number[]>();
-    for (const path of plot.lines) {
-      if (style === 'bars' && path.points.length === 2 && path.points[0][0] === path.points[1][0] && path.points[0][2] === path.points[1][2]) {
-        continue;
+    if (style !== 'curtain') {
+      for (const path of plot.lines) {
+        if (style === 'bars' && path.points.length === 2 && path.points[0][0] === path.points[1][0] && path.points[0][2] === path.points[1][2]) {
+          continue;
+        }
+        const pts = segments.get(path.color) || [];
+        for (let i = 1; i < path.points.length; i++) {
+          const a = path.points[i - 1], b = path.points[i];
+          pts.push(a[0], mapY(a[1]), a[2], b[0], mapY(b[1]), b[2]);
+        }
+        segments.set(path.color, pts);
       }
-      const pts = segments.get(path.color) || [];
-      for (let i = 1; i < path.points.length; i++) {
-        const a = path.points[i - 1], b = path.points[i];
-        pts.push(a[0], mapY(a[1]), a[2], b[0], mapY(b[1]), b[2]);
-      }
-      segments.set(path.color, pts);
     }
     for (const [col, positions] of segments) {
       if (!positions.length) continue;
@@ -288,29 +296,42 @@ export default function ResearchScene({
       r.surfaces.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({color: col, transparent: true, opacity: 0.85})));
     }
 
-    // 3. Populate reusable GPU InstancedMesh pool (bars / voxels / subtle inspection nodes)
+    // 3. Populate reusable GPU InstancedMesh pool (bars / signed return fins / voxels / inspection nodes)
     const count = r.marks.length;
     if (count > 0) {
       const dummy = new THREE.Object3D();
       const color = new THREE.Color();
-      const useBars = style === 'bars' || (style === 'terrain' && !plot.terrain);
+      const isCurtain = style === 'curtain';
+      const useBars = isCurtain || style === 'bars' || (style === 'terrain' && !plot.terrain);
       const targetPool = useBars ? r.barsPool : (voxels && style === 'points') ? r.voxelsPool : r.pointsPool;
-      const barWidth = Math.max(0.12, Math.min(0.38, 9 / Math.max(12, count)));
+      const barWidth = Math.max(0.11, Math.min(0.36, 9 / Math.max(12, count)));
 
       for (let i = 0; i < count; i++) {
         const m = r.marks[i];
         const y = mapY(m.y);
-        if (useBars) {
+        if (isCurtain) {
+          // Grounded 3D signed return fin bar extending from z=0 toward +Z (emerald) or -Z (crimson)
+          const retMag = Math.abs(m.z);
+          const finDepth = Math.max(0.14, retMag);
+          const finHeight = Math.max(0.14, y);
+          dummy.position.set(m.x, 0, m.z / 2);
+          dummy.scale.set(barWidth * 0.78, finHeight, finDepth);
+          const intensity = Math.min(1, retMag / 2.6);
+          if (m.z >= 0) color.copy(pal.bidLow).lerp(pal.bidHigh, 0.35 + 0.65 * intensity);
+          else color.copy(pal.askLow).lerp(pal.askHigh, 0.35 + 0.65 * intensity);
+        } else if (useBars) {
           dummy.position.set(m.x, 0, m.z);
           dummy.scale.set(barWidth, Math.max(0.06, y), barWidth);
+          color.set(m.color);
         } else {
           dummy.position.set(m.x, y, m.z);
           const s = style === 'terrain' ? 0.65 : 1;
           dummy.scale.set(s, s, s);
+          color.set(m.color);
         }
         dummy.updateMatrix();
         targetPool.setMatrixAt(i, dummy.matrix);
-        targetPool.setColorAt(i, color.set(m.color));
+        targetPool.setColorAt(i, color);
       }
       targetPool.count = count;
       targetPool.instanceMatrix.needsUpdate = true;

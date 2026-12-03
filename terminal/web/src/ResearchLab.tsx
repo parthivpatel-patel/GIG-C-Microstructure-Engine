@@ -3,6 +3,7 @@ import type {TerminalState} from './contracts';
 import type {Observation} from './LiveMarket';
 import {MODELS, buildResearchPlot, compatibleModels, equityBarResearch, nativeResearch, syntheticResearch, levelOneResearch} from './research3d';
 import type {ResearchModel, ResearchSource} from './research3d';
+import {PLAYBACK_SPEEDS, chronologicalOrdinals, nextPlaybackStep, playbackIntervalMs, startOrdinal, type PlaybackSpeed} from './playback';
 import {request} from './api';
 import {validateHistory} from './historicalMarket';
 import {historicalRequestError} from './barChart';
@@ -26,7 +27,7 @@ const modelShortNames: Record<ResearchModel, string> = {
   ribbon: 'Bid-Ask Spread Ribbon',
   quote_liquidity: 'BBO Quote Size',
   equity_trades: 'Price & Volume Bars',
-  price_return: 'Price & Return Curtain',
+  price_return: 'Price & Return',
   realized_vol: 'Realized Volatility Surface',
 };
 
@@ -43,6 +44,21 @@ const modelRequirement: Record<ResearchModel, string> = {
   price_return: 'requires bars or quotes',
   realized_vol: 'requires ≥5 bars/quotes',
   dome: 'requires ≥9 bars/quotes',
+};
+
+const modelMinSamples: Record<ResearchModel, number> = {
+  height: 2,
+  canyon: 2,
+  events: 2,
+  vwap: 2,
+  flow: 2,
+  wheel: 2,
+  ribbon: 2,
+  quote_liquidity: 2,
+  equity_trades: 2,
+  price_return: 3,
+  realized_vol: 6,
+  dome: 10,
 };
 
 const isoDay = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
@@ -69,7 +85,16 @@ export default function ResearchLab({
   liveReady?: boolean;
 }) {
   const equityContext = Boolean(suppliedSource || rows !== undefined || symbols.length > 0);
+  // 1. Camera movement (independent; automatic orbit off by default)
   const [orbitPaused, setOrbitPaused] = useState(true);
+  // 2. Live ingestion freeze (independent of historical playback & camera)
+  const [frozen, setFrozen] = useState<ResearchSource | null>(null);
+  // 3. Chronological historical playback (independent of live updates & camera)
+  const [playbackActive, setPlaybackActive] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
+  const [playbackLoop, setPlaybackLoop] = useState(false);
+  const [cursor, setCursor] = useState<number | null>(null);
+
   const [open, setOpen] = useState(defaultOpen);
   const [sourceId, setSource] = useState<string>(suppliedSource ? 'historical-bars' : rows ? 'iex-retained' : 'native-retained');
   const [model, setModel] = useState<ResearchModel>(
@@ -78,7 +103,6 @@ export default function ResearchLab({
       : rows ? 'ribbon' : 'height',
   );
   const [selection, setSelection] = useState(focusSymbol || '');
-  const [cursor, setCursor] = useState<number | null>(null);
   const [depth, setDepth] = useState(6);
   const [side, setSide] = useState<'both' | 'bid' | 'ask'>('both');
   const [voxels, setVoxels] = useState(true);
@@ -86,20 +110,20 @@ export default function ResearchLab({
   const [failed, setFailed] = useState(false);
   const [twoD, setTwoD] = useState(false);
   const [page, setPage] = useState(0);
-  const [frozen, setFrozen] = useState<ResearchSource | null>(null);
   const [exportError, setExportError] = useState('');
 
-  // Built-in authorized historical OHLCV bar loading for any selected equity
   const [histTimeframe, setHistTimeframe] = useState<'1Day' | '1Hour' | '1Min'>('1Day');
   const [fetchedHistory, setFetchedHistory] = useState<{symbol: string; source: ResearchSource} | null>(null);
   const [histBusy, setHistBusy] = useState(false);
   const [histError, setHistError] = useState('');
   const histVersion = useRef(0);
 
+  // Reset playback & prevent cross-symbol leakage whenever the focused symbol changes
   useEffect(() => {
     if (focusSymbol) {
       setSelection(focusSymbol);
       setFrozen(null);
+      setPlaybackActive(false);
       setCursor(null);
       setPage(0);
       setHistError('');
@@ -132,17 +156,26 @@ export default function ResearchLab({
 
   const symbol = selection && availableSymbols.includes(selection) ? selection : availableSymbols[0] || '';
 
-  const positions = useMemo(
-    () => [...displayed.books, ...displayed.events, ...displayed.quotes, ...(displayed.trades || []), ...(displayed.bars || []), ...(displayed.barDerived || [])]
-      .filter(r => r.symbol === symbol).map(r => r.ordinal),
-    [displayed, symbol],
-  );
-  const last = Math.max(0, ...positions);
-  const first = positions.length ? Math.min(...positions) : 0;
+  const sortedOrdinals = useMemo(() => {
+    const raw = [
+      ...displayed.books,
+      ...displayed.events,
+      ...displayed.quotes,
+      ...(displayed.trades || []),
+      ...(displayed.bars || []),
+      ...(displayed.barDerived || []),
+    ].filter(r => r.symbol === symbol).map(r => r.ordinal);
+    return chronologicalOrdinals(raw);
+  }, [displayed, symbol]);
+
+  const first = sortedOrdinals[0] ?? 0;
+  const last = sortedOrdinals.at(-1) ?? 0;
   const end = cursor === null ? last : Math.max(first, Math.min(last, cursor));
+  const minVisible = modelMinSamples[model] || 2;
+
+  // Evaluate model compatibility across the full retained dataset for this symbol
   const eligible = useMemo(() => open ? compatibleModels(displayed, symbol) : [], [open, displayed, symbol]);
 
-  // Automatically select a compatible model whenever source/symbol observations change
   useEffect(() => {
     if (!open || !eligible.length) return;
     if (!eligible.includes(model)) {
@@ -153,8 +186,60 @@ export default function ResearchLab({
     }
   }, [open, eligible, model]);
 
+  // Chronological historical playback loop (advances strictly through genuine retained ordinals)
+  useEffect(() => {
+    if (!open || !playbackActive || sortedOrdinals.length < 2) return;
+    const ms = playbackIntervalMs(playbackSpeed);
+    const timer = window.setInterval(() => {
+      setCursor(prev => {
+        const step = nextPlaybackStep(sortedOrdinals, prev, playbackLoop, minVisible);
+        if (step.done) {
+          setPlaybackActive(false);
+        }
+        return step.ordinal;
+      });
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [open, playbackActive, playbackSpeed, playbackLoop, sortedOrdinals, minVisible]);
+
   const plot = useMemo(() => open ? buildResearchPlot(displayed, model, symbol, end, depth, side) : emptyPlot, [open, displayed, model, symbol, end, depth, side]);
   const onFailure = useCallback(() => setFailed(true), []);
+
+  const togglePlay = () => {
+    if (sortedOrdinals.length < 2) return;
+    if (playbackActive) {
+      setPlaybackActive(false);
+      return;
+    }
+    if (cursor === null || cursor >= last) {
+      setCursor(startOrdinal(sortedOrdinals, minVisible));
+    }
+    setPlaybackActive(true);
+  };
+
+  const restartPlayback = () => {
+    if (sortedOrdinals.length < 2) return;
+    setCursor(startOrdinal(sortedOrdinals, minVisible));
+    setPlaybackActive(true);
+    setPage(0);
+  };
+
+  const followLatest = () => {
+    setPlaybackActive(false);
+    setFrozen(null);
+    setCursor(null);
+    setPage(0);
+  };
+
+  const stepBy = (delta: -1 | 1) => {
+    if (!sortedOrdinals.length) return;
+    setPlaybackActive(false);
+    const curIdx = sortedOrdinals.findIndex(o => o >= end);
+    const baseIdx = curIdx < 0 ? sortedOrdinals.length - 1 : curIdx;
+    const nextIdx = Math.max(0, Math.min(sortedOrdinals.length - 1, baseIdx + delta));
+    setCursor(sortedOrdinals[nextIdx]);
+    setPage(0);
+  };
 
   const loadHistoricalBars = async (targetSymbol = symbol, tf = histTimeframe) => {
     if (!targetSymbol || histBusy) return;
@@ -177,7 +262,15 @@ export default function ResearchLab({
       setFetchedHistory({symbol: targetSymbol, source: barSource});
       setSource('fetched-history');
       setFrozen(null);
-      setCursor(null);
+      const barOrds = chronologicalOrdinals((barSource.bars || []).map(b => b.ordinal));
+      // Start chronological playback automatically when historical bars arrive!
+      if (barOrds.length >= 4) {
+        setCursor(startOrdinal(barOrds, 3));
+        setPlaybackActive(true);
+      } else {
+        setCursor(null);
+        setPlaybackActive(false);
+      }
       setPage(0);
     } catch (e) {
       if (v === histVersion.current) setHistError(historicalRequestError(e));
@@ -202,9 +295,9 @@ export default function ResearchLab({
       setExportError((e as Error).message);
     }
   };
-  const clear = () => { setCursor(null); setPage(0); };
 
   const hasData = plot.marks.length > 0;
+  const currentStepIdx = sortedOrdinals.length ? Math.max(1, sortedOrdinals.findIndex(o => o >= end) + 1) : 0;
 
   return (
     <section className="panel advanced-research" aria-label="3D quantitative laboratory">
@@ -215,7 +308,9 @@ export default function ResearchLab({
             <div className="lab-badges" data-testid="advanced-provenance">
               <span className="lab-pill symbol">{symbol || 'NO SYMBOL'}</span>
               <span className="lab-pill">{displayed.origin === 'UNAVAILABLE' ? sourceStatus : displayed.origin}</span>
-              {positions.length > 0 && <span className="lab-pill muted">{positions.length} obs</span>}
+              {sortedOrdinals.length > 0 && (
+                <span className="lab-pill muted">{currentStepIdx} / {sortedOrdinals.length}</span>
+              )}
             </div>
           )}
         </div>
@@ -226,6 +321,7 @@ export default function ResearchLab({
 
       {open && (
         <div className="panel-content lab-body">
+          {/* Consolidated Compact Studio Toolbar */}
           <div className="lab-toolbar" role="toolbar" aria-label="Visualization controls">
             <label className="tool-select">
               <span>Model</span>
@@ -250,12 +346,14 @@ export default function ResearchLab({
                 onChange={e => {
                   const next = e.target.value;
                   setSelection(next);
+                  setPlaybackActive(false);
+                  setCursor(null);
                   setHistError('');
                   if (fetchedHistory && fetchedHistory.symbol !== next) {
                     setFetchedHistory(null);
                     if (sourceId === 'fetched-history') setSource(suppliedSource ? 'historical-bars' : rows ? 'iex-retained' : 'native-retained');
                   }
-                  clear();
+                  setPage(0);
                 }}
               >
                 {availableSymbols.map(s => <option key={s} value={s}>{s}</option>)}
@@ -268,9 +366,11 @@ export default function ResearchLab({
                 const next = e.target.value;
                 setSource(next);
                 setFrozen(null);
+                setPlaybackActive(false);
+                setCursor(null);
                 if (next === 'authored-research-v1') setSelection(authored.symbols[0] || '');
                 else if (focusSymbol) setSelection(focusSymbol);
-                clear();
+                setPage(0);
               }}>
                 <option value={suppliedSource ? 'historical-bars' : rows ? 'iex-retained' : 'native-retained'}>
                   {suppliedSource ? 'Historical OHLCV' : rows ? 'Live IEX L1' : 'Native Depth'}
@@ -325,10 +425,10 @@ export default function ResearchLab({
 
             <div className="tool-group">
               <button type="button" disabled={!hasData} aria-pressed={logScale} onClick={() => setLogScale(v => !v)} title="Toggle linear / log vertical scale">
-                {logScale ? 'Log Y' : 'Linear Y'}
+                {logScale ? 'Log Y' : 'Lin Y'}
               </button>
-              <button type="button" disabled={!hasData} aria-pressed={!!frozen} onClick={() => { setFrozen(frozen ? null : source); setCursor(null); }}>
-                {frozen ? '▶ Resume' : '⏸ Pause'}
+              <button type="button" disabled={!hasData} aria-pressed={!!frozen} onClick={() => setFrozen(frozen ? null : source)} title="Freeze or resume live feed ingestion independently of playback">
+                {frozen ? 'Unfreeze' : 'Freeze Feed'}
               </button>
               <button type="button" disabled={!hasData} aria-pressed={twoD || failed} onClick={() => { if (failed) { setFailed(false); setTwoD(false); } else setTwoD(!twoD); }}>
                 {failed ? 'Retry 3D' : twoD ? '3D' : '2D'}
@@ -342,13 +442,57 @@ export default function ResearchLab({
           {histError && <div className="error-banner" role="alert"><span>{histError}</span><button type="button" onClick={() => setHistError('')}>×</button></div>}
           {exportError && <div className="error-banner" role="alert">{exportError}</div>}
 
-          {hasData && positions.length > 1 && (
-            <div className="lab-timeline">
-              <button type="button" className="step-btn" disabled={end <= first} onClick={() => { setCursor(Math.max(first, end - 1)); setPage(0); }} aria-label="Previous slice">‹</button>
-              <input aria-label="Research time navigation" type="range" min={first} max={Math.max(first, last)} value={end} onChange={e => { setCursor(Number(e.target.value)); setPage(0); }} />
-              <button type="button" className="step-btn" disabled={end >= last} onClick={() => { setCursor(Math.min(last, end + 1)); setPage(0); }} aria-label="Next slice">›</button>
-              <button type="button" className={'follow-btn' + (cursor === null && !frozen ? ' active' : '')} onClick={clear}>Latest</button>
-              <span className="timeline-readout">{frozen ? 'Paused' : cursor === null ? 'Live tail' : `Slice #${end}`}</span>
+          {/* Dedicated Chronological Historical Playback Bar */}
+          {sortedOrdinals.length > 1 && (
+            <div className="lab-timeline" role="toolbar" aria-label="Historical playback controls">
+              <button type="button" className="step-btn" onClick={restartPlayback} aria-label="Restart historical playback" title="Restart from beginning">⏮</button>
+              <button
+                type="button"
+                className={'play-toggle-btn' + (playbackActive ? ' is-playing' : '')}
+                aria-pressed={playbackActive}
+                aria-label={playbackActive ? 'Pause historical playback' : 'Play historical playback'}
+                onClick={togglePlay}
+              >
+                {playbackActive ? '⏸ Pause' : '▶ Play'}
+              </button>
+              <button type="button" className="step-btn" disabled={end <= first} onClick={() => stepBy(-1)} aria-label="Previous observation">‹</button>
+              <input
+                aria-label="Research time navigation"
+                type="range"
+                min={first}
+                max={Math.max(first, last)}
+                value={end}
+                onChange={e => { setPlaybackActive(false); setCursor(Number(e.target.value)); setPage(0); }}
+              />
+              <button type="button" className="step-btn" disabled={end >= last} onClick={() => stepBy(1)} aria-label="Next observation">›</button>
+              <select
+                aria-label="Playback speed"
+                className="speed-select"
+                value={playbackSpeed}
+                onChange={e => setPlaybackSpeed(Number(e.target.value) as PlaybackSpeed)}
+              >
+                {PLAYBACK_SPEEDS.map(s => <option key={s} value={s}>{s}×</option>)}
+              </select>
+              <button
+                type="button"
+                aria-pressed={playbackLoop}
+                aria-label="Toggle loop playback"
+                onClick={() => setPlaybackLoop(v => !v)}
+                title="Loop continuous chronological playback"
+              >
+                ↻ Loop
+              </button>
+              <button
+                type="button"
+                className={'follow-btn' + (cursor === null && !playbackActive && !frozen ? ' active' : '')}
+                onClick={followLatest}
+                title="Follow latest real-time observations"
+              >
+                Latest
+              </button>
+              <span className="timeline-readout" data-testid="playback-status">
+                {playbackActive ? `Playing ${playbackSpeed}×` : frozen ? 'Frozen' : cursor === null ? 'Follow' : `Obs ${currentStepIdx}/${sortedOrdinals.length}`}
+              </span>
             </div>
           )}
 
@@ -373,7 +517,7 @@ export default function ResearchLab({
                     Connect live feed
                   </button>
                 )}
-                <button type="button" onClick={() => { setSource('authored-research-v1'); setSelection(authored.symbols[0] || ''); setFrozen(null); clear(); }}>
+                <button type="button" onClick={() => { setSource('authored-research-v1'); setSelection(authored.symbols[0] || ''); setFrozen(null); setPlaybackActive(false); setCursor(null); setPage(0); }}>
                   Preview authored fixture
                 </button>
               </div>
