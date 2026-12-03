@@ -24,6 +24,7 @@ export default function ResearchScene({ plot, voxels, onFailure, orbitPaused, on
 }) {
     const pausedRef = useRef(orbitPaused);
     pausedRef.current = orbitPaused;
+    const fittedRef = useRef(false);
     const orbit = {paused:orbitPaused,current:pausedRef,toggle:onOrbitToggle};
     const fullscreen = useRef<HTMLElement>(null);
     const host = useRef<HTMLDivElement>(null), runtime = useRef<{
@@ -36,7 +37,7 @@ export default function ResearchScene({ plot, voxels, onFailure, orbitPaused, on
         motion: CameraMotion;
         marks: Mark[];
         mesh: THREE.InstancedMesh | null;
-    } | null>(null), [inspection, setInspection] = useState('Select a sample or use the accessible data table for exact values.');
+    } | null>(null), [inspection, setInspection] = useState('Hover or click a sample to inspect exact values.');
     useEffect(() => {
         if (!host.current)
             return;
@@ -151,13 +152,33 @@ export default function ResearchScene({ plot, voxels, onFailure, orbitPaused, on
         r.motion.set('empty', plot.marks.length + plot.lines.length + plot.surfaces.length === 0);
         r.renderer.domElement.dataset.samples = String(plot.marks.length);
         r.renderer.domElement.dataset.triangles = String(plot.surfaces.reduce((n, s) => n + s.indices.length / 3, 0));
+        if (plot.marks.length > 0 && !fittedRef.current) {
+            const box = new THREE.Box3().setFromObject(r.data);
+            if (!box.isEmpty()) {
+                const center = box.getCenter(new THREE.Vector3());
+                const size = box.getSize(new THREE.Vector3());
+                const radius = Math.max(4, size.length() * 0.65);
+                r.controls.target.copy(center);
+                r.camera.position.set(center.x + radius * 1.15, center.y + radius * 0.85, center.z + radius * 1.35);
+                r.controls.update();
+                fittedRef.current = true;
+            }
+        }
         r.draw();
     }, [plot, voxels]);
-    const camera = (preset: string) => { const r = runtime.current; if (!r)
-        return; r.camera.position.set(...(preset === 'top' ? [0, 23, .01] : preset === 'front' ? [0, 6, 23] : [13, 10, 16]) as [
-        number,
-        number,
-        number
-    ]); r.controls.target.set(0, 2, 0); r.controls.update(); r.draw(); };
-    return <section ref={fullscreen} className="gig-fullscreen-surface" aria-label="Research camera and scene"><div className="research-camera-controls"><OrbitButton paused={orbit.paused} onToggle={orbit.toggle}/><button onClick={() => camera('perspective')}>Reset research camera</button><button onClick={() => camera('top')}>Top camera</button><button onClick={() => camera('front')}>Front camera</button><FullscreenButton target={fullscreen} label="Fullscreen research" onUnavailable={()=>setInspection('Fullscreen unavailable. The embedded view is available.')} /></div><div ref={host} className="advanced-research-canvas"/><p className="research-inspection" role="status">{inspection}</p></section>;
+    const camera = (preset: string) => {
+        const r = runtime.current;
+        if (!r) return;
+        const box = new THREE.Box3().setFromObject(r.data);
+        const center = box.isEmpty() ? new THREE.Vector3(0, 2, 0) : box.getCenter(new THREE.Vector3());
+        const size = box.isEmpty() ? new THREE.Vector3(10, 5, 10) : box.getSize(new THREE.Vector3());
+        const radius = Math.max(5, size.length() * 0.7);
+        if (preset === 'top') r.camera.position.set(center.x, center.y + radius * 2.1, center.z + 0.01);
+        else if (preset === 'front') r.camera.position.set(center.x, center.y + radius * 0.35, center.z + radius * 2.1);
+        else r.camera.position.set(center.x + radius * 1.15, center.y + radius * 0.85, center.z + radius * 1.35);
+        r.controls.target.copy(center);
+        r.controls.update();
+        r.draw();
+    };
+    return <section ref={fullscreen} className="gig-fullscreen-surface" aria-label="Research camera and scene"><div className="research-camera-controls"><OrbitButton paused={orbit.paused} onToggle={orbit.toggle}/><button onClick={() => camera('perspective')}>Fit view</button><button onClick={() => camera('top')}>Top</button><button onClick={() => camera('front')}>Front</button><FullscreenButton target={fullscreen} label="Fullscreen" onUnavailable={()=>setInspection('Fullscreen unavailable.')} /></div><div ref={host} className="advanced-research-canvas"/><p className="research-inspection" role="status">{inspection}</p></section>;
 }

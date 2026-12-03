@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MODELS,syntheticResearch,nativeResearch,levelOneResearch,executionVwap,vpinBuckets,buildResearchPlot,decimal,ratio} from './research3d.ts';
+import {MODELS,syntheticResearch,nativeResearch,levelOneResearch,equityBarResearch,compatibleModels,executionVwap,vpinBuckets,buildResearchPlot,decimal,ratio} from './research3d.ts';
 import type {ResearchSource,ResearchEvent,BookSample} from './research3d.ts';
 import type {TerminalState} from './contracts.ts';
 const book=(ordinal:number,bid='100',ask='102',q='10'):BookSample=>({ordinal,time:String(ordinal),symbol:'X',scale:'1',quantityScale:'1',bids:[{price_ticks:bid,quantity:q},{price_ticks:String(BigInt(bid)-1n),quantity:'20'}],asks:[{price_ticks:ask,quantity:q},{price_ticks:String(BigInt(ask)+1n),quantity:'30'}]});
@@ -29,3 +29,54 @@ test('exact decimal conversion and invalid numeric boundaries reject',()=>{asser
 test('oversized exact Level1 projection is excluded before geometry;coverage is explicit',()=>{const s=levelOneResearch([q(1,'99999999999999999999999999999','99999999999999999999999999999'),q(2)],['X']);assert.equal(s.quotes.length,1);assert.match(s.coverage,/Level 1 only/);assert.ok(s.notes.includes('Malformed quote excluded.'));const p=buildResearchPlot(s,'ribbon','X',2);assert.ok(p.summary.some(v=>v.includes('SIMULATED;not a currentness guarantee')))});
 
 test('same-instrument histories cannot bridge different datasets or integrity identities',()=>{const b=book(1),f={mode:'HISTORICAL_REPLAY',origin:'HISTORICAL_SYNTHETIC',provider:'native',instrument:'X',price_scale:'1',quantity_scale:'1',position:1,book:{bids:b.bids,asks:b.asks},provenance:{}} as unknown as TerminalState;for(const key of ['dataset','fixture_sha256','recording_sha256','clock','complete_initialization']){const a={...f,provenance:{[key]:'old'}},z={...f,position:2,provenance:{[key]:'new'}};assert.equal(nativeResearch([a,z]).books.length,1,key)}});
+
+test('live mode snapshots advance capture ordinals by revision instead of collapsing to capture 0',()=>{
+ const b1=book(0,'100','102','10'),b2=book(0,'101','103','15'),b3=book(0,'102','104','20');
+ const mk=(rev:string,b:BookSample)=>({mode:'LIVE',origin:'LIVE_OBSERVED',provider:'kraken',instrument:'BTC/USD',price_scale:'100',quantity_scale:'100',position:0,revision:rev,book:{bids:b.bids,asks:b.asks},provenance:{session_segment:'kraken:1:0'}}) as unknown as TerminalState;
+ const s=nativeResearch([mk('1',b1),mk('2',b2),mk('3',b3)]);
+ assert.equal(s.books.length,3);
+ assert.deepEqual(s.books.map(x=>x.ordinal),[1,2,3]);
+ const p=buildResearchPlot(s,'height','BTC/USD',3);
+ assert.equal(p.marks.length,12);
+ assert.ok(p.marks.some(m=>m.ordinal===3));
+});
+
+test('genuine 3D equity models work on IEX Level 1 quotes and trades without inventing depth',()=>{
+ const trade=(n:number,price:string,size:string,symbol='AAPL')=>({symbol,kind:'trade',timestamp:'2026-01-01T00:00:00Z',source_timestamp_ns:String(n),state:'SIMULATED',receipt_index:n,generation:1,receive_age_seconds:0,out_of_order:false,data:{price,size},origin:'HISTORICAL_SYNTHETIC'});
+ const rows=[
+  ...Array.from({length:12},(_,i)=>q(i+1,String(180+i*0.5),String(180.2+i*0.5),'AAPL')),
+  ...Array.from({length:6},(_,i)=>trade(20+i,String(180.1+i*0.4),String(100+i*25),'AAPL')),
+  q(30,'900','901','NVDA'),
+ ];
+ const s=levelOneResearch(rows,['AAPL','NVDA']);
+ assert.equal(s.quotes.filter(x=>x.symbol==='AAPL').length,12);
+ assert.equal((s.trades||[]).filter(x=>x.symbol==='AAPL').length,6);
+ assert.deepEqual(compatibleModels(s,'AAPL'),['ribbon','quote_liquidity','equity_trades','price_return','realized_vol','dome']);
+ for(const model of ['ribbon','quote_liquidity','equity_trades','price_return','realized_vol'] as const){
+  const p=buildResearchPlot(s,model,'AAPL',30);
+  assert.ok(p.marks.length>0,model);
+  assert.ok(p.marks.every(m=>!m.label.includes('NVDA')),model);
+ }
+ // Level 1 equity source must NEVER populate Level 2 depth models.
+ for(const model of ['height','canyon','wheel'] as const){
+  assert.equal(buildResearchPlot(s,model,'AAPL',30).marks.length,0,model);
+ }
+});
+
+test('equityBarResearch powers historical 3D equity models and isolates symbols cleanly',()=>{
+ const rawBars=Array.from({length:20},(_,i)=>({timestamp:`2026-01-${String(i+1).padStart(2,'0')}T00:00:00Z`,open:100+i,high:102+i,low:99+i,close:101+i,volume:1000+i*50}));
+ const s=equityBarResearch('NVDA',rawBars,'HISTORICAL_SYNTHETIC');
+ assert.equal(s.origin,'HISTORICAL_SYNTHETIC');
+ assert.deepEqual(s.symbols,['NVDA']);
+ assert.deepEqual(compatibleModels(s,'NVDA'),['equity_trades','price_return','realized_vol','dome']);
+ for(const model of ['equity_trades','price_return','realized_vol','dome'] as const){
+  const p=buildResearchPlot(s,model,'NVDA',20);
+  assert.ok(p.marks.length>0,model);
+ }
+ // Historical OHLCV bars must never fabricate bid/ask spread or depth.
+ for(const model of ['height','canyon','wheel','ribbon','quote_liquidity'] as const){
+  assert.equal(buildResearchPlot(s,model,'NVDA',20).marks.length,0,model);
+ }
+ // Switching to another symbol yields zero leaked marks.
+ assert.equal(buildResearchPlot(s,'price_return','AAPL',20).marks.length,0);
+});

@@ -9,9 +9,9 @@ const groups: {label:string;items:Workspace[]}[] = [
 ];
 export function Navigation({selected,onSelect}:{selected:Workspace;onSelect:(name:Workspace,focusHeading:boolean)=>void}){
  return <aside className="sidebar gig-navigation">
-  <a className="brand" href="#workspace-main" aria-label="GIG Order Book & Market Microstructure Terminal">
+  <a className="brand" href="#workspace-main" aria-label="GIG Microstructure Workstation">
    <span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>
-   <span><strong>GIG</strong><span className="brand-sub">RESEARCH WORKSTATION</span></span>
+   <span><strong>GIG</strong><span className="brand-sub">WORKSTATION</span></span>
   </a>
   <nav id="atlas-sections" aria-label="Research sections">
    {groups.map(group=><div className="navigation-group" key={group.label}>
@@ -24,9 +24,5 @@ export function Navigation({selected,onSelect}:{selected:Workspace;onSelect:(nam
     </button>)}
    </div>)}
   </nav>
-  <div className="sidebar-bottom"><span className="native-indicator"><i/> C++20 NATIVE CORE</span>
-   <p>Private workspace<br/>Personal research. No trading.</p>
-   <span className="version-tag">PRIVATE · RESEARCH ONLY</span>
-  </div>
  </aside>;
 }

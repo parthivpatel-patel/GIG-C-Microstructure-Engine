@@ -121,3 +121,78 @@ body{font-size:16px;line-height:1.55;font-variant-numeric:tabular-nums} button,i
   color: var(--atlas-text);
   padding: clamp(12px, 3vw, 36px);
 }
+
+/* Institutional Workstation Redesign — unified visual system, density & price ladder */
+:root {
+  --atlas-bg: #090c10;
+  --atlas-surface: #0f141b;
+  --atlas-raised: #161d27;
+  --atlas-text: #e6edf5;
+  --atlas-muted: #8b9bb0;
+  --atlas-line: #233042;
+  --atlas-blue: #58c4dc;
+  --atlas-positive: #2dd4a8;
+  --atlas-negative: #f26d7d;
+  --gig-warning: #eab308;
+}
+:root[data-theme=light] {
+  --atlas-bg: #f4f6f9;
+  --atlas-surface: #ffffff;
+  --atlas-raised: #e9eef4;
+  --atlas-text: #0f1f2e;
+  --atlas-muted: #4b6075;
+  --atlas-line: #cfd9e3;
+  --atlas-blue: #0b5e78;
+  --atlas-positive: #0e7a5d;
+  --atlas-negative: #c42b48;
+  --gig-warning: #9a6700;
+}
+.gig-workstation { grid-template-columns: 216px minmax(0, 1fr); }
+.gig-workstation .sidebar { padding: 16px 10px; gap: 14px; }
+.gig-workstation .brand strong { font-size: 22px; letter-spacing: .1em; }
+.gig-workstation .brand-sub { font-size: 9px; letter-spacing: .14em; margin-top: 2px; }
+.gig-workstation .topbar { min-height: 54px; padding: 8px 20px; }
+.gig-workstation .page-content { padding: 16px 22px 24px; }
+.gig-workstation .workspace-heading { padding: 0 0 12px; margin-bottom: 14px; }
+.gig-workstation .workspace-heading-body { align-items: center; gap: 16px; }
+.gig-workstation .workspace-title-cluster { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.gig-workstation h1 { font-size: clamp(20px, 1.6vw, 24px); margin: 0; font-weight: 600; letter-spacing: -.025em; }
+.gig-workstation .panel { border: 1px solid var(--line); border-radius: 6px; }
+.gig-workstation .panel-header { padding: 12px 16px; gap: 12px; }
+.gig-workstation .panel-header h2 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+.gig-workstation .panel-content { padding: 14px 16px; }
+.gig-workstation .metric-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); }
+.gig-workstation .metric-card { padding: 11px 14px; }
+.gig-workstation .metric-card > span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.gig-workstation .metric-card strong { font-size: 20px; margin: 4px 0 2px; }
+.gig-workstation .metric-card small { font-size: 11px; }
+.gig-workstation .source-strip { padding: 9px 14px; margin-bottom: 12px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 5px; }
+.gig-workstation .replay-bar { padding: 12px 16px; gap: 16px; border: 1px solid var(--line); border-bottom: 2px solid var(--accent); }
+.gig-workstation .replay-bar b { font-size: 18px; }
+.gig-workstation .book-header-tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.gig-workstation .book-market-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--atlas-raised) 55%, transparent); }
+.gig-workstation .book-market-summary > div { text-align: left; }
+.gig-workstation .book-market-summary > div:last-child { text-align: right; }
+.gig-workstation .book-market-summary span { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.gig-workstation .book-market-summary strong { font-size: 15px; margin-top: 3px; }
+.gig-workstation .book-table :is(td, th) { padding: 5px 10px; font-size: 13px; line-height: 1.35; }
+.gig-workstation .book-price-btn { background: transparent; border: 0; padding: 2px 4px; min-height: 24px; color: inherit; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; width: 100%; border-radius: 3px; }
+.gig-workstation .book-price-btn:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: transparent; }
+.gig-workstation .book-row.is-selected { outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -1px; }
+.gig-workstation .book-row.delta-up td { color: var(--bid); }
+.gig-workstation .book-row.delta-down td { color: var(--ask); }
+.gig-workstation .book-row.delta-new { box-shadow: inset 2px 0 0 var(--accent); }
+.gig-workstation .book-exact-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--atlas-raised); font-size: 12px; }
+.gig-workstation .book-exact-bar .exact-side { font-weight: 700; font-size: 11px; letter-spacing: .06em; padding: 2px 6px; border-radius: 3px; }
+.gig-workstation .book-exact-bar .exact-side.bid { color: var(--bid); background: color-mix(in srgb, var(--bid) 14%, transparent); }
+.gig-workstation .book-exact-bar .exact-side.ask { color: var(--ask); background: color-mix(in srgb, var(--ask) 14%, transparent); }
+.gig-workstation .book-exact-bar dl { display: flex; gap: 18px; flex-wrap: wrap; margin: 0; }
+.gig-workstation .book-exact-bar dl > div { display: flex; gap: 6px; align-items: baseline; }
+.gig-workstation .book-exact-bar dt { font-size: 11px; color: var(--muted); }
+.gig-workstation .book-exact-bar dd { margin: 0; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gig-workstation .book-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 14px; font-size: 11px; }
+@media (max-width: 900px) {
+  .gig-workstation .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gig-workstation .book-market-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
