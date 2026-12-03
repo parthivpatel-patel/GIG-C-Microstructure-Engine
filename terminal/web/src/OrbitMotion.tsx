@@ -59,7 +59,7 @@ export function bindCameraMotion(host: HTMLElement, canvas: HTMLCanvasElement,
 export type CameraMotion = ReturnType<typeof bindCameraMotion>;
 
 export function useOrbitPreference() {
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(true);
   const current = useRef(paused); current.current = paused;
   return {paused, current, toggle: () => setPaused(value => !value)};
 }
@@ -74,7 +74,7 @@ export function OrbitButton({paused, onToggle, disabled = false}:
   }, []);
   return <button type="button" className="orbit-control" aria-pressed={!paused && !reduced}
     disabled={disabled || reduced} onClick={onToggle}
-    title="Camera motion only;source data and replay clocks are unchanged. Hidden or offscreen scenes suspend.">
-    {reduced ? 'Automatic orbit off · reduced motion' : paused ? 'Resume automatic orbit' : 'Pause automatic orbit'}
+    title="Optional camera auto-orbit (off by default). Source data and replay clocks are unchanged.">
+    {reduced ? 'Orbit off' : paused ? 'Auto-orbit' : 'Stop orbit'}
   </button>;
 }

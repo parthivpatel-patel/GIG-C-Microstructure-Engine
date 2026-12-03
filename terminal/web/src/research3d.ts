@@ -1,6 +1,7 @@
 /** Bounded research-only projections. Exact integers stay in labels; binary64 is display geometry only. */
 import type {TerminalState} from './contracts';
 import type {Observation} from './LiveMarket';
+import {formatPrice,formatQuantity,formatReturn,formatVolatility,linearTicks,sampleTimeTicks,type Tick} from './axisFormat.ts';
 export const MODELS = [
  ['height','Order-book height-map surface'],
  ['canyon','V-canyon liquidity'],
@@ -24,7 +25,15 @@ export type BarSample={ordinal:number;time:string;symbol:string;open:string;high
 export type ResearchSource={id:string;origin:string;provider:string;coverage:string;symbols:string[];books:BookSample[];events:ResearchEvent[];quotes:QuoteSample[];trades?:TradeSample[];bars?:BarSample[];notes:string[];barDerived?:{ordinal:number;time:string;symbol:string;close:string;variation:number|null}[]};
 export type Mark={x:number;y:number;z:number;value:number;label:string;color:string;ordinal:number};
 export type Surface={vertices:number[];indices:number[];color:string};
-export type Plot={marks:Mark[];lines:{points:number[][];color:string}[];surfaces:Surface[];axes:[string,string,string];notes:string[];summary:string[]};
+/** How the renderer should draw the plot: purpose-built geometry per model family. */
+export type PlotStyle='terrain'|'bars'|'points'|'surface'|'ribbon'|'curtain'|'paths';
+/**
+ * Regular liquidity heightfield: rows are retained snapshots, columns are occupied prices.
+ * Heights are NaN (holes) outside a snapshot's displayed price range; inside it, a price
+ * with no displayed level has zero displayed quantity. Values are exact integer strings.
+ */
+export type Terrain={rows:number;cols:number;x:number[];z:number[];y:number[];side:number[];values:string[];prices:string[];times:string[];ordinals:number[];scale:string;quantityScale:string;cumulative:boolean};
+export type Plot={marks:Mark[];lines:{points:number[][];color:string}[];surfaces:Surface[];axes:[string,string,string];notes:string[];summary:string[];style?:PlotStyle;titles?:[string,string,string];ticks?:{x:Tick[];y:Tick[];z:Tick[]};terrain?:Terrain};
 const uint=/^(0|[1-9][0-9]{0,38})$/;
 function integer(v:string,positive=false){if(!uint.test(v)||positive&&BigInt(v)===0n)throw Error('Invalid exact research integer');return BigInt(v)}
 export function ratio(n:bigint,d:bigint){if(d<=0n)throw Error('Invalid research scale');const value=Number(n)/Number(d);if(!Number.isFinite(value))throw Error('Research display ratio outside binary64 range');return value}
@@ -141,7 +150,13 @@ export function vpinBuckets(events:ResearchEvent[],bucket=20n,window=4){
  return {buckets:completed,reason:`Equal-volume ${bucket} source units;rolling ${window} completed buckets;incomplete final bucket excluded. Toy uncalibrated VPIN;not toxicity evidence.`};
 }
 function quotesFor(books:BookSample[],quotes:QuoteSample[]){return quotes.length?quotes:books.filter(b=>b.bids.length&&b.asks.length).map(b=>({ordinal:b.ordinal,time:b.time,symbol:b.symbol,bid:b.bids[0].price_ticks,ask:b.asks[0].price_ticks,bidSize:b.bids[0].quantity,askSize:b.asks[0].quantity,scale:b.scale,state:'RETAINED SNAPSHOT'}))}
+/** Exact research projection plus presentation metadata for the renderer. */
 export function buildResearchPlot(source:ResearchSource,model:ResearchModel,symbol:string,end:number,depth=6,side:'both'|'bid'|'ask'='both'):Plot{
+ const out=buildCorePlot(source,model,symbol,end,depth,side);
+ try{decoratePlot(out,source,model,symbol,end,depth,side)}catch{/* presentation metadata is optional; exact marks stand alone */}
+ return out;
+}
+function buildCorePlot(source:ResearchSource,model:ResearchModel,symbol:string,end:number,depth=6,side:'both'|'bid'|'ask'='both'):Plot{
  const out:Plot={marks:[],lines:[],surfaces:[],axes:['SOURCE PRICE','SOURCE QUANTITY','CAPTURE ORDINAL'],notes:[...source.notes],summary:[]};
  if(!Number.isSafeInteger(end)||!Number.isSafeInteger(depth)||depth<1||depth>12)throw Error('Invalid bounded research view');
  if(model==='dome'&&source.barDerived){
@@ -329,3 +344,206 @@ export function buildResearchPlot(source:ResearchSource,model:ResearchModel,symb
  if(!out.marks.length)out.notes.push('Required inputs unavailable in the selected source,filter,or time window. Choose a compatible model or the authored fixture.');
  return out;
 }
+
+function decoratePlot(out:Plot,source:ResearchSource,model:ResearchModel,symbol:string,end:number,depth:number,side:'both'|'bid'|'ask'){
+ const books=source.books.filter(b=>b.symbol===symbol&&b.ordinal<=end).slice(-32);
+ const events=source.events.filter(e=>e.symbol===symbol&&e.ordinal<=end).slice(-256);
+ const quotes=quotesFor(books,source.quotes.filter(q=>q.symbol===symbol&&q.ordinal<=end).slice(-128));
+ const equityTrades=(source.trades||[]).filter(t=>t.symbol===symbol&&t.ordinal<=end).slice(-128);
+ const bars=(source.bars||[]).filter(b=>b.symbol===symbol&&b.ordinal<=end).slice(-128);
+ const allSamples=[...books,...events,...quotes,...equityTrades,...bars];
+ const ordinals=allSamples.map(x=>x.ordinal);
+ const minO=ordinals.length?Math.min(...ordinals):0,maxO=ordinals.length?Math.max(...ordinals):0;
+ const timeWorld=(v:number)=>maxO===minO?0:(v-minO)/(maxO-minO)*8-4;
+ const timeTicksZ=sampleTimeTicks(allSamples,timeWorld,5);
+ const timeTicksX=sampleTimeTicks(allSamples,o=>timeWorld(o)*1.5,5);
+
+ if(model==='height'||model==='canyon'){
+  out.style='terrain';
+  out.titles=model==='height'?['Price','Size','Time']:['Offset from Mid','Cumulative Size','Time'];
+  const entries=books.flatMap(b=>(['bid','ask'] as const).filter(s=>side==='both'||s===side).flatMap(s=>b[s==='bid'?'bids':'asks'].slice(0,depth).map(l=>({b,s,p:BigInt(l.price_ticks),q:BigInt(l.quantity)}))));
+  if(!entries.length)return;
+  const scale=books.at(-1)?.scale||'1',qScale=books.at(-1)?.quantityScale||'1';
+  const prices=entries.map(e=>e.p);
+  const lo=prices.reduce((a,b)=>a<b?a:b),hi=prices.reduce((a,b)=>a>b?a:b),span=hi-lo||1n;
+  const maxQ=entries.reduce((m,e)=>e.q>m?e.q:m,1n);
+  let maxC=1n;for(const b of books)for(const ls of [b.bids,b.asks]){const q=ls.slice(0,depth).reduce((n,l)=>n+BigInt(l.quantity),0n);if(q>maxC)maxC=q}
+  const loNum=scaled(lo.toString(),scale),hiNum=scaled(hi.toString(),scale),spanNum=hiNum-loNum||1;
+  const yMax=scaled((model==='height'?maxQ:maxC).toString(),qScale);
+  out.ticks={
+   x:model==='height'
+    ?linearTicks(loNum,hiNum,v=>(v-loNum)/spanNum*12-6,(v,step)=>formatPrice(v,step),5)
+    :linearTicks(-spanNum/2,spanNum/2,v=>(v/spanNum)*12,(v,step)=>(v>0?'+':'')+formatPrice(v,step),5),
+   y:linearTicks(0,yMax,v=>v/(yMax||1)*5,v=>formatQuantity(v),4),
+   z:timeTicksZ,
+  };
+  if(model==='height'&&books.length>=1){
+   const uniqPrices=[...new Set(entries.map(e=>e.p))].sort((a,b)=>a<b?-1:a>b?1:0);
+   if(uniqPrices.length>=2){
+    const cols=uniqPrices.length,rows=books.length;
+    const xArr=uniqPrices.map(p=>ratio(p-lo,span)*12-6);
+    const zArr=books.map(b=>timeWorld(b.ordinal));
+    const yArr=new Array<number>(rows*cols).fill(NaN);
+    const sideArr=new Array<number>(rows*cols).fill(0);
+    const valArr=new Array<string>(rows*cols).fill('0');
+    const colIndex=new Map<string,number>(uniqPrices.map((p,i)=>[p.toString(),i]));
+    for(let r=0;r<rows;r++){
+     const b=books[r];
+     const rowEntries=(['bid','ask'] as const).filter(s=>side==='both'||s===side).flatMap(s=>b[s==='bid'?'bids':'asks'].slice(0,depth).map(l=>({s,p:BigInt(l.price_ticks),q:BigInt(l.quantity)})));
+     if(!rowEntries.length)continue;
+     let minC=cols,maxCol=-1;
+     for(const e of rowEntries){
+      const c=colIndex.get(e.p.toString());if(c===undefined)continue;
+      minC=Math.min(minC,c);maxCol=Math.max(maxCol,c);
+      const idx=r*cols+c;
+      yArr[idx]=ratio(e.q,maxQ)*5;
+      sideArr[idx]=e.s==='bid'?-1:1;
+      valArr[idx]=e.q.toString();
+     }
+     for(let c=minC;c<=maxCol;c++){
+      const idx=r*cols+c;
+      if(Number.isNaN(yArr[idx])){yArr[idx]=0;sideArr[idx]=0;valArr[idx]='0'}
+     }
+    }
+    out.terrain={rows,cols,x:xArr,z:zArr,y:yArr,side:sideArr,values:valArr,prices:uniqPrices.map(p=>p.toString()),times:books.map(b=>b.time),ordinals:books.map(b=>b.ordinal),scale,quantityScale:qScale,cumulative:false};
+   }
+  }
+  return;
+ }
+
+ if(model==='ribbon'){
+  out.style='ribbon';
+  out.titles=['Time','Price','Side'];
+  if(quotes.length){
+   const common=quotes[0].scale,eligible=quotes.filter(q=>q.scale===common);
+   const p=eligible.flatMap(q=>[BigInt(q.bid),BigInt(q.ask)]);
+   const lo=p.reduce((a,b)=>a<b?a:b),hi=p.reduce((a,b)=>a>b?a:b);
+   const loN=scaled(lo.toString(),common),hiN=scaled(hi.toString(),common),sp=hiN-loN||1;
+   out.ticks={
+    x:sampleTimeTicks(eligible,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(loN,hiN,v=>(v-loN)/sp*5,(v,step)=>formatPrice(v,step),5),
+    z:[{at:-1,label:'Bid'},{at:1,label:'Ask'}],
+   };
+  }
+  return;
+ }
+
+ if(model==='quote_liquidity'){
+  out.style='bars';
+  out.titles=['Time','Quote Size','Side'];
+  if(quotes.length){
+   const sizes=quotes.flatMap(q=>[rationalToNumber(q.bidSize),rationalToNumber(q.askSize)]).filter(Number.isFinite);
+   const maxS=Math.max(1,...sizes);
+   out.ticks={
+    x:sampleTimeTicks(quotes,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(0,maxS,v=>v/maxS*5,v=>formatQuantity(v),4),
+    z:[{at:-2,label:'Bid'},{at:2,label:'Ask'}],
+   };
+  }
+  return;
+ }
+
+ if(model==='equity_trades'){
+  out.style='bars';
+  out.titles=['Time','Volume','Price'];
+  const execs=events.filter(e=>e.kind==='EXECUTE');
+  const pts=equityTrades.length
+   ?equityTrades.map(t=>({ordinal:t.ordinal,price:scaled(t.price,t.scale),vol:rationalToNumber(t.size),time:t.time}))
+   :bars.length
+    ?bars.map(b=>({ordinal:b.ordinal,price:Number(b.close),vol:Number(b.volume),time:b.time}))
+    :execs.map(e=>({ordinal:e.ordinal,price:Number(e.price),vol:Number(e.quantity),time:e.time}));
+  if(pts.length){
+   const loP=Math.min(...pts.map(p=>p.price)),hiP=Math.max(...pts.map(p=>p.price)),sp=hiP-loP||1;
+   const maxV=Math.max(1,...pts.map(p=>p.vol));
+   out.ticks={
+    x:sampleTimeTicks(pts,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(0,maxV,v=>v/maxV*5,v=>formatQuantity(v),4),
+    z:linearTicks(loP,hiP,v=>(v-loP)/sp*6-3,(v,step)=>formatPrice(v,step),4),
+   };
+  }
+  return;
+ }
+
+ if(model==='price_return'){
+  out.style='curtain';
+  out.titles=['Time','Price','Log Return'];
+  const series=bars.length
+   ?bars.map(b=>({ordinal:b.ordinal,price:Number(b.close),time:b.time}))
+   :equityTrades.length
+    ?equityTrades.map(t=>({ordinal:t.ordinal,price:scaled(t.price,t.scale),time:t.time}))
+    :quotes.map(q=>({ordinal:q.ordinal,price:(scaled(q.bid,q.scale)+scaled(q.ask,q.scale))/2,time:q.time}));
+  if(series.length>=2){
+   const loP=Math.min(...series.map(s=>s.price)),hiP=Math.max(...series.map(s=>s.price)),sp=hiP-loP||1;
+   const returns=series.map((s,i)=>i?Math.log(s.price/series[i-1].price):0);
+   const maxR=Math.max(1e-9,...returns.map(Math.abs));
+   out.ticks={
+    x:sampleTimeTicks(series,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(loP,hiP,v=>(v-loP)/sp*5,(v,step)=>formatPrice(v,step),5),
+    z:linearTicks(-maxR,maxR,v=>v/maxR*3,v=>formatReturn(v),3),
+   };
+  }
+  return;
+ }
+
+ if(model==='realized_vol'){
+  out.style='surface';
+  out.titles=['Time','Realized Vol','Horizon'];
+  const series=bars.length
+   ?bars.map(b=>({ordinal:b.ordinal,price:Number(b.close),time:b.time}))
+   :quotes.map(q=>({ordinal:q.ordinal,price:(scaled(q.bid,q.scale)+scaled(q.ask,q.scale))/2,time:q.time}));
+  const horizons=[4,8,16,32].filter(h=>series.length>h);
+  if(horizons.length&&out.marks.length){
+   const maxV=Math.max(...out.marks.map(m=>m.value),1e-9);
+   out.ticks={
+    x:sampleTimeTicks(series,o=>timeWorld(o)*1.5,5),
+    y:linearTicks(0,maxV,v=>v/maxV*5,v=>formatVolatility(v),4),
+    z:horizons.map((h,i)=>({at:horizons.length===1?0:i/(horizons.length-1)*6-3,label:`${h}-bar`})),
+   };
+  }
+  return;
+ }
+
+ if(model==='dome'){
+  out.style='surface';
+  out.titles=['Time','Volatility','Profile'];
+  if(out.marks.length){
+   const maxV=Math.max(...out.marks.map(m=>m.value),1e-9);
+   const src=source.barDerived?.filter(r=>r.symbol===symbol&&r.ordinal<=end)||quotes;
+   const first=src[0]?.ordinal||0,last=src.at(-1)?.ordinal||first;
+   const xFn=source.barDerived?(o:number)=>(o-first)/Math.max(1,last-first)*12-6:(o:number)=>timeWorld(o)*1.5;
+   out.ticks={
+    x:sampleTimeTicks(src,xFn,5),
+    y:linearTicks(0,maxV,v=>v/maxV*5,v=>formatVolatility(v),4),
+    z:[{at:0,label:'Profile'}],
+   };
+  }
+  return;
+ }
+
+ if(model==='events'){
+  out.style='points';
+  out.titles=['Price','Event Size','Time'];
+  if(events.length){
+   const ps=events.map(e=>BigInt(e.price)),lo=ps.reduce((a,b)=>a<b?a:b),hi=ps.reduce((a,b)=>a>b?a:b),sp=hi-lo||1n;
+   const maxE=events.reduce((m,e)=>BigInt(e.quantity)>m?BigInt(e.quantity):m,1n);
+   out.ticks={
+    x:linearTicks(Number(lo),Number(hi),v=>(v-Number(lo))/Number(sp)*12-6,(v,step)=>formatPrice(v,step),5),
+    y:linearTicks(0,Number(maxE),v=>v/Number(maxE)*5,v=>formatQuantity(v),4),
+    z:timeTicksZ,
+   };
+  }
+  return;
+ }
+
+ if(model==='flow'){
+  out.style='bars';
+  out.titles=['Time','Execution Size','Flow Side'];
+  out.ticks={x:timeTicksX,y:out.marks.length?linearTicks(0,Math.max(...out.marks.map(m=>m.value),1),v=>v/Math.max(...out.marks.map(m=>m.value),1)*5,v=>formatQuantity(v),4):[],z:[{at:-3,label:'Sell'},{at:3,label:'Buy'}]};
+  return;
+ }
+
+ out.style='paths';
+ out.titles=model==='vwap'?['Price','Cum. Volume','Time']:['Level Rank','Time','Size'];
+ out.ticks={x:[],y:[],z:timeTicksZ};
+}
+
