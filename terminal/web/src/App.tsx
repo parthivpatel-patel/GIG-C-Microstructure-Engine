@@ -85,7 +85,7 @@ export default function App() {
         focusWorkspace.current=focusHeading?name:null;
         setSection(name);
     };
-    const openCompany = (s: string) => { focusWorkspace.current='Stock Intelligence'; searchLifetime.invalidate();setSearchResults([]);setSearchMessage('');setStockSymbol(s); setStockSelectionRevision(v => v + 1); setSection('Stock Intelligence'); };
+    const openCompany = (s: string) => { focusWorkspace.current='Stock Intelligence'; searchLifetime.invalidate();setSearchResults([]);setSearchMessage('');setStockSymbol(s); setMarketFocus(v => ({ symbol: s, revision: v.revision + 1 })); setStockSelectionRevision(v => v + 1); setSection('Stock Intelligence'); };
     const help = useRef<HTMLDialogElement>(null);
     useEffect(() => { document.documentElement.dataset.theme = theme; try {
         localStorage.setItem('gig.atlas.theme', theme);
@@ -317,7 +317,7 @@ export default function App() {
    {section === 'Command Center' && <WorkspaceLaunchpad state={state} onNavigate={name=>chooseWorkspace(name,true)}/>}
    {section === 'Command Center' && <OptionalBoundary><Suspense fallback={<p role="status">Loading research desk…</p>}><ResearchDesk nativeOrigin={state?.origin || 'UNAVAILABLE'} selected={stockSymbol} onOpen={openCompany} onNavigate={name=>chooseWorkspace(name,true)}/></Suspense></OptionalBoundary>}
    {section === 'Securities Universe' && <OptionalBoundary><Suspense fallback={<p role="status">Loading security master…</p>}><UniverseWorkspace onOpen={openCompany}/></Suspense></OptionalBoundary>}
-   {(section === 'Live Markets' || section === 'Multi-Stock Comparison') && <OptionalBoundary><Suspense fallback={<p role="status">Loading market workspace…</p>}><LiveMarket comparison={section === 'Multi-Stock Comparison'} focus={marketFocus}/></Suspense></OptionalBoundary>}
+   {(section === 'Live Markets' || section === 'Multi-Stock Comparison') && <OptionalBoundary><Suspense fallback={<p role="status">Loading market workspace…</p>}><LiveMarket comparison={section === 'Multi-Stock Comparison'} focus={marketFocus} onSymbolFocus={symbol => setStockSymbol(symbol)}/></Suspense></OptionalBoundary>}
    {section==='Execution Simulator'&&<div className="workbench-view-switch" role="group" aria-label="Execution workspace view">{['Native simulator','Offline paper sandbox','Disabled paper boundary'].map(view=><button key={view} aria-pressed={executionView===view} onClick={()=>setExecutionView(view)}>{view}</button>)}</div>}
    {section==='Research & Validation'&&<div className="workbench-view-switch" role="group" aria-label="Research workspace view">{['Model scenarios','3D laboratory','Validation & evidence'].map(view=><button key={view} aria-pressed={researchView===view} onClick={()=>setResearchView(view)}>{view}</button>)}</div>}
    {equityWorkspace || section === 'Command Center' ? null : !state ? <div className="loading-panel"><div className="loading-mark">G</div><h2>Connecting to engine</h2><p>Start the local backend at 127.0.0.1:8787.</p></div> : <>

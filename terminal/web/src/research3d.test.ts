@@ -10,7 +10,7 @@ const q=(n:number,bid='100',ask='102',symbol='X')=>({symbol,kind:'quote',timesta
 const fixture=syntheticResearch();
 test('authored replay is deterministic,nonmutating,and explicitly synthetic',()=>{assert.deepEqual(fixture,syntheticResearch());assert.equal(fixture.events.length,240);assert.equal(fixture.books.length,240);assert.equal(fixture.origin,'HISTORICAL_SYNTHETIC');assert.deepEqual(fixture.symbols,['DEMO-A','DEMO-B']);const before=JSON.stringify(fixture);for(const [model] of MODELS)buildResearchPlot(fixture,model,'DEMO-A',120);assert.equal(JSON.stringify(fixture),before)});
 test('fixture lifecycle independent map validates every quantity and aggregate snapshot',()=>{const active=new Map<string,{quantity:bigint;price:string;side:string}>();for(const [i,e] of fixture.events.entries()){if(e.kind==='ADD'){assert.ok(!active.has(e.order));active.set(e.order,{quantity:BigInt(e.quantity),price:e.price,side:e.side})}else{const order=active.get(e.order);assert.ok(order);assert.ok(order.quantity>=BigInt(e.quantity));assert.equal(order.price,e.price);order.quantity-=BigInt(e.quantity);if(!order.quantity)active.delete(e.order)}const b=fixture.books[i];for(const side of ['bid','ask']){const totals=new Map<string,bigint>();for(const [id,o] of active)if(id.startsWith(b.symbol)&&o.side===side)totals.set(o.price,(totals.get(o.price)||0n)+o.quantity);assert.deepEqual(new Map(b[side==='bid'?'bids':'asks'].map(l=>[l.price_ticks,BigInt(l.quantity)])),totals)}}});
-for(const [model] of MODELS)test(`${model}:finite bounded geometry and valid triangle indices`,()=>{const p=buildResearchPlot(fixture,model,'DEMO-A',120);assert.ok(p.marks.length>0);assert.ok(p.marks.length<=768);for(const m of p.marks)assert.ok([m.x,m.y,m.z,m.value].every(Number.isFinite));for(const s of p.surfaces){assert.ok(s.vertices.every(Number.isFinite));assert.equal(s.indices.length%3,0);assert.ok(s.indices.every(i=>i>=0&&i<s.vertices.length/3))}assert.ok(p.notes.length);assert.equal(p.axes.length,3)});
+for(const [model] of MODELS)test(`${model}:finite bounded geometry and valid triangle indices`,()=>{const p=buildResearchPlot(fixture,model,'DEMO-A',model==='multi_compare'?240:120);assert.ok(p.marks.length>0);assert.ok(p.marks.length<=768);for(const m of p.marks)assert.ok([m.x,m.y,m.z,m.value].every(Number.isFinite));for(const s of p.surfaces){assert.ok(s.vertices.every(Number.isFinite));assert.equal(s.indices.length%3,0);assert.ok(s.indices.every(i=>i>=0&&i<s.vertices.length/3))}assert.ok(p.notes.length);assert.equal(p.axes.length,3)});
 test('height-map vertices follow exact quantity and price and never bridge absent levels',()=>{const s=source([book(1),book(2,'100','102','20')]);const p=buildResearchPlot(s,'height','X',2);assert.equal(p.surfaces.length,2);assert.equal(p.marks[0].value,10);assert.equal(p.marks[0].y,10/30*5);s.books[1].bids.shift();const sparse=buildResearchPlot(s,'height','X',2);assert.equal(sparse.surfaces.length,1)});
 test('canyon uses cumulative side quantities and wheel uses categorical rank',()=>{const s=source([book(1)]);const c=buildResearchPlot(s,'canyon','X',1);assert.deepEqual(c.marks.map(m=>m.value),[10,30,10,40]);assert.ok(c.marks[0].x<0);assert.ok(c.marks[2].x>0);const w=buildResearchPlot(s,'wheel','X',1);assert.equal(w.marks.length,4);assert.ok(w.marks.every(m=>m.label.includes('angle categorical')))});
 test('VWAP independently matches exact weighted arithmetic including large integers',()=>{const es=[event(1,'3','buy','9007199254740993'),event(2,'7','sell','9007199254740995')],out=executionVwap(es);assert.equal(out[1].quantity,10n);assert.equal(out[1].numerator,90071992547409944n);const s=source();s.events=es;const p=buildResearchPlot(s,'vwap','X',2);assert.equal(p.marks[1].label.includes('90071992547409944/10'),true);assert.ok(p.marks.every(m=>Number.isFinite(m.x)))});
@@ -51,12 +51,15 @@ test('genuine 3D equity models work on IEX Level 1 quotes and trades without inv
  const s=levelOneResearch(rows,['AAPL','NVDA']);
  assert.equal(s.quotes.filter(x=>x.symbol==='AAPL').length,12);
  assert.equal((s.trades||[]).filter(x=>x.symbol==='AAPL').length,6);
- assert.deepEqual(compatibleModels(s,'AAPL'),['ribbon','quote_liquidity','equity_trades','price_return','realized_vol','dome']);
- for(const model of ['ribbon','quote_liquidity','equity_trades','price_return','realized_vol'] as const){
+ assert.deepEqual(compatibleModels(s,'AAPL'),['ribbon','quote_liquidity','quote_imbalance','equity_trades','price_return','realized_vol','dome','multi_compare']);
+ for(const model of ['ribbon','quote_liquidity','quote_imbalance','equity_trades','price_return','realized_vol'] as const){
   const p=buildResearchPlot(s,model,'AAPL',30);
   assert.ok(p.marks.length>0,model);
   assert.ok(p.marks.every(m=>!m.label.includes('NVDA')),model);
  }
+ // Multi-security comparison includes both AAPL and NVDA lanes without inventing depth.
+ const cmp=buildResearchPlot(s,'multi_compare','AAPL',30);
+ assert.ok(cmp.marks.some(m=>m.label.includes('AAPL'))&&cmp.marks.some(m=>m.label.includes('NVDA')));
  // Level 1 equity source must NEVER populate Level 2 depth models.
  for(const model of ['height','canyon','wheel'] as const){
   assert.equal(buildResearchPlot(s,model,'AAPL',30).marks.length,0,model);
