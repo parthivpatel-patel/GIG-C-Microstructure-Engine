@@ -1145,6 +1145,26 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
             raise ControlError('QUANT_REJECTED', str(res.get('error', {}).get('field', 'invalid_parameters')))
         return res['value']
 
+    from terminal.providers.macro_feeds import FinnhubService, FredService
+    fred_service = FredService()
+    finnhub_service = FinnhubService()
+
+    @route('/api/v1/macro/fred', methods=['GET'])
+    @json_endpoint
+    async def macro_fred_endpoint(request: Request):
+        refresh = request.query_params.get('refresh') == '1'
+        return await asyncio.to_thread(fred_service.snapshot, refresh)
+
+    @route('/api/v1/finnhub/snapshot', methods=['GET'])
+    @json_endpoint
+    async def finnhub_snapshot_endpoint(request: Request):
+        symbol = request.query_params.get('symbol', 'AAPL')
+        refresh = request.query_params.get('refresh') == '1'
+        try:
+            return await asyncio.to_thread(finnhub_service.snapshot, symbol, refresh)
+        except ValueError as exc:
+            raise ControlError('INVALID_SYMBOL', str(exc))
+
     @route('/api/v1/validate', methods=['POST'])
     @json_endpoint
     async def validate(request: Request):
