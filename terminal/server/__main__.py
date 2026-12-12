@@ -3,9 +3,14 @@ import os
 import uvicorn
 
 from .config import launch_settings
+from .env_loader import load_local_env
 
 
 def main():
+    env_summary = load_local_env()
+    if env_summary['loaded']:
+        files = ', '.join(env_summary['files'])
+        print(f"Loaded local {files} ({env_summary['keys_loaded']} keys; values redacted).", flush=True)
     host, origins, expected = launch_settings(os.environ)
     if origins:
         os.environ['GIG_TERMINAL_ALLOWED_ORIGINS'] = origins
