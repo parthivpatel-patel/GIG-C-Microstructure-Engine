@@ -70,6 +70,13 @@ if(GIG_ENABLE_ASAN OR GIG_ENABLE_UBSAN OR GIG_ENABLE_TSAN)
   endif()
 endif()
 
+find_package(Threads REQUIRED)
+add_library(gig_lowlatency STATIC src/lowlatency/tick_store.cpp)
+add_library(gig::lowlatency ALIAS gig_lowlatency)
+target_link_libraries(gig_lowlatency PUBLIC gig::microstructure Threads::Threads)
+gig_project_target(gig_lowlatency)
+
+
 # Standalone synthetic wire decoding; never linked into existing engine/Python paths.
 add_library(gig_itch STATIC src/itch/binary_file.cpp src/itch/decoder.cpp)
 add_library(gig::itch ALIAS gig_itch)
@@ -475,4 +482,12 @@ if(BUILD_TESTING)
   endforeach()
   add_test(NAME replay.journal_preoptimization_equivalence COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/scripts/check_journal_storage.py trace $<TARGET_FILE:gig_journal_storage_tests>)
+
+  add_executable(gig_lowlatency_tests tests/test_lowlatency.cpp)
+  target_link_libraries(gig_lowlatency_tests PRIVATE gig::lowlatency)
+  target_include_directories(gig_lowlatency_tests PRIVATE ${PROJECT_SOURCE_DIR})
+  gig_project_target(gig_lowlatency_tests)
+  foreach(case spsc_contract spsc_concurrent histogram tick_store_roundtrip tick_store_rejects pipeline)
+    add_test(NAME lowlatency.${case} COMMAND gig_lowlatency_tests ${case})
+  endforeach()
 endif()

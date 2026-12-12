@@ -113,3 +113,13 @@ if(BUILD_TESTING)
   add_test(NAME replay.journal_memory_accounting COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/scripts/check_journal_storage.py memory $<TARGET_FILE:gig_journal_memory_probe>)
 endif()
+
+add_executable(gig_pipeline_latency_benchmark pipeline_latency_benchmark.cpp)
+target_link_libraries(gig_pipeline_latency_benchmark PRIVATE gig::lowlatency)
+target_include_directories(gig_pipeline_latency_benchmark PRIVATE ${PROJECT_SOURCE_DIR})
+set_target_properties(gig_pipeline_latency_benchmark PROPERTIES INTERPROCEDURAL_OPTIMIZATION FALSE)
+gig_project_target(gig_pipeline_latency_benchmark)
+if(BUILD_TESTING)
+  add_test(NAME benchmark.pipeline_latency_smoke COMMAND gig_pipeline_latency_benchmark --events 2000 --capacity 256 --pace-ns 0 --no-pin)
+  set_tests_properties(benchmark.pipeline_latency_smoke PROPERTIES PASS_REGULAR_EXPRESSION "\"pipeline_matches_oracle\":true")
+endif()
