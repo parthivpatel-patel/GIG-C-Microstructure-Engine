@@ -64,3 +64,9 @@ test-results/
 
 # Explicitly approved private SEC filing/DTS ingestion revisions.
 .gig-sec-xbrl/
+
+# Owner-private local environment files (NEVER commit API keys or secrets).
+.env
+.env.local
+.env.*.local
+!.env.example
