@@ -1736,3 +1736,288 @@ button, input, select, textarea { font: inherit; }
 @media (max-width: 1100px) {
   .company-overview-grid { grid-template-columns: 1fr; }
 }
+
+/* ── Phase 5: Keyboard Command Palette & Multi-Pane Dockable Desk ───────── */
+.dock-active-btn {
+  border-color: var(--accent, #38bdf8) !important;
+  color: var(--accent, #38bdf8) !important;
+}
+
+.cmd-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(5, 9, 16, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+}
+
+.cmd-palette {
+  width: min(640px, 92vw);
+  background: var(--surface-1, #0d1421);
+  border: 1px solid var(--border-strong, #233247);
+  border-radius: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  font-family: var(--font-ui, inherit);
+}
+
+.cmd-palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border, #1a2638);
+}
+
+.cmd-palette-prompt {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: var(--accent, #38bdf8);
+}
+
+.cmd-palette-input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-1, #e6edf7);
+  font-size: 0.95rem;
+  font-family: var(--font-mono, monospace);
+}
+
+.cmd-palette-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.cmd-palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-1, #e6edf7);
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.cmd-palette-item.active,
+.cmd-palette-item:hover {
+  background: var(--surface-2, #152133);
+  border-color: var(--border-strong, #243750);
+}
+
+.cmd-palette-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cmd-palette-hint {
+  color: var(--text-3, #8296b2);
+  font-size: 0.76rem;
+}
+
+.cmd-palette-kbd {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong, #233247);
+  background: var(--surface-0, #090e17);
+  color: var(--text-2, #b8c7dc);
+}
+
+.cmd-palette-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border, #1a2638);
+  font-size: 0.74rem;
+  color: var(--text-3, #8296b2);
+}
+
+.dock-page-content {
+  padding: 10px 14px 14px !important;
+  height: calc(100vh - 54px);
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+
+.dock-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #1a2638);
+  border-radius: 8px;
+  background: var(--surface-1, #0d1421);
+}
+
+.dock-preset-group {
+  display: flex;
+  gap: 6px;
+}
+
+.dock-preset-group button.active {
+  border-color: var(--accent, #38bdf8);
+  color: var(--accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.dock-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dock-shortcut-hint {
+  font-size: 0.74rem;
+  color: var(--text-3, #8296b2);
+  font-family: var(--font-mono, monospace);
+}
+
+.dock-split-h {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.dock-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dock-row {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dock-splitter-v {
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.dock-splitter-v::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  background: var(--border, #1a2638);
+  border-radius: 2px;
+}
+
+.dock-splitter-v:hover::after,
+.dock-splitter-v:focus::after {
+  background: var(--accent, #38bdf8);
+}
+
+.dock-splitter-h {
+  height: 6px;
+  cursor: row-resize;
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.dock-splitter-h::after {
+  content: '';
+  position: absolute;
+  inset: 2px 0;
+  background: var(--border, #1a2638);
+  border-radius: 2px;
+}
+
+.dock-splitter-h:hover::after,
+.dock-splitter-h:focus::after {
+  background: var(--accent, #38bdf8);
+}
+
+.dock-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border, #1a2638);
+  border-radius: 8px;
+  background: var(--surface-1, #0d1421);
+  overflow: hidden;
+}
+
+.dock-pane-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border, #1a2638);
+  background: var(--surface-2, #121c2d);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.dock-pane-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dock-pane-badge {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-0, #090e17);
+  color: var(--accent, #38bdf8);
+  border: 1px solid var(--border-strong, #233247);
+}
+
+.dock-pane-btn {
+  padding: 2px 6px;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.dock-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+
+.dock-max-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.dock-subgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}

@@ -12,6 +12,10 @@ import { WorkspaceLaunchpad } from './WorkspaceLaunchpad';
 import { WorkspaceHeading } from './WorkspaceHeading';
 import { workspaces } from './workstation';
 import { OptionalBoundary } from './OptionalBoundary';
+import { CommandPalette } from './CommandPalette';
+import { DockWorkspace } from './DockWorkspace';
+import type { TerminalAction } from './commandPalette';
+import { DEFAULT_DOCK_LAYOUTS, sanitizeDockLayout, type DockLayoutState } from './dockLayout';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { TerminalState, Mode, Fraction } from './contracts';
 import { validateState, syntheticExportAllowed } from './contracts';
@@ -81,11 +85,73 @@ export default function App() {
         if(target===section)heading.current?.focus();
     },[section,stockSelectionRevision]);
     const chooseWorkspace=(name:typeof section,focusHeading:boolean)=>{
+        setDockMode(false);
         if(focusHeading&&name===section){heading.current?.focus();return}
         focusWorkspace.current=focusHeading?name:null;
         setSection(name);
     };
-    const openCompany = (s: string) => { focusWorkspace.current='Stock Intelligence'; searchLifetime.invalidate();setSearchResults([]);setSearchMessage('');setStockSymbol(s); setMarketFocus(v => ({ symbol: s, revision: v.revision + 1 })); setStockSelectionRevision(v => v + 1); setSection('Stock Intelligence'); };
+    const openCompany = (s: string) => { setDockMode(false); focusWorkspace.current='Stock Intelligence'; searchLifetime.invalidate();setSearchResults([]);setSearchMessage('');setStockSymbol(s); setMarketFocus(v => ({ symbol: s, revision: v.revision + 1 })); setStockSelectionRevision(v => v + 1); setSection('Stock Intelligence'); };
+    const [paletteOpen, setPaletteOpen] = useState(false);
+    const [dockMode, setDockMode] = useState(false);
+    const [dockLayout, setDockLayout] = useState<DockLayoutState>(() => {
+        try {
+            const raw = localStorage.getItem('gig.atlas.dockLayout');
+            return raw ? sanitizeDockLayout(JSON.parse(raw)) : { ...DEFAULT_DOCK_LAYOUTS.microstructure };
+        } catch {
+            return { ...DEFAULT_DOCK_LAYOUTS.microstructure };
+        }
+    });
+    useEffect(() => {
+        try { localStorage.setItem('gig.atlas.dockLayout', JSON.stringify(dockLayout)); } catch { }
+    }, [dockLayout]);
+    const executeTerminalAction = (action: TerminalAction) => {
+        if (action.kind === 'toggle_dock') {
+            if (action.preset) {
+                setDockLayout(prev => ({ ...DEFAULT_DOCK_LAYOUTS[action.preset!], splitX: prev.splitX, splitY: prev.splitY }));
+                setDockMode(true);
+            } else {
+                setDockMode(v => !v);
+            }
+            return;
+        }
+        if (action.kind === 'workspace') {
+            chooseWorkspace(action.workspace, true);
+            return;
+        }
+        if (action.kind === 'symbol_workspace') {
+            setDockMode(false);
+            setStockSymbol(action.symbol);
+            setMarketFocus(v => ({ symbol: action.symbol, revision: v.revision + 1 }));
+            setStockSelectionRevision(v => v + 1);
+            chooseWorkspace(action.workspace, true);
+        }
+    };
+    useEffect(() => {
+        const wsOrder = Object.keys(workspaces) as (typeof section)[];
+        const onKey = (e: KeyboardEvent) => {
+            if (e.isComposing || document.querySelector('dialog[open]')) return;
+            if ((e.altKey && e.key.toLowerCase() === 'k') || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p')) {
+                e.preventDefault();
+                setPaletteOpen(v => !v);
+                return;
+            }
+            if (e.altKey && e.key.toLowerCase() === 'd') {
+                e.preventDefault();
+                setDockMode(v => !v);
+                return;
+            }
+            const editing = e.target instanceof HTMLElement && (e.target.isContentEditable || !!e.target.closest('input,textarea,select'));
+            if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+                const idx = Number(e.key) - 1;
+                if (wsOrder[idx]) {
+                    e.preventDefault();
+                    chooseWorkspace(wsOrder[idx], true);
+                }
+            }
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, []);
     const help = useRef<HTMLDialogElement>(null);
     useEffect(() => { document.documentElement.dataset.theme = theme; try {
         localStorage.setItem('gig.atlas.theme', theme);
@@ -305,8 +371,19 @@ export default function App() {
     return <div className={"terminal-shell atlas-shell gig-workstation" + (navCollapsed ? " atlas-nav-collapsed" : "")}><dialog ref={help} className="atlas-dialog" aria-labelledby="atlas-help-title"><h2 id="atlas-help-title">Research with explicit evidence</h2><p>Stock Intelligence separates reported financial facts, cached source responses and theoretical models. Missing values remain unavailable. Synthetic replay and simulated fills are labelled; they do not establish observed-market accuracy.</p><p>Keep your Codespaces port private. Provider configuration does not grant data rights. No live order submission is supported.</p><form method="dialog"><button>Close help</button></form></dialog><a className="atlas-skip" href="#workspace-main">Skip to workspace</a>
   <Navigation selected={section} onSelect={chooseWorkspace}/>
   <main id="workspace-main" tabIndex={-1}>
-   <TerminalHeader section={section} collapsed={navCollapsed} onCollapse={() => setNavCollapsed(v => !v)} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} onHelp={() => help.current?.showModal()} transport={transport} query={globalQuery} message={searchMessage} results={searchResults} onQuery={changeSearchQuery} onSelect={symbol => runSearchSelection(searchLifetime,searchContext,symbol,openCompany)} onSearch={searchCompanies}/>
-   <div className="page-content"><WorkspaceHeading section={section} onNavigate={chooseWorkspace} headingRef={heading}>{equityWorkspace || section === 'Command Center' ? null : <label className="mode-selector">Mode<select aria-label="Operating mode" value={state?.mode || 'HISTORICAL_REPLAY'} onChange={e => void control('mode', e.target.value)} disabled={busy || !state || equityWorkspace}>{Object.entries(modeNames).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>}</WorkspaceHeading>
+   <TerminalHeader section={section} collapsed={navCollapsed} onCollapse={() => setNavCollapsed(v => !v)} theme={theme} onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} onHelp={() => help.current?.showModal()} transport={transport} query={globalQuery} message={searchMessage} results={searchResults} onQuery={changeSearchQuery} onSelect={symbol => runSearchSelection(searchLifetime,searchContext,symbol,openCompany)} onSearch={searchCompanies} dockMode={dockMode} onToggleDock={() => setDockMode(v => !v)} onOpenPalette={() => setPaletteOpen(true)}/>
+   <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onExecute={executeTerminalAction}/>
+   {dockMode ? <div className="page-content dock-page-content"><DockWorkspace layout={dockLayout} onChange={setDockLayout} onExit={() => setDockMode(false)} panes={dockLayout.preset === 'equity' ? {
+       left: { id: 'live-markets', title: 'Live Markets & 3D Studio', badge: stockSymbol, content: <OptionalBoundary><Suspense fallback={<p role="status">Loading live markets…</p>}><LiveMarket comparison={false} focus={marketFocus} onSymbolFocus={symbol => setStockSymbol(symbol)}/></Suspense></OptionalBoundary> },
+       topRight: { id: 'stock-intel', title: 'Stock Intelligence', badge: stockSymbol, content: <OptionalBoundary><Suspense fallback={<p role="status">Loading Stock Intelligence…</p>}><StockIntelligence selectedSymbol={stockSymbol} selectionRevision={stockSelectionRevision} onMarketResearch={symbol => { setMarketFocus(v => ({ symbol, revision: v.revision + 1 })); }}/></Suspense></OptionalBoundary> },
+     } : dockLayout.preset === 'quant3d' ? {
+       left: { id: 'order-book', title: 'Order Book', badge: state?.instrument || 'L3', content: state ? <OrderBook state={state} compact defaultView="dom"/> : <div className="empty-state">Connecting to engine…</div> },
+       topRight: { id: 'studio-3d', title: 'Quantitative 3D Studio', badge: state?.origin || 'READY', content: <OptionalBoundary><Suspense fallback={<p role="status">Loading 3D studio…</p>}><ResearchLab history={history} defaultOpen sourceStatus={visualPaused ? 'PARENT_DISPLAY_PAUSED' : transport === 'CONNECTED' ? state?.feed.state : transport}/></Suspense></OptionalBoundary> },
+     } : {
+       left: { id: 'order-book', title: 'DOM Order Book', badge: state?.instrument || 'L3', content: state ? <OrderBook state={state} compact defaultView="dom"/> : <div className="empty-state">Connecting to engine…</div> },
+       topRight: { id: 'heatmap', title: 'Liquidity Heatmap & Depth', badge: state?.origin || 'LIVE', content: <Landscape history={history} fallback={fallback}/> },
+       bottomRight: { id: 'tape', title: 'Observation Tape & Depth Profile', badge: `${history.length}/96`, content: state ? <div className="dock-subgrid"><EventTape history={history}/><Panel title="Cumulative depth" eyebrow="DEPTH"><DepthChart state={state}/></Panel></div> : <div className="empty-state">Waiting for observations…</div> },
+     }}/></div> : <div className="page-content"><WorkspaceHeading section={section} onNavigate={chooseWorkspace} headingRef={heading}>{equityWorkspace || section === 'Command Center' ? null : <label className="mode-selector">Mode<select aria-label="Operating mode" value={state?.mode || 'HISTORICAL_REPLAY'} onChange={e => void control('mode', e.target.value)} disabled={busy || !state || equityWorkspace}>{Object.entries(modeNames).map(([key, value]) => <option key={key} value={key}>{value}</option>)}</select></label>}</WorkspaceHeading>
    {!equityWorkspace && section !== 'Command Center' && <div className="source-strip"><div className="instrument"><span className="instrument-icon">{live ? '₿' : 'Σ'}</span><div><b>{state?.instrument || 'Awaiting engine'}</b><span>{state?.provider || 'UNAVAILABLE'}{state?.venue ? ` · ${state.venue}` : ''}</span></div></div><div className="source-mode"><span className={'origin ' + (live ? 'live-origin' : 'synthetic-origin')} data-testid="origin-label">{state?.origin || 'UNAVAILABLE'}</span><span className="muted">{bookTitle}</span></div><div className="feed-status"><Status value={state?.feed.state || 'DISCONNECTED'}/><span className="muted">{state?.feed.reason?.replaceAll('_',' ') || 'Waiting for backend'}</span></div></div>}
    {bootstrapErrors.length > 0 && <aside className="notice" role="alert" aria-label="Startup source diagnostics"><strong>Source metadata unavailable</strong>{bootstrapErrors.map(message => <p key={message}>{message}</p>)}<button onClick={() => setBootstrapErrors([])}>Dismiss</button></aside>}
    {error && <div className="error-banner" role="alert"><b>Notice</b><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
@@ -359,7 +436,7 @@ export default function App() {
    })}<KrakenStatus value={state.feed.exchange_status_receipt}/><KrakenConnectionProbe value={state.feed.application_pong} capture={state.provenance.session_segment}/><JsonView value={state.feed} label="Feed status JSON"/><JsonView value={state.capabilities || {}} label="Capabilities JSON"/></Panel></div>}
    {!hasData && <div className="notice">No displayed depth in current source.</div>}
    </>}
-   </div></div>
+   </div></div>}
   </main>
  </div>;
 }
