@@ -75,6 +75,11 @@ def load_local_env(
             env[canonical] = env[alias]
             keys_loaded += 1
 
+    # Map EDGAR_USER_AGENT -> GIG_SEC_USER_AGENT if canonical name is not set.
+    if env.get('EDGAR_USER_AGENT') and not env.get('GIG_SEC_USER_AGENT'):
+        env['GIG_SEC_USER_AGENT'] = env['EDGAR_USER_AGENT']
+        keys_loaded += 1
+
     return {
         'loaded': bool(loaded_files),
         'reason': 'ok' if loaded_files else 'no_env_file',
