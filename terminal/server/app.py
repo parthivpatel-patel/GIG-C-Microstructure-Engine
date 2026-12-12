@@ -1096,6 +1096,55 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
                                      data.get('slices', 5), data.get('side', 'buy'), data.get('available_liquidity'),
                                      data.get('volume_profile'),**{key:data[key] for key in ('fee_ticks_per_lot',) if key in data})
 
+    @route('/api/v1/quant/almgren-chriss', methods=['POST'])
+    @json_endpoint
+    async def quant_almgren_chriss_endpoint(request: Request):
+        data = await bounded_json(request)
+        allowed = {'target_lots', 'bins', 'volatility', 'temporary_impact', 'permanent_impact',
+                   'risk_aversion', 'half_spread', 'entry_latency_ns', 'drift_ticks'}
+        if set(data) - allowed:
+            raise ControlError('INVALID_QUANT_REQUEST', 'unexpected Almgren-Chriss fields')
+        from gig_microstructure import _native
+        try:
+            res = _native.quant_almgren_chriss(
+                int(data.get('target_lots', 1000)),
+                int(data.get('bins', 10)),
+                float(data.get('volatility', 2.0)),
+                float(data.get('temporary_impact', 0.05)),
+                float(data.get('permanent_impact', 0.01)),
+                float(data.get('risk_aversion', 0.02)),
+                float(data.get('half_spread', 0.0)),
+                int(data.get('entry_latency_ns', 10000)),
+                int(data.get('drift_ticks', 15)),
+            )
+        except (TypeError, ValueError):
+            raise ControlError('INVALID_QUANT_REQUEST', 'invalid numeric Almgren-Chriss parameter')
+        if not res.get('ok'):
+            raise ControlError('QUANT_REJECTED', str(res.get('error', {}).get('field', 'invalid_parameters')))
+        return res['value']
+
+    @route('/api/v1/quant/microstructure', methods=['POST'])
+    @json_endpoint
+    async def quant_microstructure_endpoint(request: Request):
+        data = await bounded_json(request)
+        allowed = {'steps', 'seed', 'bucket_volume', 'vpin_window', 'ofi_depth'}
+        if set(data) - allowed:
+            raise ControlError('INVALID_QUANT_REQUEST', 'unexpected microstructure lab fields')
+        from gig_microstructure import _native
+        try:
+            res = _native.quant_microstructure_lab(
+                int(data.get('steps', 240)),
+                int(data.get('seed', 42)),
+                int(data.get('bucket_volume', 500)),
+                int(data.get('vpin_window', 5)),
+                int(data.get('ofi_depth', 5)),
+            )
+        except (TypeError, ValueError):
+            raise ControlError('INVALID_QUANT_REQUEST', 'invalid numeric microstructure parameter')
+        if not res.get('ok'):
+            raise ControlError('QUANT_REJECTED', str(res.get('error', {}).get('field', 'invalid_parameters')))
+        return res['value']
+
     @route('/api/v1/validate', methods=['POST'])
     @json_endpoint
     async def validate(request: Request):

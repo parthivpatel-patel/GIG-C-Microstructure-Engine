@@ -130,5 +130,7 @@ PYBIND11_MODULE(_native,m){
     bind_schemas(m);
     bind_depth(m);
     bind_itch_recovery(m);
+    extern void bind_quant_research(py::module_&);
+    bind_quant_research(m);
 }
 } // namespace gig::python
