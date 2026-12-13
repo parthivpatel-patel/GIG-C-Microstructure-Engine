@@ -9,9 +9,16 @@ const groups: {label:string;items:Workspace[]}[] = [
 ];
 export function Navigation({selected,onSelect}:{selected:Workspace;onSelect:(name:Workspace,focusHeading:boolean)=>void}){
  return <aside className="sidebar gig-navigation">
-  <a className="brand" href="#workspace-main" aria-label="GIG Microstructure Workstation">
-   <span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>
-   <span><strong>GIG</strong><span className="brand-sub">WORKSTATION</span></span>
+  <a className="brand" href="#workspace-main" aria-label="GIG Quantitative Microstructure Desk">
+   <span className="brand-mark" aria-hidden="true">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+     <rect x="1" y="1" width="22" height="22" rx="2.5" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.2"/>
+     <rect x="5" y="13" width="3" height="6" fill="currentColor" fillOpacity="0.45"/>
+     <rect x="10.5" y="9" width="3" height="10" fill="currentColor" fillOpacity="0.72"/>
+     <rect x="16" y="5" width="3" height="14" fill="var(--accent)"/>
+    </svg>
+   </span>
+   <span><strong>GIG</strong><span className="brand-sub">QUANT DESK</span></span>
   </a>
   <nav id="atlas-sections" aria-label="Research sections">
    {groups.map(group=><div className="navigation-group" key={group.label}>

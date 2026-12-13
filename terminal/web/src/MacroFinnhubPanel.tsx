@@ -106,23 +106,38 @@ export function MacroPanel() {
         ) : (
           <div className="quant-grid">
             <div>
-              <svg viewBox="0 0 350 138" className="quant-svg" role="img" aria-label="US Treasury Yield Curve">
+              <svg viewBox="0 0 350 142" className="quant-svg" role="img" aria-label="US Treasury Yield Curve">
+                <defs>
+                  <linearGradient id="gigYieldArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
+                  </linearGradient>
+                </defs>
+                <line x1="36" y1="36" x2="326" y2="36" stroke="currentColor" strokeOpacity="0.08" strokeDasharray="2 3" />
+                <line x1="36" y1="76" x2="326" y2="76" stroke="currentColor" strokeOpacity="0.08" strokeDasharray="2 3" />
                 <line x1="36" y1="116" x2="326" y2="116" stroke="currentColor" strokeOpacity="0.22" />
                 {curve.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="2.2"
-                    points={curve.map((c, i) => `${sx(i)},${sy(c.yield_pct)}`).join(' ')}
-                  />
+                  <>
+                    <polygon
+                      fill="url(#gigYieldArea)"
+                      points={`36,116 ${curve.map((c, i) => `${sx(i)},${sy(c.yield_pct)}`).join(' ')} ${sx(curve.length - 1)},116`}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                      points={curve.map((c, i) => `${sx(i)},${sy(c.yield_pct)}`).join(' ')}
+                    />
+                  </>
                 )}
                 {curve.map((c, i) => (
                   <g key={c.tenor}>
-                    <circle cx={sx(i)} cy={sy(c.yield_pct)} r="4" fill="#38bdf8" />
-                    <text x={sx(i)} y={sy(c.yield_pct) - 9} textAnchor="middle" fill="currentColor" fontSize="9.5">
+                    <circle cx={sx(i)} cy={sy(c.yield_pct)} r="3.5" fill="var(--atlas-surface)" stroke="var(--accent)" strokeWidth="2" />
+                    <text x={sx(i)} y={sy(c.yield_pct) - 10} textAnchor="middle" fill="currentColor" fontSize="9.5" fontFamily="var(--mono)" fontWeight="600">
                       {c.yield_pct.toFixed(2)}%
                     </text>
-                    <text x={sx(i)} y="132" textAnchor="middle" fill="currentColor" fontSize="9.5" opacity="0.72">
+                    <text x={sx(i)} y="133" textAnchor="middle" fill="currentColor" fontSize="9.5" fontFamily="var(--mono)" opacity="0.64">
                       {c.tenor}
                     </text>
                   </g>

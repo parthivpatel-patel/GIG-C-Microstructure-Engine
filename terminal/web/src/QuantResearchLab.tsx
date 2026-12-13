@@ -177,31 +177,33 @@ export function AlmgrenChrissPanel() {
             <header className="panel-header"><div><h2>Efficient Frontier</h2></div></header>
             <div className="panel-content">
               <svg viewBox="0 0 360 170" className="quant-svg" role="img" aria-label="Almgren-Chriss efficient frontier">
-                <line x1="46" y1="148" x2="335" y2="148" stroke="currentColor" strokeOpacity="0.25" />
-                <line x1="46" y1="18" x2="46" y2="148" stroke="currentColor" strokeOpacity="0.25" />
+                <line x1="46" y1="148" x2="335" y2="148" stroke="currentColor" strokeOpacity="0.22" />
+                <line x1="46" y1="18" x2="46" y2="148" stroke="currentColor" strokeOpacity="0.22" />
+                <line x1="46" y1="83" x2="335" y2="83" stroke="currentColor" strokeOpacity="0.08" strokeDasharray="2 3" />
                 {frontierPts.length > 1 && (
                   <polyline
                     fill="none"
-                    stroke="#38bdf8"
+                    stroke="var(--accent)"
                     strokeWidth="2"
+                    strokeLinejoin="round"
                     points={frontierPts.map((p) => `${sx(p.cost_std_ticks)},${sy(p.expected_cost_ticks)}`).join(' ')}
                   />
                 )}
                 {frontierPts.map((p, i) => (
-                  <circle key={i} cx={sx(p.cost_std_ticks)} cy={sy(p.expected_cost_ticks)} r="3.5" fill="#38bdf8">
+                  <circle key={i} cx={sx(p.cost_std_ticks)} cy={sy(p.expected_cost_ticks)} r="3.2" fill="var(--atlas-surface)" stroke="var(--accent)" strokeWidth="1.8">
                     <title>{`λ=${p.risk_aversion}: E=${p.expected_cost_ticks.toFixed(1)}, σ=${p.cost_std_ticks.toFixed(1)}`}</title>
                   </circle>
                 ))}
                 <circle
                   cx={sx(data.plan.cost_std_ticks)}
                   cy={sy(data.plan.expected_cost_ticks)}
-                  r="5.5"
-                  fill="#22c55e"
-                  stroke="#090e17"
-                  strokeWidth="1.5"
+                  r="5"
+                  fill="var(--bid)"
+                  stroke="var(--atlas-surface)"
+                  strokeWidth="1.8"
                 />
-                <text x="190" y="165" textAnchor="middle" fill="currentColor" fontSize="10" opacity="0.7">Cost Std Dev (ticks)</text>
-                <text x="14" y="84" textAnchor="middle" fill="currentColor" fontSize="10" opacity="0.7" transform="rotate(-90 14 84)">E[Cost]</text>
+                <text x="190" y="165" textAnchor="middle" fill="currentColor" fontSize="9.5" fontFamily="var(--mono)" opacity="0.68">Cost Std Dev (ticks)</text>
+                <text x="14" y="84" textAnchor="middle" fill="currentColor" fontSize="9.5" fontFamily="var(--mono)" opacity="0.68" transform="rotate(-90 14 84)">E[Cost]</text>
               </svg>
             </div>
           </section>
