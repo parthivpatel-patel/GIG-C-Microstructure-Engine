@@ -1165,6 +1165,64 @@ def create_app(stock_workspace=None, *, paper_workspace=None, historical_client=
         except ValueError as exc:
             raise ControlError('INVALID_SYMBOL', str(exc))
 
+    from terminal.providers.multi_provider_feeds import (
+        AlphaVantageService,
+        NasdaqDataLinkService,
+        PolygonService,
+        TwelveDataService,
+        provider_readiness_summary,
+    )
+    polygon_service = PolygonService()
+    alphavantage_service = AlphaVantageService()
+    twelvedata_service = TwelveDataService()
+    nasdaq_service = NasdaqDataLinkService()
+
+    @route('/api/v1/providers/status', methods=['GET'])
+    @json_endpoint
+    async def providers_status_endpoint(request: Request):
+        return provider_readiness_summary()
+
+    @route('/api/v1/providers/polygon', methods=['GET'])
+    @json_endpoint
+    async def polygon_endpoint(request: Request):
+        symbol = request.query_params.get('symbol', 'AAPL')
+        refresh = request.query_params.get('refresh') == '1'
+        try:
+            return await asyncio.to_thread(polygon_service.snapshot, symbol, refresh)
+        except ValueError as exc:
+            raise ControlError('INVALID_SYMBOL', str(exc))
+
+    @route('/api/v1/providers/alphavantage', methods=['GET'])
+    @json_endpoint
+    async def alphavantage_endpoint(request: Request):
+        symbol = request.query_params.get('symbol', 'AAPL')
+        refresh = request.query_params.get('refresh') == '1'
+        try:
+            return await asyncio.to_thread(alphavantage_service.snapshot, symbol, refresh)
+        except ValueError as exc:
+            raise ControlError('INVALID_SYMBOL', str(exc))
+
+    @route('/api/v1/providers/twelvedata', methods=['GET'])
+    @json_endpoint
+    async def twelvedata_endpoint(request: Request):
+        symbol = request.query_params.get('symbol', 'AAPL')
+        interval = request.query_params.get('interval', '1day')
+        refresh = request.query_params.get('refresh') == '1'
+        try:
+            return await asyncio.to_thread(twelvedata_service.snapshot, symbol, interval, refresh)
+        except ValueError as exc:
+            raise ControlError('INVALID_SYMBOL', str(exc))
+
+    @route('/api/v1/providers/nasdaq', methods=['GET'])
+    @json_endpoint
+    async def nasdaq_endpoint(request: Request):
+        dataset = request.query_params.get('dataset', 'USTREASURY/YIELD')
+        refresh = request.query_params.get('refresh') == '1'
+        try:
+            return await asyncio.to_thread(nasdaq_service.snapshot, dataset, refresh)
+        except ValueError as exc:
+            raise ControlError('INVALID_DATASET', str(exc))
+
     @route('/api/v1/validate', methods=['POST'])
     @json_endpoint
     async def validate(request: Request):

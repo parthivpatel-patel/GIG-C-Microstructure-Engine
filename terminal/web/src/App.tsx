@@ -18,6 +18,7 @@ import type { TerminalAction } from './commandPalette';
 import { DEFAULT_DOCK_LAYOUTS, sanitizeDockLayout, type DockLayoutState } from './dockLayout';
 import { AlmgrenChrissPanel, MicrostructureLabPanel } from './QuantResearchLab';
 import { FinnhubPanel, MacroPanel } from './MacroFinnhubPanel';
+import { MultiProviderPanel } from './MultiProviderPanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { TerminalState, Mode, Fraction } from './contracts';
 import { validateState, syntheticExportAllowed } from './contracts';
@@ -394,6 +395,7 @@ export default function App() {
    <div className={`workspace-stage stage-${workspaces[section].layout}`} data-workspace={section}>
    {section === 'Stock Intelligence' && <OptionalBoundary><Suspense fallback={<div role="status" className="loading-panel">Loading Stock Intelligence…</div>}><StockIntelligence selectedSymbol={stockSymbol} selectionRevision={stockSelectionRevision} onMarketResearch={symbol => { setMarketFocus(v => ({ symbol, revision: v.revision + 1 })); chooseWorkspace('Live Markets',true); }}/></Suspense></OptionalBoundary>}
    {section === 'Stock Intelligence' && <OptionalBoundary><FinnhubPanel symbol={stockSymbol}/></OptionalBoundary>}
+   {section === 'Stock Intelligence' && <OptionalBoundary><MultiProviderPanel symbol={stockSymbol}/></OptionalBoundary>}
    {section === 'Command Center' && <WorkspaceLaunchpad state={state} onNavigate={name=>chooseWorkspace(name,true)}/>}
    {section === 'Command Center' && <OptionalBoundary><MacroPanel/></OptionalBoundary>}
    {section === 'Command Center' && <OptionalBoundary><Suspense fallback={<p role="status">Loading research desk…</p>}><ResearchDesk nativeOrigin={state?.origin || 'UNAVAILABLE'} selected={stockSymbol} onOpen={openCompany} onNavigate={name=>chooseWorkspace(name,true)}/></Suspense></OptionalBoundary>}
