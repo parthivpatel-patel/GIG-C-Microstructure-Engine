@@ -1,10 +1,21 @@
 import {useEffect,useId,useRef,useState} from 'react';
+import {request} from './api';
 import {searchKeyboard,searchResultId,searchSignature,activeSearchIndex} from './searchKeyboard';
 import type {Workspace} from './Navigation';
-type Props={section:Workspace;collapsed:boolean;onCollapse:()=>void;theme:string;onTheme:()=>void;onHelp:()=>void;transport:string;query:string;onQuery:(value:string)=>void;onSearch:()=>void;results:{symbol:string;company_name:string}[];message:string;onSelect:(symbol:string)=>void;dockMode?:boolean;onToggleDock?:()=>void;onOpenPalette?:()=>void};
+type Props={section:Workspace;collapsed:boolean;onCollapse:()=>void;theme:string;onTheme:()=>void;onHelp:()=>void;transport:string;liveData?:boolean;query:string;onQuery:(value:string)=>void;onSearch:()=>void;results:{symbol:string;company_name:string}[];message:string;onSelect:(symbol:string)=>void;dockMode?:boolean;onToggleDock?:()=>void;onOpenPalette?:()=>void};
 export function TerminalHeader(p:Props){
  const input=useRef<HTMLInputElement>(null),options=useRef<(HTMLButtonElement|null)[]>([]),id=useId(),resultId=`${id}-results`,instructionsId=`${id}-instructions`;
  const signature=searchSignature(p.query,p.results),[active,setActive]=useState({signature:'',index:-1});
+ const [apiCount,setApiCount]=useState<{active:number;total:number}|null>(null);
+ useEffect(()=>{
+  let alive=true;
+  void request<{providers?:Record<string,boolean>}>('/providers/status').then(r=>{
+   if(!alive||!r?.providers)return;
+   const vals=Object.values(r.providers);
+   setApiCount({active:vals.filter(Boolean).length,total:vals.length});
+  }).catch(()=>{});
+  return()=>{alive=false};
+ },[]);
  const activeIndex=activeSearchIndex(active,signature,p.results.length);
  const activeId=activeIndex<0?undefined:searchResultId(resultId,activeIndex);
  useEffect(()=>{if(activeIndex>=0)options.current[activeIndex]?.scrollIntoView({block:'nearest',behavior:'auto'})},[activeIndex,signature]);
@@ -20,7 +31,7 @@ export function TerminalHeader(p:Props){
    }
   }} onSubmit={e=>{e.preventDefault();clearActive();p.onSearch()}}>
    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
-   <input ref={input} type="search" role="combobox" aria-label="Global company search" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={p.results.length>0} aria-controls={p.results.length?resultId:undefined} aria-activedescendant={activeId} aria-describedby={instructionsId} placeholder="Search companies & securities" autoComplete="off" maxLength={80} value={p.query} onKeyDown={e=>{
+   <input ref={input} type="search" role="combobox" aria-label="Global company search" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={p.results.length>0} aria-controls={p.results.length?resultId:undefined} aria-activedescendant={activeId} aria-describedby={instructionsId} placeholder="Search ticker or company" autoComplete="off" maxLength={80} value={p.query} onKeyDown={e=>{
     const action=searchKeyboard({key:e.key,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey,isComposing:e.nativeEvent.isComposing},p.results.length,activeIndex);
     if(action.kind==='none'){
      if(e.key==='Escape'&&!e.nativeEvent.isComposing){clearActive();p.onQuery(p.query)}
@@ -37,6 +48,6 @@ export function TerminalHeader(p:Props){
    {p.results.length>0&&<div id={resultId} className="atlas-search-results" role="listbox" aria-label="Company search results">{p.results.map((r,index)=><button ref={element=>{options.current[index]=element}} type="button" role="option" tabIndex={-1} id={searchResultId(resultId,index)} key={r.symbol} aria-selected={activeIndex===index} aria-label={`${r.symbol} · ${r.company_name}`} onMouseDown={e=>e.preventDefault()} onClick={()=>select(index)}><strong>{r.symbol}</strong><span>{r.company_name}</span><span aria-hidden="true">↗</span></button>)}</div>}
    {p.message&&<p className="atlas-search-results">{p.message}</p>}
   </form>
-  <div className="topbar-health">{p.onOpenPalette&&<button type="button" className="theme-toggle" aria-label="Open command palette" title="Command palette (Alt+K)" onClick={p.onOpenPalette}>Cmd</button>}{p.onToggleDock&&<button type="button" className={`theme-toggle${p.dockMode?' dock-active-btn':''}`} aria-label="Toggle multi-pane desk" aria-pressed={!!p.dockMode} title="Multi-Pane Dockable Desk (Alt+D)" onClick={p.onToggleDock}>Desk</button>}<span className="transport-block"><span className="transport-context">Native transport</span><span className="transport" data-testid="connection-status"><i className={p.transport==='CONNECTED'?'online':''}/>{p.transport}</span></span><button className="theme-toggle" aria-label="Toggle color theme" onClick={p.onTheme}>{p.theme==='dark'?'Light':'Dark'}</button><button className="help-toggle" aria-label="Research help" onClick={p.onHelp}>?</button></div>
+  <div className="topbar-health">{p.onOpenPalette&&<button type="button" className="theme-toggle" aria-label="Open command palette" title="Command palette (Alt+K)" onClick={p.onOpenPalette}>Cmd</button>}{p.onToggleDock&&<button type="button" className={`theme-toggle${p.dockMode?' dock-active-btn':''}`} aria-label="Toggle multi-pane desk" aria-pressed={!!p.dockMode} title="Multi-Pane Desk (Alt+D)" onClick={p.onToggleDock}>Desk</button>}{apiCount&&<span className={`live-pill ${apiCount.active>0?'is-live':''}`} title={`${apiCount.active} of ${apiCount.total} local data APIs configured`}><i/>{apiCount.active}/{apiCount.total} APIs</span>}<span className="transport-block"><span className={`transport ${p.liveData?'is-live-stream':''}`} data-testid="connection-status" title={p.liveData?'Live exchange stream active':`Backend ${p.transport}`}><i className={p.transport==='CONNECTED'?'online':''}/>{p.liveData?'LIVE':p.transport==='CONNECTED'?'READY':p.transport}</span></span><button className="theme-toggle" aria-label="Toggle color theme" onClick={p.onTheme}>{p.theme==='dark'?'Light':'Dark'}</button><button className="help-toggle" aria-label="Workstation guide" onClick={p.onHelp}>?</button></div>
  </header>;
 }

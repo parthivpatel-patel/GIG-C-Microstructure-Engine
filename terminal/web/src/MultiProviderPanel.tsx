@@ -55,17 +55,21 @@ export function MultiProviderPanel({ symbol }: { symbol: string }) {
   const ndlCols = (Array.isArray(payload?.columns) ? payload.columns : []) as string[];
   const ndlRows = (Array.isArray(payload?.rows) ? payload.rows : []) as unknown[][];
 
+  const isLive = status === 'LIVE_OBSERVED';
+
   return (
     <section className="panel" data-testid="multi-provider-panel">
       <header className="panel-header">
         <div>
-          <span className="eyebrow">MULTI-PROVIDER CROSS-CHECK</span>
-          <h2>{symbol} · Polygon, Alpha Vantage, Twelve Data &amp; Nasdaq Data Link</h2>
+          <h2>{symbol} · Market Data</h2>
         </div>
         <div className="inline-controls">
-          <span className="dock-pane-badge">{status}</span>
+          <span className={`live-pill ${isLive ? 'is-live' : ''}`}>
+            <i />
+            {isLive ? 'LIVE' : status === 'NOT_CONFIGURED' ? 'OFF' : status}
+          </span>
           <button type="button" disabled={loading} onClick={() => void load(true)}>
-            {loading ? 'Loading…' : 'Refresh'}
+            {loading ? '…' : 'Refresh'}
           </button>
         </div>
       </header>
