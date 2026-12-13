@@ -263,6 +263,7 @@ class FinnhubService:
         earnings_out: list[dict[str, Any]] = []
         news_out: list[dict[str, Any]] = []
         errors = 0
+        http_status: int | None = None
 
         # 1. Quote
         try:
@@ -279,6 +280,9 @@ class FinnhubService:
                     'prev_close': _parse_float(q.get('pc')),
                     'timestamp': int(q['t']) if isinstance(q.get('t'), (int, float)) else None,
                 }
+        except urllib.error.HTTPError as exc:
+            errors += 1
+            http_status = http_status or exc.code
         except Exception:
             errors += 1
 
@@ -299,6 +303,9 @@ class FinnhubService:
                         'surprise': _parse_float(item.get('surprise')),
                         'surprise_pct': _parse_float(item.get('surprisePercent')),
                     })
+        except urllib.error.HTTPError as exc:
+            errors += 1
+            http_status = http_status or exc.code
         except Exception:
             errors += 1
 
@@ -324,16 +331,31 @@ class FinnhubService:
                         'datetime': int(item['datetime']) if isinstance(item.get('datetime'), (int, float)) else None,
                         'url': _sanitize_url(item.get('url')),
                     })
+        except urllib.error.HTTPError as exc:
+            errors += 1
+            http_status = http_status or exc.code
         except Exception:
             errors += 1
 
         has_any = quote_out is not None or bool(earnings_out) or bool(news_out)
+        if has_any:
+            err_reason = None
+        elif http_status == 401:
+            err_reason = 'Finnhub rejected the API key (HTTP 401). Verify FINNHUB_API_KEY.'
+        elif http_status == 403:
+            err_reason = 'Finnhub endpoint restricted on current plan (HTTP 403).'
+        elif http_status == 429:
+            err_reason = 'Finnhub free-tier rate limit reached (HTTP 429). Retry shortly.'
+        elif http_status is not None:
+            err_reason = f'Finnhub returned HTTP {http_status}.'
+        else:
+            err_reason = 'No Finnhub data returned for this symbol.'
         result = {
             'schema': 'gig.finnhub.snapshot.v1',
             'symbol': symbol,
             'status': 'LIVE_OBSERVED' if has_any else 'ERROR',
             'origin': 'LIVE_OBSERVED' if has_any else 'UNAVAILABLE',
-            'reason': None if has_any else 'No Finnhub data returned (check FINNHUB_API_KEY and symbol).',
+            'reason': err_reason,
             'errors': errors,
             'quote': quote_out,
             'earnings': earnings_out,

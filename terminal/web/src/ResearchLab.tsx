@@ -508,8 +508,8 @@ export default function ResearchLab({
                 <strong>No {symbol || 'selected'} observations loaded</strong>
                 <p>
                   {equityContext
-                    ? `Load authorized historical OHLCV bars for ${symbol || 'this security'}, start the live IEX stream, or preview the authored fixture.`
-                    : `Select a source with compatible observations for ${modelShortNames[model]}, or preview the authored fixture.`}
+                    ? `Load historical bars for ${symbol || 'this security'}, connect the live stream, or open a sample model.`
+                    : `Select a data source for ${modelShortNames[model]}, or open a sample model.`}
                 </p>
               </div>
               <div className="lab-empty-actions">
@@ -524,7 +524,7 @@ export default function ResearchLab({
                   </button>
                 )}
                 <button type="button" onClick={() => { setSource('authored-research-v1'); setSelection(authored.symbols[0] || ''); setFrozen(null); setPlaybackActive(false); setCursor(null); setPage(0); }}>
-                  Preview authored fixture
+                  Sample model
                 </button>
               </div>
             </div>

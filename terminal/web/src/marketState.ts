@@ -70,10 +70,10 @@ export function classifyLiveMarketState(
 
 export function humanReadinessReason(reason: string | null | undefined): string {
   if (!reason) return 'Ready to connect on demand.';
-  if (reason.includes('live_explicit_enable_required')) return 'Set GIG_ALPACA_IEX_STREAM_ENABLED=1 to enable live streaming.';
-  if (reason.includes('alpaca_disabled_pending')) return 'Enable Alpaca IEX permissions (GIG_ALPACA_ENABLED=1 & GIG_ALPACA_LOCAL_PROCESSING_APPROVED=1).';
-  if (reason.includes('alpaca_permission_reference')) return 'Set GIG_ALPACA_PERMISSION_REFERENCE in local environment.';
-  if (reason.includes('credential') || reason.includes('key')) return 'Configure ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY.';
+  if (reason.includes('live_explicit_enable_required')) return 'Alpaca live stream is disabled in local .env configuration.';
+  if (reason.includes('alpaca_disabled_pending')) return 'Alpaca IEX feed is not enabled in local .env configuration.';
+  if (reason.includes('alpaca_permission_reference')) return 'Alpaca permission reference is not set in local .env.';
+  if (reason.includes('credential') || reason.includes('key')) return 'Alpaca API credentials are not configured.';
   return reason.replaceAll('_', ' ');
 }
 
