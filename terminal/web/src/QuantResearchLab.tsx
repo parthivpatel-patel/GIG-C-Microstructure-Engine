@@ -149,13 +149,13 @@ export function AlmgrenChrissPanel() {
         <label>Perm impact γ<input type="number" min={0} max={5} step={0.005} value={permImpact} onChange={(e) => setPermImpact(Number(e.target.value))} /></label>
         <label>Latency (ns)<input type="number" min={0} max={5000000} step={5000} value={latencyNs} onChange={(e) => setLatencyNs(Number(e.target.value))} /></label>
         <label>Drift (ticks)<input type="number" min={-100} max={100} step={5} value={driftTicks} onChange={(e) => setDriftTicks(Number(e.target.value))} /></label>
-        <button type="button" className="primary-button" disabled={loading} onClick={() => void run()}>{loading ? 'Solving…' : 'Solve & Replay'}</button>
+        <button type="button" className="primary-button" disabled={loading} onClick={() => void run()}>{loading ? 'Running…' : 'Run'}</button>
       </div>
       {error && <div className="error-banner" role="alert"><b>Notice</b><span>{error}</span></div>}
       {data && (
         <div className="quant-grid">
           <section className="panel">
-            <header className="panel-header"><div><span className="eyebrow">OPTIMAL EXECUTION · C++20</span><h2>Almgren-Chriss Schedule (κ = {data.plan.kappa.toFixed(3)})</h2></div><span className="dock-pane-badge">PAPER SIMULATED</span></header>
+            <header className="panel-header"><div><h2>Almgren-Chriss Schedule (κ = {data.plan.kappa.toFixed(3)})</h2></div><span className="dock-pane-badge">SIM</span></header>
             <div className="panel-content">
               <div className="quant-kpi-row">
                 <div><span>Expected Shortfall</span><b>{data.plan.expected_cost_ticks.toFixed(1)} ticks</b></div>
@@ -174,7 +174,7 @@ export function AlmgrenChrissPanel() {
           </section>
 
           <section className="panel">
-            <header className="panel-header"><div><span className="eyebrow">MEAN-VARIANCE TRADEOFF</span><h2>Efficient Frontier</h2></div></header>
+            <header className="panel-header"><div><h2>Efficient Frontier</h2></div></header>
             <div className="panel-content">
               <svg viewBox="0 0 360 170" className="quant-svg" role="img" aria-label="Almgren-Chriss efficient frontier">
                 <line x1="46" y1="148" x2="335" y2="148" stroke="currentColor" strokeOpacity="0.25" />
@@ -207,7 +207,7 @@ export function AlmgrenChrissPanel() {
           </section>
 
           <section className="panel quant-span-2">
-            <header className="panel-header"><div><span className="eyebrow">L3 EVENT-DRIVEN REPLAY</span><h2>Comparative Paper-Trading TCA (TWAP vs Almgren-Chriss)</h2></div></header>
+            <header className="panel-header"><div><h2>Comparative TCA · TWAP vs Almgren-Chriss</h2></div></header>
             <div className="panel-content">
               <table className="quant-table">
                 <thead>
@@ -291,13 +291,13 @@ export function MicrostructureLabPanel() {
         <label>VPIN Bucket Vol<input type="number" min={100} max={50000} step={100} value={bucketVolume} onChange={(e) => setBucketVolume(Number(e.target.value))} /></label>
         <label>VPIN Window<input type="number" min={2} max={30} value={vpinWindow} onChange={(e) => setVpinWindow(Number(e.target.value))} /></label>
         <label>OFI Depth<input type="number" min={1} max={10} value={ofiDepth} onChange={(e) => setOfiDepth(Number(e.target.value))} /></label>
-        <button type="button" className="primary-button" disabled={loading} onClick={() => void run()}>{loading ? 'Computing…' : 'Run C++20 Estimators'}</button>
+        <button type="button" className="primary-button" disabled={loading} onClick={() => void run()}>{loading ? 'Running…' : 'Run'}</button>
       </div>
       {error && <div className="error-banner" role="alert"><b>Notice</b><span>{error}</span></div>}
       {data && (
         <div className="quant-grid">
           <section className="panel">
-            <header className="panel-header"><div><span className="eyebrow">ORDER FLOW TOXICITY · C++20</span><h2>VPIN ({data.vpin.bucket_count} buckets)</h2></div><span className="dock-pane-badge">{data.origin}</span></header>
+            <header className="panel-header"><div><h2>VPIN ({data.vpin.bucket_count} buckets)</h2></div><span className="dock-pane-badge">SIM</span></header>
             <div className="panel-content">
               <div className="quant-kpi-row">
                 <div><span>Latest VPIN</span><b>{data.vpin.latest_vpin?.toFixed(3) ?? '—'}</b></div>
@@ -319,7 +319,7 @@ export function MicrostructureLabPanel() {
           </section>
 
           <section className="panel">
-            <header className="panel-header"><div><span className="eyebrow">PRICE IMPACT REGRESSION · C++20</span><h2>Kyle&apos;s Lambda &amp; Amihud</h2></div></header>
+            <header className="panel-header"><div><h2>Kyle&apos;s Lambda &amp; Amihud</h2></div></header>
             <div className="panel-content">
               <div className="quant-kpi-row">
                 <div><span>Kyle λ</span><b>{data.kyle_lambda.lambda.toExponential(2)}</b></div>
@@ -346,7 +346,7 @@ export function MicrostructureLabPanel() {
           </section>
 
           <section className="panel quant-span-2">
-            <header className="panel-header"><div><span className="eyebrow">SPREAD DECOMPOSITION · C++20</span><h2>Multi-Horizon Markout Grid</h2></div></header>
+            <header className="panel-header"><div><h2>Multi-Horizon Markouts</h2></div></header>
             <div className="panel-content">
               <table className="quant-table">
                 <thead>

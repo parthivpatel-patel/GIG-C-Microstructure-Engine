@@ -78,26 +78,31 @@ export function MacroPanel() {
   const sx = (i: number) => 36 + (curve.length > 1 ? (i / (curve.length - 1)) * 280 : 140);
   const sy = (v: number) => 116 - ((v - yMin) / Math.max(0.1, yMax - yMin)) * 96;
 
+  const latestDate = data?.yield_curve.find((c) => c.date)?.date;
+  const isLive = data?.status === 'LIVE_OBSERVED';
+
   return (
     <section className="panel" data-testid="macro-fred-panel">
       <header className="panel-header">
         <div>
-          <span className="eyebrow">MACRO &amp; RATES · FRED</span>
-          <h2>US Treasury Yield Curve &amp; Volatility Regime</h2>
+          <h2>US Treasury Yield Curve &amp; Macro</h2>
         </div>
         <div className="inline-controls">
           {data?.curve_regime && data.curve_regime !== 'UNAVAILABLE' && (
             <span className="dock-pane-badge">{data.curve_regime}</span>
           )}
-          <span className="dock-pane-badge">{data?.status || 'LOADING'}</span>
+          <span className={`live-pill ${isLive ? 'is-live' : ''}`}>
+            <i />
+            {isLive ? `LIVE · FRED${latestDate ? ` (${latestDate})` : ''}` : data?.status === 'NOT_CONFIGURED' ? 'OFF' : data?.status || '…'}
+          </span>
           <button type="button" disabled={loading} onClick={() => void load(true)}>
-            {loading ? 'Refreshing…' : 'Refresh'}
+            {loading ? '…' : 'Refresh'}
           </button>
         </div>
       </header>
       <div className="panel-content">
-        {!data || data.status !== 'LIVE_OBSERVED' ? (
-          <div className="empty-state">{data?.reason || 'Loading FRED macro series…'}</div>
+        {!data || !isLive ? (
+          <div className="empty-state">{data?.reason || 'Loading rates…'}</div>
         ) : (
           <div className="quant-grid">
             <div>
@@ -170,23 +175,28 @@ export function FinnhubPanel({ symbol }: { symbol: string }) {
     void load(false);
   }, [load]);
 
+  const isLive = data?.status === 'LIVE_OBSERVED';
+  const quoteTime = data?.quote?.timestamp ? new Date(data.quote.timestamp * 1000).toLocaleTimeString() : null;
+
   return (
     <section className="panel" data-testid="finnhub-catalysts-panel">
       <header className="panel-header">
         <div>
-          <span className="eyebrow">CATALYSTS, EARNINGS &amp; QUOTE · FINNHUB</span>
-          <h2>{symbol} Market Catalysts</h2>
+          <h2>{symbol} · Quote, Earnings &amp; News</h2>
         </div>
         <div className="inline-controls">
-          <span className="dock-pane-badge">{data?.status || 'LOADING'}</span>
+          <span className={`live-pill ${isLive ? 'is-live' : ''}`}>
+            <i />
+            {isLive ? `LIVE · Finnhub${quoteTime ? ` · ${quoteTime}` : ''}` : data?.status === 'NOT_CONFIGURED' ? 'OFF' : data?.status || '…'}
+          </span>
           <button type="button" disabled={loading} onClick={() => void load(true)}>
-            {loading ? 'Refreshing…' : 'Refresh'}
+            {loading ? '…' : 'Refresh'}
           </button>
         </div>
       </header>
       <div className="panel-content">
-        {!data || data.status !== 'LIVE_OBSERVED' ? (
-          <div className="empty-state">{data?.reason || `Loading Finnhub data for ${symbol}…`}</div>
+        {!data || !isLive ? (
+          <div className="empty-state">{data?.reason || `Loading ${symbol}…`}</div>
         ) : (
           <div className="quant-lab">
             {data.quote && (
